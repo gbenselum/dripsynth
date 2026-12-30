@@ -75,7 +75,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
             _ => {}
         }
     }
-    octave_words(mut fb, c, z.light, z.soft)
+    octave_words(mut fb, c, z.light)
 }
 
 fn juno_strip(mut fb: [u32], c: Canvas, x0: f32, x1: f32, col: Rgb, name: view str) {

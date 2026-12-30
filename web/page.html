@@ -402,10 +402,13 @@ const start = async () => {
   canvas.addEventListener('wheel', e => { e.preventDefault(); point(4, e, Math.max(-1, Math.min(1, -e.deltaY / 40))); }, { passive: false });
 
   // Keys go by their place on the keyboard, so the piano shape holds on any layout.
-  const CODES = { ArrowLeft: 1, ArrowRight: 2, Space: 32, Semicolon: 59, Quote: 39 };
+  const CODES = {
+    ArrowLeft: 1, ArrowRight: 2, ArrowUp: 3, ArrowDown: 4, Space: 32, Semicolon: 59, Quote: 39, Comma: 44, Period: 46, Slash: 47,
+    BracketLeft: 91, BracketRight: 93, Minus: 45, Equal: 61, Backslash: 92, Backquote: 96,
+  };
   const typing = () => w.drip_panel_typing(panel) === 1;
   const type = c => { const used = w.drip_panel_type(panel, c) === 1; drain(); return used; };
-  const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : /^Digit[1-8]$/.test(e.code) ? e.code.charCodeAt(5) : 0);
+  const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : /^Digit[0-9]$/.test(e.code) ? e.code.charCodeAt(5) : 0);
   addEventListener('keydown', e => {
     // Going back and forth goes by the letter, or by its place where the letters aren't Latin.
     if ((e.metaKey || e.ctrlKey) && !e.altKey) {
@@ -423,6 +426,12 @@ const start = async () => {
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const c = code(e);
+    // The settings ask for a key: any that drip knows, or escape for none, or backspace to have none.
+    if (w.drip_panel_typing(panel) === 2) {
+      if (!e.repeat) type(e.key === 'Escape' ? 27 : e.key === 'Backspace' || e.key === 'Delete' ? 8 : c || 127);
+      if (e.key !== 'Tab') e.preventDefault();
+      return;
+    }
     if (!c) return;
     if (e.repeat) { e.preventDefault(); return; }
     if (w.drip_panel_key(panel, c, 1)) { e.preventDefault(); say.classList.add('gone'); wake(); }

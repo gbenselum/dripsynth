@@ -649,6 +649,7 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
 /// A letter was typed while the search or a name has the keys. Returns 1 when it was used. 0 only
 /// asks whether a box waits for letters.
 fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 {
+    if p.link.asking > 0 { return p.take_key(code) }
     let box = p.book.typing
     if box == 0 { return 0 }
     if code == 0 { return 1 }

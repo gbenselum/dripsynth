@@ -90,6 +90,7 @@ fn Panel.open_library(mut p: Panel) {
 
 fn Panel.shut_library(mut p: Panel) {
     p.stop_learning()
+    p.link.asking = 0
     p.stop_typing()
     if p.open >= ADVANCED { p.drop_dial() }
     if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }

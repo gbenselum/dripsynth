@@ -322,7 +322,7 @@ pub fn c_midi_learn(mut m: Midi, id: i32) { m.learn(id) }
 pub fn c_midi_set(mut m: Midi, id: i32, value: i32) { m.change(id, value) }
 
 @export("drip_midi_get")
-pub fn c_midi_get(m: Midi, id: i32) -> i32 { if id < 0 || id >= 144 { 0 } else { m.set[id.to_u64()] } }
+pub fn c_midi_get(m: Midi, id: i32) -> i32 { if id < 0 || id >= 198 { 0 } else { m.set[id.to_u64()] } }
 
 /// How many settings there are, and what each is before anyone touches it.
 @export("drip_setting_count")

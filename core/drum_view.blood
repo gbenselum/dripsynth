@@ -252,8 +252,7 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
             fill_box(mut fb, c, d.x + 10.0, y + 9.0, 14.0, 4.0, 2.0, mix(tone, ink, unit(light * 2.0 - 0.6)), a)
             if lane == p.pads.lane { frame_box(mut fb, c, d.x + 1.6, y + 1.6, d.w - 3.2, h - 3.2, 10.6, 2.2, mix(tone, WHITE, light), 1.0) }
             draw_drum_mark(mut fb, c, lane, mx, y + 38.0, 1.16, ink, a)
-            let letters = PAD_LETTERS
-            text_end(mut fb, c, letters[k..k + 1], d.x + d.w - 9.0, y + 14.0, 5.6, 1.1, ink, 0.5)
+            draw_code(mut fb, c, p.rules[S_KEYS + K_PADS + k], d.x + d.w - 11.0, y + 14.0, 5.6, 1.1, ink, 0.5)
             if lane < 0 {
                 let l = label()
                 l.add("roll ")
@@ -359,7 +358,7 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
                 line(mut fb, c, ax + 3.0, my + way * 4.0, ax, my + way * 7.4, 1.4, ink, 0.5)
             }
         }
-        .Menu => draw_widget(mut fb, c, W_MENU, Look { value: 0.0, press, hover, lit: if p.open == MENU { 1.0 } else { 0.0 } })
+        .Menu => draw_widget(mut fb, c, W_MENU, Look { value: 0.0, press, hover, lit: if p.open == MENU { 1.0 } else { 0.0 }, key: 0 })
         .Title => {
             let lane = p.pads.lane
             let tone = lane_tone(z, lane)
@@ -685,8 +684,7 @@ fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: 
         if d.bit is .Pad {
             let lane = PADS[d.index.to_u64()]
             let note = if lane >= 0 { LANE_NOTES[lane.to_u64()] + 1 } else { 1 }
-            let letters = PAD_LETTERS
-            if p.keys[letters.byte(d.index.to_u64()).to_u64()] == note { down = true }
+            if p.keys[p.rules[S_KEYS + K_PADS + d.index.to_u64()].to_u64()] == note { down = true }
         }
         p.pads.press[i] += ((if down { 1.0 } else { 0.0 }) - p.pads.press[i]) * unit(step * (if down { 60.0 } else { 22.0 }))
         p.pads.hover[i] += ((if over { 1.0 } else { 0.0 }) - p.pads.hover[i]) * quick

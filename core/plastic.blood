@@ -76,7 +76,7 @@ fn plastic_case(mut fb: [u32], c: Canvas) {
             _ => {}
         }
     }
-    octave_words(mut fb, c, z.ink, z.deep)
+    octave_words(mut fb, c, z.ink)
     for k in 0..4 { fill_circle(mut fb, c, 202.0 + KEY_GAPS[k] * 56.6, 587.0, 2.6, z.deep, 0.8) }
 }
 
@@ -196,10 +196,7 @@ fn plastic_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             let y = plastic_key(mut fb, c, w, tone, k)
             dent(mut fb, c, cx, cy + y - 0.4, if black { 19.0 } else { 21.0 }, tone)
             let ink = if k.lit > 0.25 || !black { z.ink } else { z.light }
-            if w.index < 18 {
-                let at = w.index.to_u64()
-                text_mid(mut fb, c, KEY_LETTERS[at..at + 1], cx, cy + y + 2.8, 6.2, 1.3, ink, 0.75)
-            }
+            draw_code(mut fb, c, k.key, cx, cy + y + 2.8, 6.2, 1.3, ink, 0.75)
             if w.index % 12 == 0 { fill_circle(mut fb, c, w.x + 8.0, w.y + 8.0 + y, 2.4, z.cool, 1.0) }
         }
         _ => {}

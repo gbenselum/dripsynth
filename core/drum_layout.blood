@@ -34,8 +34,6 @@ const PI_TITLE: u64 = 315
 
 /// The drum each pad plays, from the bottom left. The last one sets the roll.
 const PADS: [i32; 12] = [0, 1, 4, 5, 2, 3, 6, 10, 9, 8, 7, -1]
-/// The computer keys lie the way the pads do.
-const PAD_LETTERS: str = "zxcvasdfqwer"
 /// What the knobs for the whole machine turn.
 const BUS_DIALS: [u64; 7] = [663, 664, 665, 666, 667, 661, 669]
 const BUS_NAMES: [str; 7] = ["drive", "squash", "echo", "repeats", "size", "human", "volume"]

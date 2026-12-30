@@ -1,0 +1,448 @@
+/// The computer's keyboard: which key does what, and the page of the settings where that is chosen.
+///
+/// Every thing a key can do has a slot, and each slot is a setting that holds a key. A key is its
+/// lower-case letter or sign; the arrows are 1 to 4, and 0 is no key at all. What the piano and the
+/// pads use may overlap, as only one of them is there at a time.
+namespace drip
+
+/// The 29 notes on the case come first, then these.
+const K_DOWN: u64 = 29
+const K_UP: u64 = 30
+const K_BACK: u64 = 31
+const K_ON: u64 = 32
+const K_PLAY: u64 = 33
+const K_PADS: u64 = 34
+const K_PARTS: u64 = 46
+const K_COUNT: u64 = 54
+
+pub const KEY_RESTS: [i32; 54] = [
+    97, 119, 115, 101, 100, 102, 116, 103, 121, 104, 117, 106, 107, 111, 108, 112, 59, 39, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    122, 120, 1, 2, 32,
+    122, 120, 99, 118, 97, 115, 100, 102, 113, 119, 101, 114,
+    49, 50, 51, 52, 53, 54, 55, 56,
+]
+
+/// The keys that write something, row by row, the way they lie. The space bar and the arrows follow.
+const KEY_CHARS: str = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./"
+const KEY_LAST: i32 = 47
+const KEY_MANY: i32 = 52
+
+/// Whether drip knows this key.
+pub fn key_known(code: i32) -> bool {
+    if code >= 1 && code <= 4 || code == 32 { return true }
+    for i in 0..KEY_CHARS.len() { if KEY_CHARS.byte(i).to_i32() == code { return true } }
+    false
+}
+
+/// 1 for what only the piano has, 2 for what only the pads have, and 3 for both.
+fn slot_side(slot: u64) -> i32 { if slot < K_BACK { 1 } else if slot < K_PADS { 3 } else { 2 } }
+
+fn sides_meet(a: i32, b: i32) -> bool { a == 3 || b == 3 || a == b }
+
+/// The slot that this key belongs to on this side, or -1.
+fn key_slot(rules: [i32; 198], code: i32, side: i32) -> i32 {
+    if code == 0 { return -1 }
+    for i in 0..K_COUNT { if rules[S_KEYS + i] == code && sides_meet(slot_side(i), side) { return i.to_i32() } }
+    -1
+}
+
+fn Panel.key_side(p: Panel) -> i32 { if drumming(p.deep) { 2 } else { 1 } }
+
+/// A computer key. `code` is what `KEY_CHARS` and the slots call it. Returns 1 when drip used it.
+pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
+    if code <= 0 || code > 127 { return 0 }
+    let at = code.to_u64()
+    let slot = key_slot(p.rules, code, p.key_side())
+    if down == 0 {
+        // it stops what it started, whatever it would start now
+        if p.keys[at] > 0 { p.send(EV_OFF, p.keys[at] - 1, 0.0) }
+        let was = p.keys[at] != 0
+        p.keys[at] = 0
+        return if was || slot >= 0 { 1 } else { 0 }
+    }
+    if slot < 0 { return 0 }
+    let i = slot.to_u64()
+    if i < K_DOWN {
+        p.awake_at = p.time
+        if p.keys[at] == 0 { p.key_note_on(at, 48 + slot + p.shift(), 0.85) }
+        return 1
+    }
+    if i >= K_PARTS {
+        p.put(B_PART, choice_value(slot - K_PARTS.to_i32(), PARTS))
+        return 1
+    }
+    if i >= K_PADS {
+        p.awake_at = p.time
+        if p.keys[at] != 0 { return 1 }
+        let lane = PADS[i - K_PADS]
+        if lane < 0 {
+            p.keys[at] = -1
+            p.put(B_ROLL, choice_value((choice(p.deep[B_ROLL], 6) + 1) % 6, 6))
+            return 1
+        }
+        p.pads.lane = lane
+        p.key_note_on(at, LANE_NOTES[lane.to_u64()], 0.86)
+        return 1
+    }
+    let oct = choice(p.params[P_OCT], 5)
+    match i {
+        K_DOWN => p.set(P_OCT, choice_value(std.num.max(oct - 1, 0), 5))
+        K_UP => p.set(P_OCT, choice_value(std.num.min(oct + 1, 4), 5))
+        K_PLAY => p.cycle(P_PLAY, 1)
+        _ => {
+            let by = if i == K_BACK { -1 } else { 1 }
+            if drumming(p.deep) { p.next_kit(by) } else { p.load(p.beside(choice(p.params[P_PRESET], SOUND_SLOTS), by)) }
+        }
+    }
+    1
+}
+
+fn Panel.key_note_on(mut p: Panel, at: u64, note: i32, vel: f32) {
+    p.keys[at] = note + 1
+    p.send(EV_ON, note, vel)
+}
+
+/// Gives a slot a key. Whatever had that key takes this slot's old one, unless that one is in use
+/// where the two would meet.
+fn Panel.give_key(mut p: Panel, slot: u64, code: i32) {
+    let old = p.rules[S_KEYS + slot]
+    if old == code { return }
+    p.send_rule(S_KEYS + slot, code)
+    if code == 0 { return }
+    for i in 0..K_COUNT {
+        if i == slot || p.rules[S_KEYS + i] != code || !sides_meet(slot_side(i), slot_side(slot)) { continue }
+        let to = old
+        for k in 0..K_COUNT {
+            if k != i && k != slot && p.rules[S_KEYS + k] == old && sides_meet(slot_side(k), slot_side(i)) { to = 0 }
+        }
+        p.send_rule(S_KEYS + i, to)
+    }
+}
+
+// ---- keyboards that are ready to use: the notes from the lowest up, and the two for the octaves
+
+const LAYOUTS: [str; 4] = ["awsedftgyhujkolp;'", "zsxdcvgbhnjmq2w3er5t6y7ui9o0p", "a s df g h jq w er t y ui o p", "qzsedftgyhujkolpm"]
+const OCTAVE_KEYS: [str; 4] = ["zx", "[]", "zx", "wx"]
+const PAD_LAYOUTS: [str; 3] = ["zxcvasdfqwer", "m,./jkl;uiop", "qwertyuiop[]"]
+const LAYOUT_NAMES: [str; 4] = ["piano", "two rows", "white keys", "azerty"]
+const PAD_LAYOUT_NAMES: [str; 3] = ["left hand", "right hand", "one row"]
+
+fn letter_at(s: view str, i: u64) -> i32 {
+    if i >= s.len() { return 0 }
+    let b = s.byte(i).to_i32()
+    if b == 32 { 0 } else { b }
+}
+
+/// What a layout puts into a slot, or -1 where it has no say.
+fn layout_key(side: i32, which: u64, slot: u64) -> i32 {
+    if side == 2 { return if slot >= K_PADS && slot < K_PARTS { letter_at(PAD_LAYOUTS[which], slot - K_PADS) } else { -1 } }
+    if slot < K_DOWN { return letter_at(LAYOUTS[which], slot) }
+    if slot < K_BACK { letter_at(OCTAVE_KEYS[which], slot - K_DOWN) } else { -1 }
+}
+
+/// In a page the keys go by their place, so only a plugin needs one for other letters.
+fn Panel.layout_count(p: Panel) -> i32 { if p.key_side() == 1 && p.link.state == 0 { 4 } else { 3 } }
+
+fn Panel.layout_worn(p: Panel, which: u64) -> bool {
+    for i in 0..K_COUNT {
+        let k = layout_key(p.key_side(), which, i)
+        if k >= 0 && k != p.rules[S_KEYS + i] { return false }
+    }
+    true
+}
+
+fn Panel.wear_layout(mut p: Panel, which: u64) {
+    let side = p.key_side()
+    // what both sides share goes first, as the other side may have taken one of its keys
+    for i in K_BACK..K_PADS { p.give_key(i, KEY_RESTS[i]) }
+    for i in 0..K_COUNT {
+        if slot_side(i) != side { continue }
+        let k = layout_key(side, which, i)
+        p.send_rule(S_KEYS + i, if k >= 0 { k } else { KEY_RESTS[i] })
+    }
+}
+
+// ---- hands
+
+/// Space starts the host's song in a plugin, and hosts keep the arrows too.
+fn Panel.can_have(p: Panel, code: i32) -> bool { key_known(code) && (p.link.state > 0 || code > 32) }
+
+/// A key was pressed on the computer while a slot waits for one. Returns 2 when only asked.
+fn Panel.take_key(mut p: Panel, code: i32) -> i32 {
+    if code == 0 { return 2 }
+    if code != 27 && code != 8 && !p.can_have(code) { return if code == 32 { 0 } else { 1 } }
+    if code != 27 { p.give_key((p.link.asking - 1).to_u64(), if code == 8 { 0 } else { code }) }
+    p.link.asking = 0
+    p.stale = 1
+    1
+}
+
+const O_HALF: i32 = 98
+const O_LAYOUT: i32 = 100
+const O_RESET: i32 = 104
+const O_SLOT: i32 = 110
+const O_BOARD: i32 = 170
+
+const HALF_X: f32 = 750.0
+const BOARD_Y: f32 = 142.0
+const BOARD_H: f32 = 38.0
+const BOARD_W: f32 = 55.0
+const ACTION_X: f32 = 846.0
+const ACTION_W: f32 = 288.0
+const STRIP_Y: f32 = 350.0
+const STRIP_H: f32 = 112.0
+const STRIP_W: f32 = 1068.0 / 17.0
+const LAYOUT_W: f32 = 104.0
+
+/// Where a key lies in the picture of a keyboard, and how wide it is.
+fn board_place(i: i32) -> (f32, f32, f32) {
+    let row = 4i32
+    let column = 2.75f32
+    if i < 13 {
+        row = 0
+        column = i.to_f32()
+    } else if i < 26 {
+        row = 1
+        column = i.to_f32() - 12.5
+    } else if i < 37 {
+        row = 2
+        column = i.to_f32() - 25.25
+    } else if i < KEY_LAST {
+        row = 3
+        column = i.to_f32() - 35.75
+    } else if i > KEY_LAST {
+        // left, right, up and down
+        if i == 50 { row = 3 }
+        column = if i == 48 { 10.5 } else if i == 49 { 12.5 } else { 11.5 }
+    }
+    (66.0 + column * BOARD_W, BOARD_Y + row.to_f32() * BOARD_H, if i == KEY_LAST { BOARD_W * 6.0 } else { BOARD_W })
+}
+
+fn board_code(i: i32) -> i32 { if i < KEY_LAST { KEY_CHARS.byte(i.to_u64()).to_i32() } else if i == KEY_LAST { 32 } else { i - KEY_LAST } }
+
+/// Where a slot lies on the page. One that the other side has is nowhere.
+fn Panel.slot_place(p: Panel, slot: u64) -> (f32, f32, f32, f32) {
+    let side = p.key_side()
+    if !sides_meet(slot_side(slot), side) { return (0.0, 0.0, 0.0, 0.0) }
+    if slot < K_DOWN {
+        let x = 66.0 + (KEY_SLOT[slot % 12] + (slot / 12).to_f32() * 7.0) * STRIP_W
+        if is_black(slot) { return (x + (STRIP_W - 40.0) * 0.5, STRIP_Y, 40.0, 60.0) }
+        return (x, STRIP_Y, STRIP_W, STRIP_H)
+    }
+    if slot < K_PADS {
+        let row = (slot - (if side == 1 { K_DOWN } else { K_BACK })).to_f32()
+        return (ACTION_X, BOARD_Y + row * BOARD_H, ACTION_W, BOARD_H)
+    }
+    let half = STRIP_H * 0.5
+    if slot < K_PARTS {
+        let k = slot - K_PADS
+        return (66.0 + (k % 6).to_f32() * 116.0, STRIP_Y + (k / 6).to_f32() * half, 116.0, half)
+    }
+    let k = slot - K_PARTS
+    (782.0 + (k % 4).to_f32() * 88.0, STRIP_Y + (k / 4).to_f32() * half, 88.0, half)
+}
+
+fn Panel.key_beneath(p: Panel, x: f32, y: f32) -> i32 {
+    let n = p.layout_count()
+    if within(x, y, 1134.0 - 76.0, 100.0, 76.0, 34.0) { return O_RESET }
+    let left = 1050.0 - n.to_f32() * LAYOUT_W
+    if within(x, y, left, 100.0, n.to_f32() * LAYOUT_W, 34.0) { return O_LAYOUT + ((x - left) / LAYOUT_W).to_i32() }
+    // the black keys lie on top of the white ones
+    for pass in 0..2 {
+        for i in 0..K_COUNT {
+            if (i < K_DOWN && is_black(i)) != (pass == 0) { continue }
+            let (sx, sy, w, h) = p.slot_place(i)
+            if within(x, y, sx, sy, w, h) { return O_SLOT + i.to_i32() }
+        }
+    }
+    for i in 0i32..KEY_MANY {
+        let (bx, by, w) = board_place(i)
+        if within(x, y, bx, by, w, BOARD_H) { return O_BOARD + i }
+    }
+    0
+}
+
+/// A press on the page with the computer's keys.
+fn Panel.pick_key(mut p: Panel, on: i32) {
+    let asked = p.link.asking
+    p.link.asking = 0
+    if on >= O_BOARD {
+        let code = board_code(on - O_BOARD)
+        if asked > 0 {
+            if p.can_have(code) { p.give_key((asked - 1).to_u64(), code) } else { p.link.asking = asked }
+            return
+        }
+        // without a wish, a key shows what it does
+        p.link.asking = key_slot(p.rules, code, p.key_side()) + 1
+        return
+    }
+    if on >= O_SLOT {
+        if asked != on - O_SLOT + 1 { p.link.asking = on - O_SLOT + 1 }
+        return
+    }
+    if on == O_RESET {
+        // while something waits, this takes its key away
+        if asked > 0 { return p.give_key((asked - 1).to_u64(), 0) }
+        for i in 0..K_COUNT { p.send_rule(S_KEYS + i, KEY_RESTS[i]) }
+        return
+    }
+    if on >= O_LAYOUT && on < O_RESET { p.wear_layout((on - O_LAYOUT).to_u64()) }
+}
+
+// ---- picture
+
+/// Writes a key's sign centred on `x`: a letter, an arrow, or a bar for the space.
+fn draw_code(mut fb: [u32], c: Canvas, code: i32, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if code <= 0 { return }
+    let mid = y - size * 0.45
+    let r = size * 0.5
+    if code == 32 {
+        line(mut fb, c, x - size, y - size * 0.4, x - size, y, weight, col, a)
+        line(mut fb, c, x - size, y, x + size, y, weight, col, a)
+        return line(mut fb, c, x + size, y, x + size, y - size * 0.4, weight, col, a)
+    }
+    if code <= 2 {
+        let way = if code == 1 { -r } else { r }
+        line(mut fb, c, x - way, mid, x + way, mid, weight, col, a)
+        line(mut fb, c, x + way, mid, x + way * 0.2, mid - r * 0.8, weight, col, a)
+        return line(mut fb, c, x + way, mid, x + way * 0.2, mid + r * 0.8, weight, col, a)
+    }
+    if code <= 4 {
+        let way = if code == 3 { -r } else { r }
+        line(mut fb, c, x, mid - way, x, mid + way, weight, col, a)
+        line(mut fb, c, x, mid + way, x - r * 0.8, mid + way * 0.2, weight, col, a)
+        return line(mut fb, c, x, mid + way, x + r * 0.8, mid + way * 0.2, weight, col, a)
+    }
+    let l = label()
+    l.b[0] = code.to_u8()
+    l.n = 1
+    l.draw(mut fb, c, x - l.width(size) * 0.5, y, size, weight, col, a)
+}
+
+/// The computer keys for the octaves, under the two buttons.
+fn Panel.draw_octave_keys(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = skin(c.skin).panel
+    for i in 0..2 { draw_code(mut fb, c, p.rules[S_KEYS + K_DOWN + i], 87.0 + i.to_f32() * 48.0, 660.0, 5.8, 1.2, if c.skin == PLASTIC { z.deep } else { z.soft }, 0.85) }
+}
+
+/// What a slot does, in as few letters as fit.
+fn Panel.slot_name(p: Panel, slot: u64, long: bool, mut l: Label) {
+    if slot < K_DOWN {
+        let note = 48 + slot.to_i32() + p.shift()
+        l.add(NOTE_NAMES[(note % 12).to_u64()])
+        return l.number(note / 12 - 1)
+    }
+    if slot >= K_PARTS {
+        l.add(if long { "pattern " } else { "part " })
+        return l.add(PART_NAMES[slot - K_PARTS])
+    }
+    if slot >= K_PADS {
+        let lane = PADS[slot - K_PADS]
+        return l.add(if lane < 0 { "roll" } else if !long && lane == 4 { "hat" } else if !long && lane == 5 { "open" } else { LANE_NAMES[lane.to_u64()] })
+    }
+    let kits = p.key_side() == 2
+    l.add(match slot {
+        K_DOWN => if long { "octave down" } else { "oct -" }
+        K_UP => if long { "octave up" } else { "oct +" }
+        K_BACK => if !long { "back" } else if kits { "kit before" } else { "sound before" }
+        K_ON => if !long { "next" } else if kits { "next kit" } else { "next sound" }
+        _ => if long { "start and stop" } else { "play" }
+    })
+}
+
+/// Writes `l` in the middle of a room, smaller if it has to be.
+fn draw_within(l: Label, mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, room: f32, col: Rgb, a: f32) {
+    let s = std.f32.min(size, size * room / std.f32.max(l.width(size), 1.0))
+    l.draw(mut fb, c, x - l.width(s) * 0.5, y, s, s * 0.225, col, a)
+}
+
+/// The two pages of the settings.
+fn Panel.draw_tabs(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
+    for i in 0i32..2i32 {
+        let x = HALF_X + i.to_f32() * 120.0
+        let on = p.link.keys == i
+        let over = p.over == O_HALF + i
+        fill_box(mut fb, c, x, 57.0, 116.0, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else if over { 0.8 } else { 0.4 })
+        text_mid(mut fb, c, if i == 0 { "midi" } else { "computer" }, x + 58.0, 75.6, 8.6, 2.0, if on { z.ink } else { z.light }, 1.0)
+    }
+}
+
+fn Panel.draw_key_page(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
+    let side = p.key_side()
+    let asking = p.link.asking
+    let tone = if side == 1 { z.cool } else { z.warm }
+    // what to do next
+    let l = label()
+    if asking > 0 {
+        p.slot_name((asking - 1).to_u64(), true, mut l)
+        glow(mut fb, c, 76.0, 117.0, 15.0, z.warm, 0.8)
+        fill_circle(mut fb, c, 76.0, 117.0, 5.0, z.warm, 1.0)
+        l.draw(mut fb, c, 92.0, 121.0, 10.0, 2.3, z.warm, 1.0)
+        text(mut fb, c, "now press the key you want", 104.0 + l.width(10.0), 121.0, 10.0, 2.3, z.light, 1.0)
+    } else {
+        text(mut fb, c, if side == 1 { "press a note, then the key you want for it" } else { "press a pad, then the key you want for it" }, 70.0, 121.0, 10.0, 2.2, z.soft, 1.0)
+    }
+    let n = p.layout_count()
+    for i in 0i32..n {
+        let x = 1050.0 - (n - i).to_f32() * LAYOUT_W
+        let on = p.layout_worn(i.to_u64())
+        fill_box(mut fb, c, x + 2.5, 103.0, LAYOUT_W - 5.0, 28.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else if p.over == O_LAYOUT + i { 0.8 } else { 0.4 })
+        text_mid(mut fb, c, if side == 1 { LAYOUT_NAMES[i.to_u64()] } else { PAD_LAYOUT_NAMES[i.to_u64()] }, x + LAYOUT_W * 0.5, 120.4, 7.6, 1.75, if on { z.ink } else { z.light }, 1.0)
+    }
+    text_mid(mut fb, c, if asking > 0 { "no key" } else { "reset" }, 1096.0, 120.6, 8.6, 2.0, z.light, if p.over == O_RESET { 1.0 } else { 0.65 })
+
+    // the computer's keys, and what each does
+    for i in 0i32..KEY_MANY {
+        let (x, y, w) = board_place(i)
+        let code = board_code(i)
+        let slot = key_slot(p.rules, code, side)
+        let can = p.can_have(code)
+        let over = p.over == O_BOARD + i && can
+        let waits = slot >= 0 && slot + 1 == asking
+        let mine = slot >= 0
+        fill_box(mut fb, c, x + 2.0, y + 2.0, w - 4.0, BOARD_H - 4.0, 7.0, if waits { z.light } else if mine { mix(z.deep, tone, 0.42) } else { z.deep }, if !can { 0.18 } else if mine || over { 1.0 } else { 0.42 })
+        if over { frame_box(mut fb, c, x + 2.0, y + 2.0, w - 4.0, BOARD_H - 4.0, 7.0, 1.6, z.light, 0.9) }
+        let ink = if waits { z.ink } else { z.light }
+        if !mine {
+            draw_code(mut fb, c, code, x + w * 0.5, y + BOARD_H * 0.5 + 4.0, 8.6, 1.9, ink, if can { 0.6 } else { 0.25 })
+            continue
+        }
+        let name = label()
+        p.slot_name(slot.to_u64(), false, mut name)
+        draw_code(mut fb, c, code, x + 10.5, y + 13.0, 5.8, 1.35, ink, 0.8)
+        draw_within(name, mut fb, c, x + w * 0.5, y + BOARD_H - 9.5, 7.8, w - 14.0, ink, 1.0)
+    }
+
+    // what there is to play, and the key for each
+    for pass in 0..2 {
+        for i in 0..K_COUNT {
+            let black = i < K_DOWN && is_black(i)
+            if black != (pass == 1) { continue }
+            let (x, y, w, h) = p.slot_place(i)
+            if w == 0.0 { continue }
+            let waits = i.to_i32() + 1 == asking
+            let over = p.over == O_SLOT + i.to_i32()
+            let code = p.rules[S_KEYS + i]
+            let name = label()
+            p.slot_name(i, true, mut name)
+            if i < K_DOWN {
+                let col = if waits { z.warm } else if black { mix(z.ink, z.deep, if over { 0.9 } else { 0.55 }) } else { mix(z.light, z.deep, if over { 0.0 } else { 0.14 }) }
+                if black { fill_box(mut fb, c, x - 2.5, y - 1.0, w + 5.0, h + 3.5, 8.0, z.ink, 1.0) }
+                fill_box(mut fb, c, x + 1.6, y, w - 3.2, h, 7.0, col, 1.0)
+                let ink = if black && !waits { z.light } else { z.ink }
+                draw_code(mut fb, c, code, x + w * 0.5, y + h - (if black { 24.0 } else { 26.0 }), 11.0, 2.4, ink, 1.0)
+                name.draw(mut fb, c, x + (w - name.width(7.0)) * 0.5, y + h - 9.0, 7.0, 1.5, ink, 0.6)
+                continue
+            }
+            fill_box(mut fb, c, x + 2.5, y + 2.0, w - 5.0, h - 4.0, 8.0, if waits { z.light } else { z.deep }, if waits { 1.0 } else if over { 0.8 } else { 0.42 })
+            let ink = if waits { z.ink } else { z.light }
+            if i < K_PADS {
+                name.draw(mut fb, c, x + 14.0, y + h * 0.5 + 3.8, 9.0, 2.0, ink, 1.0)
+                draw_code(mut fb, c, if p.can_have(code) { code } else { 0 }, x + w - 24.0, y + h * 0.5 + 4.4, 10.4, 2.3, if waits { z.ink } else { z.warm }, 1.0)
+                continue
+            }
+            draw_code(mut fb, c, code, x + w * 0.5, y + 24.0, 11.0, 2.4, if waits { z.ink } else { z.warm }, 1.0)
+            draw_within(name, mut fb, c, x + w * 0.5, y + h - 11.0, 7.6, w - 16.0, ink, 0.85)
+        }
+    }
+}

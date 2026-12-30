@@ -2,7 +2,7 @@ namespace drip
 
 fn plug() -> Midi {
     let m = Midi {
-        set: [0; 144], values: [0.0; 74], keys: [0u8; 2048], waits: [0u8; 2048], sounding: [0u8; 128], poly: [0u8; 128],
+        set: [0; 198], values: [0.0; 74], keys: [0u8; 2048], waits: [0u8; 2048], sounding: [0u8; 128], poly: [0u8; 128],
         pedal: [0; 16], was: [0; 128], bank: 0, bank_low: 0, rpn: 0, rpn_low: 0, range: 0.0, bend: 0.0, press: 0, slide: 0.0,
         learning: 0, last: 0u32, count: 0u32, ends: 0, status: 0, first: 0, rolling: 0, ticks: 0, tempo: 0.0, tick_at: 0.0,
         head: 0u32, tail: 0u32, queue: [Event { kind: 0, id: 0, value: 0.0 }; 4096],

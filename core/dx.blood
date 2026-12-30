@@ -85,7 +85,7 @@ fn dx_case(mut fb: [u32], c: Canvas) {
             _ => {}
         }
     }
-    octave_words(mut fb, c, z.light, z.soft)
+    octave_words(mut fb, c, z.light)
 }
 
 fn dx_frame(mut fb: [u32], c: Canvas, x: f32, w: f32, col: Rgb, name: view str) {

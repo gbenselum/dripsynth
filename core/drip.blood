@@ -124,8 +124,6 @@ fn drip_case(mut fb: [u32], c: Canvas) {
         }
     }
     text_mid(mut fb, c, "octave", 111.0, 646.0, 5.8, 1.2, z.light, 1.0)
-    text_mid(mut fb, c, "z", 87.0, 660.0, 5.8, 1.2, z.soft, 0.7)
-    text_mid(mut fb, c, "x", 135.0, 660.0, 5.8, 1.2, z.soft, 0.7)
     // small drops where a piano has no black key
     for k in 0..4 { draw_drop(mut fb, c, 202.0 + KEY_GAPS[k] * 56.6, 592.0, 5.0, z.deep, 0.55) }
 }

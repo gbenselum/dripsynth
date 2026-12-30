@@ -458,43 +458,6 @@ fn Panel.drum_let_go(mut p: Panel) {
     p.pads.held = -1
 }
 
-/// A computer key: the pads lie under your left hand, and the numbers choose a pattern.
-fn Panel.drum_key(mut p: Panel, code: i32, down: bool) -> i32 {
-    let slot = code.to_u64()
-    let letters = PAD_LETTERS
-    for i in 0..letters.len() {
-        if letters.byte(i).to_i32() != code { continue }
-        let lane = PADS[i]
-        p.awake_at = p.time
-        if lane < 0 {
-            if down && p.keys[slot] == 0 {
-                p.keys[slot] = 1
-                p.put(B_ROLL, choice_value((choice(p.deep[B_ROLL], 6) + 1) % 6, 6))
-            } else if !down { p.keys[slot] = 0 }
-            return 1
-        }
-        if down && p.keys[slot] == 0 {
-            let note = LANE_NOTES[lane.to_u64()]
-            p.keys[slot] = note + 1
-            p.pads.lane = lane
-            p.send(EV_ON, note, 0.86)
-        } else if !down && p.keys[slot] > 0 {
-            p.send(EV_OFF, p.keys[slot] - 1, 0.0)
-            p.keys[slot] = 0
-        }
-        return 1
-    }
-    if code >= 49 && code <= 56 {
-        if down { p.put(B_PART, choice_value(code - 49, PARTS)) }
-        return 1
-    }
-    if code != 1 && code != 2 && code != 32 { return 0 }
-    if down {
-        if code == 32 { p.cycle(P_PLAY, 1) } else { p.next_kit(if code == 1 { -1 } else { 1 }) }
-    }
-    1
-}
-
 /// Writes down what the hands have played since the last frame.
 fn Panel.write_down(mut p: Panel, tele: [f32]) {
     let now = tele[441]

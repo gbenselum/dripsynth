@@ -1,0 +1,140 @@
+namespace drip
+
+/// Opens the page with the computer's keys, the way a hand would.
+fn open_keys(mut p: Panel) {
+    click(mut p, 1118.0, 75.0)
+    let (x, w) = p.go_place(2)
+    click(mut p, x + w * 0.5, GO_Y + 20.0)
+    click(mut p, HALF_X + 180.0, 72.0)
+    assert p.open == 2 && p.link.keys == 1
+}
+
+fn click_slot(mut p: Panel, slot: u64) {
+    let (x, y, w, h) = p.slot_place(slot)
+    assert w > 0.0
+    click(mut p, x + w * 0.5, y + h - 6.0)
+}
+
+fn click_board(mut p: Panel, code: i32) {
+    for i in 0i32..KEY_MANY {
+        if board_code(i) != code { continue }
+        let (x, y, w) = board_place(i)
+        return click(mut p, x + w * 0.5, y + BOARD_H * 0.5)
+    }
+    assert false
+}
+
+/// No key does two things in one place, and the panel's box for each thing leads to it.
+fn keys_apart(p: Panel) {
+    for i in 0..K_COUNT {
+        let a = p.rules[S_KEYS + i]
+        assert a == 0 || key_known(a)
+        for k in i + 1..K_COUNT {
+            assert a == 0 || a != p.rules[S_KEYS + k] || !sides_meet(slot_side(i), slot_side(k))
+        }
+    }
+}
+
+/// The note that a key starts, or -1.
+fn note_of(mut p: Panel, code: i32) -> i32 {
+    while p.poll().kind != 0 {}
+    p.key(code, 1)
+    let note = -1i32
+    let e = p.poll()
+    while e.kind != 0 {
+        if e.kind == EV_ON { note = e.id }
+        e = p.poll()
+    }
+    p.key(code, 0)
+    e = p.poll()
+    let off = -1i32
+    while e.kind != 0 {
+        if e.kind == EV_OFF { off = e.id }
+        e = p.poll()
+    }
+    assert off == note
+    note
+}
+
+fn keys_touch(mut p: Panel) {
+    p.linked(5, 0, 0)
+    keys_apart(p)
+    assert note_of(mut p, 97) == 48 && note_of(mut p, 39) == 65 && note_of(mut p, 113) == -1
+    open_keys(mut p)
+    // the highest note had no key; it gets one, and the choice goes out to be kept
+    click_slot(mut p, 28)
+    assert p.sounds_type(0) == 2
+    while p.poll().kind != 0 {}
+    assert p.sounds_type(113) == 1 && p.sounds_type(0) == 0
+    let e = p.poll()
+    assert e.kind == EV_RULE && e.id == (S_KEYS + 28).to_i32() && e.value == 113.0
+    assert note_of(mut p, 113) == 76
+    // two notes change places, also when the key is picked in the picture
+    click_slot(mut p, 0)
+    click_board(mut p, 115)
+    assert note_of(mut p, 115) == 48 && note_of(mut p, 97) == 50
+    // escape leaves all as it was, and so does a key drip doesn't know
+    click_slot(mut p, 0)
+    assert p.sounds_type(200) == 1 && p.sounds_type(0) == 2
+    assert p.sounds_type(27) == 1 && p.sounds_type(0) == 0 && note_of(mut p, 115) == 48
+    // rubbing out takes the key away
+    click_slot(mut p, 0)
+    p.sounds_type(8)
+    assert note_of(mut p, 115) == -1
+    keys_apart(p)
+    // the pads keep their own letters, but a key for both sides is taken from both
+    click_slot(mut p, K_PLAY)
+    p.sounds_type(122)
+    keys_apart(p)
+    assert p.rules[S_KEYS + K_PLAY] == 122
+    // a key that was pressed still ends its own note after the change
+    p.key(100, 1)
+    click_slot(mut p, 4)
+    p.sounds_type(107)
+    while p.poll().kind != 0 {}
+    p.key(100, 0)
+    let off = p.poll()
+    assert off.kind == EV_OFF && off.id == 52
+    for i in 0i32..p.layout_count() {
+        click(mut p, 1050.0 - (p.layout_count() - i).to_f32() * LAYOUT_W + 40.0, 116.0)
+        assert p.layout_worn(i.to_u64())
+        keys_apart(p)
+    }
+    click(mut p, 1096.0, 116.0)
+    for i in 0..K_COUNT { assert p.rules[S_KEYS + i] == KEY_RESTS[i] }
+    // closing the sheet asks no more
+    click_slot(mut p, 3)
+    p.shut_library()
+    assert p.sounds_type(0) == 0
+    // the pads
+    pick_face(mut p, FACE_DRUMS)
+    open_keys(mut p)
+    click_slot(mut p, K_PADS)
+    p.sounds_type(109)
+    assert note_of(mut p, 109) == LANE_NOTES[0] && note_of(mut p, 122) == -1
+    keys_apart(p)
+    for i in 0i32..3i32 {
+        click(mut p, 1050.0 - (3 - i).to_f32() * LAYOUT_W + 40.0, 116.0)
+        assert p.layout_worn(i.to_u64())
+        keys_apart(p)
+    }
+    // in a host the space bar and the arrows aren't drip's to give
+    p.linked(0, 0, 0)
+    click_slot(mut p, K_PLAY)
+    assert p.sounds_type(32) == 0 && p.sounds_type(0) == 2
+    p.sounds_type(1)
+    assert p.sounds_type(0) == 2
+}
+
+/// Whatever is given to whatever, no key ends up with two jobs.
+fn keys_shuffled(mut p: Panel, seed: u64) {
+    let s = seed | 1u64
+    for i in 0..400 {
+        s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        p.give_key((s >> 33u64) % K_COUNT, board_code(((s >> 45u64) % 52u64).to_i32()))
+    }
+    keys_apart(p)
+}
+
+test "any key can be given to any note, pad or button" { provide { std.Unsafe } { provide { Room } { with_panel(29, 0u64) } } }
+test "no key ever does two things" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(30, seed) } } }

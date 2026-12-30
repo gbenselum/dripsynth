@@ -25,7 +25,9 @@ pub const S_PROFILE: u64 = 8
 pub const S_FOUND: u64 = 9
 /// For each controller, the parameter it was taught plus one, or 0.
 pub const S_MAP: u64 = 16
-pub const SETTINGS: u64 = 144
+/// After the knobs of all controllers come the computer's keys; see `keys.blood`.
+pub const S_KEYS: u64 = 144
+pub const SETTINGS: u64 = 198
 
 const TOPS: [i32; 10] = [16, 24, 3, 6, 24, 12, 2, 1, 6, 6]
 const RESTS: [i32; 10] = [0, 2, 1, 3, 12, 1, 0, 1, 0, 0]
@@ -90,7 +92,7 @@ pub const M_DEEP: i32 = 14
 
 @repr(C)
 pub struct Midi {
-    set: [i32; 144],
+    set: [i32; 198],
     /// Where drip's knobs are.
     values: [f32; 74],
     /// For each channel and key, the note it started plus one. A key that comes up stops that
@@ -134,7 +136,7 @@ pub struct Midi {
 
 /// Gets a zeroed `Midi` ready to use.
 pub fn Midi.init(mut m: Midi) {
-    for i in 0..10 { m.set[i] = RESTS[i] }
+    for i in 0..SETTINGS { m.set[i] = setting_rest(i) }
     for i in 0..128 { m.was[i] = -1 }
     preset(0, mut m.values)
     m.range = 2.0
@@ -150,13 +152,14 @@ pub fn Midi.init(mut m: Midi) {
 pub fn setting_clamp(id: u64, value: i32) -> i32 {
     if id < 10 { return std.num.clamp(value, 0, TOPS[id]) }
     if id < S_MAP { return 0 }
+    if id >= S_KEYS { return if key_known(value) { value } else { 0 } }
     if value < 0 || value > 74 { 0 } else { value }
 }
 
-pub fn setting_rest(id: u64) -> i32 { if id < 10 { RESTS[id] } else { 0 } }
+pub fn setting_rest(id: u64) -> i32 { if id < 10 { RESTS[id] } else if id >= S_KEYS && id < SETTINGS { KEY_RESTS[id - S_KEYS] } else { 0 } }
 
 pub fn Midi.change(mut m: Midi, id: i32, value: i32) {
-    if id < 0 || id >= 144 { return }
+    if id < 0 || id >= 198 { return }
     let i = id.to_u64()
     let v = setting_clamp(i, value)
     if v == m.set[i] && i != S_BEND { return }
@@ -204,13 +207,13 @@ fn Midi.heard(mut m: Midi, kind: u32, channel: i32, a: i32, b: i32) {
 fn Midi.hears(m: Midi, channel: i32) -> bool { m.set[S_CHANNEL] == 0 || m.set[S_CHANNEL] == channel + 1 }
 
 /// The profile in use.
-pub fn profile_of(set: [i32; 144]) -> i32 {
+pub fn profile_of(set: [i32; 198]) -> i32 {
     let p = if set[S_PROFILE] > 0 { set[S_PROFILE] } else { set[S_FOUND] }
     if p == 0 { ANY } else { p }
 }
 
 /// What a controller moves: what it was taught, or what the device's profile says. -1 for nothing.
-pub fn cc_target(set: [i32; 144], channel: i32, cc: i32) -> i32 {
+pub fn cc_target(set: [i32; 198], channel: i32, cc: i32) -> i32 {
     if cc < 0 || cc > 119 { return -1 }
     let own = set[S_MAP + cc.to_u64()]
     if own > 0 { return own - 1 }
@@ -279,7 +282,7 @@ fn target_has(target: i32, id: i32) -> bool {
 }
 
 /// The controller that turns a parameter, or -1. One it was taught comes first.
-pub fn cc_of(set: [i32; 144], id: i32) -> i32 {
+pub fn cc_of(set: [i32; 198], id: i32) -> i32 {
     for cc in 0..120 { if set[S_MAP + cc] == id + 1 { return cc.to_i32() } }
     for i in 0..120 {
         // any keyboard shows the numbers most of them use, which are the high ones

@@ -54,7 +54,7 @@ pub struct Panel {
     past: Past,
     roll_view: Roll,
     /// The MIDI settings, and what the settings screen knows about the keyboard.
-    rules: [i32; 144],
+    rules: [i32; 198],
     link: Link,
     shown: [f32; 112],
     press: [f32; 112],
@@ -157,7 +157,7 @@ pub fn Panel.init(mut p: Panel) {
     p.x = 600.0
     p.y = 300.0
     p.seed = 9001u32
-    for i in 0..16 { p.rules[i] = setting_rest(i) }
+    for i in 0..SETTINGS { p.rules[i] = setting_rest(i) }
     for i in 0..WIDGETS { p.shown[i] = p.params[widget(i, p.skin, false).param] }
     for i in 0..16 { p.memory[i] = choice_value(13, 26) }
 }
@@ -493,46 +493,12 @@ fn Panel.let_go(mut p: Panel) {
     p.held = -1
 }
 
-/// A computer key. `code` is its lower-case letter, 1 for left, 2 for right, 32 for space.
-/// Returns 1 when drip used it.
-pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
-    if code < 0 || code > 127 { return 0 }
-    if drumming(p.deep) { return p.drum_key(code, down == 1) }
-    let slot = code.to_u64()
-    let letters = KEY_LETTERS
-    for i in 0..letters.len() {
-        if letters.byte(i).to_i32() == code {
-            p.awake_at = p.time
-            if down == 1 && p.keys[slot] == 0 {
-                let note = 48 + i.to_i32() + p.shift()
-                p.keys[slot] = note + 1
-                p.send(EV_ON, note, 0.85)
-            } else if down == 0 && p.keys[slot] > 0 {
-                let note = p.keys[slot] - 1
-                p.keys[slot] = 0
-                p.send(EV_OFF, note, 0.0)
-            }
-            return 1
-        }
-    }
-    if code != 1 && code != 2 && code != 32 && code != 122 && code != 120 { return 0 }
-    if down == 1 {
-        let now = choice(p.params[P_PRESET], SOUND_SLOTS)
-        let oct = choice(p.params[P_OCT], 5)
-        if code == 1 { p.load(p.beside(now, -1)) }
-        if code == 2 { p.load(p.beside(now, 1)) }
-        if code == 32 { p.cycle(P_PLAY, 1) }
-        if code == 122 { p.set(P_OCT, choice_value(std.num.max(oct - 1, 0), 5)) }
-        if code == 120 { p.set(P_OCT, choice_value(std.num.min(oct + 1, 4), 5)) }
-    }
-    1
-}
-
 /// Lets go of everything, for when the window loses the keyboard.
 pub fn Panel.blur(mut p: Panel) {
     p.let_go()
     p.drum_let_go()
     p.stop_typing()
+    p.link.asking = 0
     if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
     p.release_key()
@@ -702,7 +668,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
 }
 
 fn Panel.look(p: Panel, i: u64) -> Look {
-    Look { value: p.shown[i], press: p.press[i], hover: p.hover[i], lit: p.lit[i] }
+    Look { value: p.shown[i], press: p.press[i], hover: p.hover[i], lit: p.lit[i], key: if i >= W_KEY && i < W_KEY + 29 { p.rules[S_KEYS + i - W_KEY] } else { 0 } }
 }
 
 /// Moves everything on by `dt` seconds and paints what changed into `fb`, whose pixels are RGBA.
@@ -722,7 +688,10 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         p.w = w
         p.h = h
         p.worn = p.dress()
-        if drumming(p.deep) { draw_drum_case(mut back, c) } else { draw_case(mut back, c) }
+        if drumming(p.deep) { draw_drum_case(mut back, c) } else {
+            draw_case(mut back, c)
+            p.draw_octave_keys(mut back, c)
+        }
         for i in 0..size { fb[i] = back[i] }
         rects[0] = 0
         rects[1] = 0

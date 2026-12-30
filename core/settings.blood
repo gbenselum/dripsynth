@@ -16,6 +16,9 @@ pub struct Link {
     /// The parameter that waits for a knob, plus one.
     learning: i32,
     page: i32,
+    /// 1 while the sheet shows the computer's keys, and what waits for one, plus one.
+    keys: i32,
+    asking: i32,
     /// What came in last, as `Midi.heard` packs it, and when.
     last: u32,
     at: f32,
@@ -97,13 +100,15 @@ fn Panel.draw_sheet_top(p: Panel, mut fb: [u32], c: Canvas, z: Palette, name: st
 
 /// A MIDI setting changed elsewhere, or a knob was taught.
 pub fn Panel.rule(mut p: Panel, id: i32, value: i32) {
-    if id < 0 || id >= 144 { return }
+    if id < 0 || id >= 198 { return }
     let i = id.to_u64()
     let v = setting_clamp(i, value)
-    if i >= S_MAP && v > 0 && v == p.link.learning { p.link.learning = 0 }
+    if i >= S_MAP && i < S_KEYS && v > 0 && v == p.link.learning { p.link.learning = 0 }
     if v == p.rules[i] { return }
     p.rules[i] = v
     p.stale = 1
+    // the signs on the keys and the pads
+    if i >= S_KEYS { p.worn = 0 }
 }
 
 /// How MIDI is doing, how many inputs there are, and which is in use, counting from 1.
@@ -159,6 +164,7 @@ fn Panel.send_rule(mut p: Panel, id: u64, value: i32) {
     if v == p.rules[id] { return }
     p.rules[id] = v
     p.stale = 1
+    if id >= S_KEYS { p.worn = 0 }
     p.send(EV_RULE, id.to_i32(), v.to_f32())
 }
 
@@ -169,6 +175,8 @@ fn Panel.has_row(p: Panel, row: i32) -> bool { p.link.state > 0 || (row != R_INP
 
 fn Panel.beneath(p: Panel, x: f32, y: f32) -> i32 {
     if within(x, y, 1104.0, 50.0, 44.0, 40.0) { return O_CLOSE }
+    if within(x, y, HALF_X, 54.0, 240.0, 36.0) { return O_HALF + (if x < HALF_X + 118.0 { 0 } else { 1 }) }
+    if p.link.keys == 1 { return p.key_beneath(x, y) }
     if within(x, y, 60.0, ROW_TOP, ROW_X + ROW_W - 60.0, ROW_STEP * ROW_COUNT.to_f32()) {
         let row = ((y - ROW_TOP) / ROW_STEP).to_i32()
         if !p.has_row(row) { return 0 }
@@ -236,6 +244,13 @@ fn Panel.adjust(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
         p.over = on
         p.stale = 1
         if on == O_CLOSE { return p.shut_library() }
+        if on == O_HALF || on == O_HALF + 1 {
+            p.stop_learning()
+            p.link.asking = 0
+            p.link.keys = on - O_HALF
+            return
+        }
+        if p.link.keys == 1 { return p.pick_key(on) }
         if on >= O_ROW && on < O_CELL { return p.turn_row((on - O_ROW) / 2, (on - O_ROW) % 2 * 2 - 1) }
         if on >= O_CELL && on < O_WIPE {
             let id = p.cell_param(on - O_CELL)
@@ -253,7 +268,7 @@ fn Panel.adjust(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
         return
     }
     if kind == UP { p.hand = 0 }
-    if kind == WHEEL && delta != 0.0 && on >= O_ROW && on < O_CELL && on != O_ROW && on != O_ROW + 1 {
+    if kind == WHEEL && p.link.keys == 0 && delta != 0.0 && on >= O_ROW && on < O_CELL && on != O_ROW && on != O_ROW + 1 {
         p.roll += std.f32.clamp(delta, -1.0, 1.0)
         let whole = p.roll.to_i32()
         if whole != 0 {
@@ -387,6 +402,11 @@ fn Panel.draw_settings(p: Panel, mut fb: [u32], full: Canvas) {
     let c = full.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
     draw_sheet(mut fb, c, z)
     p.draw_sheet_top(mut fb, c, z, "settings")
+    p.draw_tabs(mut fb, c, z)
+    if p.link.keys == 1 {
+        text(mut fb, c, "play drip from your computer's keys", 70.0, 77.0, 10.0, 2.2, z.light, 1.0)
+        return p.draw_key_page(mut fb, c, z)
+    }
     p.draw_heard(mut fb, c, z)
 
     for row in 0..ROW_COUNT {

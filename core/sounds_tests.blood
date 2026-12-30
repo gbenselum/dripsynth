@@ -48,6 +48,8 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         26 => mono_leaf(mut p)
         27 => phone_comes(mut p)
         28 => menu_touch(mut p)
+        29 => keys_touch(mut p)
+        30 => keys_shuffled(mut p, seed)
         _ => { assert false }
     }
 }
