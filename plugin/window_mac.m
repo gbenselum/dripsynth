@@ -52,7 +52,7 @@ static void point(DripSynthEditorView_1 *v, int kind, NSEvent *e, double delta) 
 @implementation DripSynthEditorView_1
 
 - (void)show {
-    Picture p = editor_picture(editor);
+    Drawn p = editor_picture(editor);
     if (!p.pixels) return;
     // The screen keeps a picture after we hand it over, and we draw on, so it gets a copy.
     size_t size = (size_t)p.width * (size_t)p.height * 4;

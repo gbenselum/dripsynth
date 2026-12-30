@@ -1260,8 +1260,8 @@ static void editor_hear(Editor *e) {
     }
 }
 
-Picture editor_tick(Editor *e) {
-    if (!e->front) return (Picture){0};
+Drawn editor_tick(Editor *e) {
+    if (!e->front) return (Drawn){0};
     double now = window_seconds(), dt = now - e->last;
     e->last = now;
     Drip *d = e->drip;
@@ -1279,12 +1279,12 @@ Picture editor_tick(Editor *e) {
     }
     editor_drain(e);
     book_follow(e, now);
-    return (Picture){e->front, e->w, e->h, e->rects, count};
+    return (Drawn){e->front, e->w, e->h, e->rects, count};
 }
 
-Picture editor_picture(const Editor *e) {
+Drawn editor_picture(const Editor *e) {
     static const int32_t all[4] = {0, 0, 1 << 16, 1 << 16};
-    return e->front ? (Picture){e->front, e->w, e->h, all, 1} : (Picture){0};
+    return e->front ? (Drawn){e->front, e->w, e->h, all, 1} : (Drawn){0};
 }
 
 void editor_pointer(Editor *e, int kind, double x, double y, double delta, int fine) {

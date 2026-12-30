@@ -89,7 +89,7 @@ double window_seconds(void) {
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 
-static void paint(Pane *w, Picture p) {
+static void paint(Pane *w, Drawn p) {
     if (!p.pixels) return;
     if (!w->image || w->image->width != p.width || w->image->height != p.height) {
         if (w->image) {

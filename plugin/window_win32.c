@@ -45,7 +45,7 @@ double window_seconds(void) {
     return (double)now.QuadPart / (double)rate.QuadPart;
 }
 
-static void paint(HDC dc, Picture p) {
+static void paint(HDC dc, Drawn p) {
     if (!p.pixels) return;
     // Naming the masks lets Windows take the pixels as they are, red first.
     struct { BITMAPINFOHEADER head; DWORD masks[3]; } info = {

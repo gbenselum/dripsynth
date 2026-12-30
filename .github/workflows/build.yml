@@ -110,12 +110,14 @@ jobs:
         run: |
           mkdir headers
           tar -C headers -xf parts/part-mac/part.tar work
+          bad=0
           for arch in arm64 x86_64; do
               for file in plugin/*.[cm]; do
                   [[ $file != *x11* && $file != *win32* ]] || continue
-                  clang -arch "$arch" -fsyntax-only -Wall -Wno-deprecated-declarations -Wno-multichar -Iplugin -Iheaders/work "$file"
+                  clang -arch "$arch" -fsyntax-only -Wall -Wno-deprecated-declarations -Wno-multichar -Iplugin -Iheaders/work "$file" || bad=1
               done
           done
+          exit $bad
       - name: Make the downloads
         run: |
           mkdir -p get
