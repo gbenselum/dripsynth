@@ -126,6 +126,24 @@ pub fn c_panel_cursor(p: Panel) -> i32 {
     if p.hot >= 0 || p.over > 0 { 1 } else { 0 }
 }
 
+/// Copies the name a host shows to `out`: it stands alone, where the panel's needs its neighbours.
+@export("drip_host_name")
+pub fn c_host_name(id: i32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 74 { return 0u32 }
+    copy_text(HOST_NAMES[id.to_u64()], mut out)
+}
+
+/// The folder a host may put a parameter in, or a deep value when 74 is added to its id.
+@export("drip_host_group")
+pub fn c_host_group(id: i32) -> i32 { if id < 0 { 0 } else { host_group(id.to_u64()) } }
+
+/// The name of a folder. There is one for each number from 0 until this returns 0.
+@export("drip_host_group_name")
+pub fn c_host_group_name(group: i32, mut out: [u8]) -> u32 {
+    if group < 0 || group >= 8 { return 0u32 }
+    copy_text(HOST_GROUPS[group.to_u64()], mut out)
+}
+
 /// Writes a parameter's value the way the panel shows it, and returns its length.
 @export("drip_param_text")
 pub fn c_param_text(id: i32, value: f32, mut out: [u8]) -> u32 {
@@ -188,6 +206,12 @@ pub fn c_render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32
 @export("drip_drum_outs")
 pub fn c_drum_outs() -> u32 { DRUM_OUTS.to_u32() }
 
+@export("drip_drum_name")
+pub fn c_drum_name(which: i32, mut out: [u8]) -> u32 {
+    if which < 0 || which >= 11 { return 0u32 }
+    copy_text(DRUM_NAMES[which.to_u64()], mut out)
+}
+
 // ---- files and letters
 
 /// Hands the panel a file that was opened or dropped on it. Returns how many sounds it held.
@@ -210,6 +234,11 @@ pub fn c_panel_file_name(p: Panel, kind: i32, mut out: [u8]) -> u32 {
 /// when something was waiting for letters. Only then keep the key from `drip_panel_key`.
 @export("drip_panel_type")
 pub fn c_panel_type(mut p: Panel, code: i32) -> i32 { p.sounds_type(code) }
+
+/// Whether something waits for letters, so that a phone knows when to show its keyboard. The code 0
+/// is no letter: it only asks.
+@export("drip_panel_typing")
+pub fn c_panel_typing(mut p: Panel) -> i32 { p.sounds_type(0) }
 
 /// 0 goes back, 1 goes forward again, and 2 changes between A and B.
 @export("drip_panel_command")

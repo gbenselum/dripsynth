@@ -3,10 +3,12 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "drip.h"
+#include "files.h"
 #include "vst3_c_api.h"
 #include "window.h"
 
@@ -35,8 +37,12 @@ enum {
     // Then one for each controller of each channel.
     CC_FIRST = 1000, CCS = 131, CC_END = CC_FIRST + 16 * CCS, CC_BEND = 129, CC_PROGRAM = 130,
     EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
-    SETTINGS = 144, S_CHANNEL = 0, QUEUES = 128,
-    TELEMETRY = 392, RECTS = 512, NOTES = 64,
+    // The deep values come after those. A slot counts the parameters and then all deep values.
+    DEEP_FIRST = 4000, DEEP = 640, SLOTS = PARAMS + DEEP,
+    SETTINGS = 144, S_CHANNEL = 0, QUEUES = 512,
+    TELEMETRY = 448, RECTS = 512, NOTES = 64,
+    DRUMS = 11,  // kinds of drums, each with an output of its own
+    CHUNK = 512, // samples to render at once, a multiple of what the engine renders at once
     WIDTH = 1200, HEIGHT = 820,
 };
 
@@ -70,8 +76,10 @@ typedef struct Drip {
     uint32_t moved[CCS * 16 / 32 + 1]; // controllers the host has moved so far
     uint32_t since;              // samples since the last telemetry
 
-    _Atomic float values[PARAMS];
-    atomic_bool dirty[PARAMS]; // changed on the panel or by a loaded project
+    _Atomic float values[SLOTS];
+    atomic_bool dirty[SLOTS], any_dirty; // changed on the panel or by a loaded project
+    short named[DEEP]; // the deep values a host may automate, which are those with a name
+    int names;
     atomic_bool active;
     atomic_int skin; // how the panel looks; the sound never sees it
 
@@ -81,7 +89,12 @@ typedef struct Drip {
     atomic_bool taught[SETTINGS], any_taught;
     atomic_int learn; // the parameter that waits for a knob, -1 for none, -2 for nothing new
     atomic_uint heard;
-    atomic_bool turned[PARAMS], any_turned; // moved by a knob, for the panel to show
+    atomic_bool turned[SLOTS], any_turned; // moved by a knob, for the panel to show
+
+    // The outputs of single drums, a bit for each, and the side input, while the host uses them.
+    atomic_uint apart;
+    atomic_bool listening;
+    float parts[DRUMS * 2 * CHUNK], side[CHUNK], spare[2][CHUNK];
 
     // Notes played on the panel, on their way to the sound.
     struct { int note; float velocity; } notes[NOTES];
@@ -94,6 +107,31 @@ typedef struct Drip {
     Editor *editor;
     int width, height; // how big the window was last time
 } Drip;
+
+// The slot of what a host calls `id`, or -1.
+static int slot_of(uint32_t id) { return id < PARAMS ? (int)id : id >= DEEP_FIRST && id < DEEP_FIRST + DEEP ? PARAMS + (int)(id - DEEP_FIRST) : -1; }
+static uint32_t id_of(int slot) { return (uint32_t)(slot < PARAMS ? slot : DEEP_FIRST + slot - PARAMS); }
+static int choices_of(int slot) { return slot < PARAMS ? drip_param_choices(slot) : drip_deep_choices(slot - PARAMS); }
+
+// The name of a slot, which is empty for a deep value that isn't worth automating.
+static char *name_of(int slot, char out[64]) {
+    out[slot < PARAMS ? drip_host_name(slot, (uint8_t *)out, 63) : drip_deep_name(slot - PARAMS, (uint8_t *)out, 63)] = 0;
+    return out;
+}
+
+// A new value on its way to the sound.
+static void change(Drip *d, int slot, float value) {
+    atomic_store(&d->values[slot], value);
+    atomic_store(&d->dirty[slot], true);
+    atomic_store(&d->any_dirty, true);
+}
+
+// The sound gets a value.
+static void sound(Drip *d, int slot, float value) {
+    if (slot >= PARAMS) return drip_deep(d->engine, slot - PARAMS, value);
+    drip_param(d->engine, slot, value);
+    drip_midi_param(d->ears, slot, value);
+}
 
 static void look(Drip *d) {
     if (atomic_flag_test_and_set_explicit(&d->looking, memory_order_acquire)) return;
@@ -114,6 +152,14 @@ static void hear(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at) {
         }
         drip_midi_apply(d->engine, kind, id, out[1]);
         if (kind != 1 && kind != 10) continue;
+        // A sound that a keyboard picked is one of the library, where the deep values rest.
+        for (int i = 0; kind == 10 && id == P_PRESET && i < (int)drip_deep_sound(); i++) {
+            float rest = drip_deep_rest(i);
+            if (atomic_load_explicit(&d->values[PARAMS + i], memory_order_relaxed) == rest) continue;
+            atomic_store_explicit(&d->values[PARAMS + i], rest, memory_order_relaxed);
+            atomic_store(&d->turned[PARAMS + i], true);
+            drip_deep(d->engine, i, rest);
+        }
         atomic_store_explicit(&d->values[id], out[1], memory_order_relaxed);
         atomic_store(&d->turned[id], true);
         atomic_store(&d->any_turned, true);
@@ -135,10 +181,9 @@ static void wake(Drip *d) {
         atomic_store(&d->ruled[i], false);
         drip_midi_set(d->ears, i, atomic_load(&d->rules[i]));
     }
-    for (int i = 0; i < PARAMS; i++) {
+    for (int i = 0; i < SLOTS; i++) {
         atomic_store(&d->dirty[i], false);
-        drip_param(d->engine, i, atomic_load(&d->values[i]));
-        drip_midi_param(d->ears, i, atomic_load(&d->values[i]));
+        sound(d, i, atomic_load(&d->values[i]));
     }
     hear(d, NULL, 0);
     atomic_store(&d->note_out, atomic_load(&d->note_in));
@@ -148,11 +193,9 @@ static void wake(Drip *d) {
 
 // What the panel changed since the last block.
 static void catch_up(Drip *d) {
-    for (int i = 0; i < PARAMS; i++) {
-        if (atomic_exchange_explicit(&d->dirty[i], false, memory_order_acquire)) {
-            float v = atomic_load_explicit(&d->values[i], memory_order_relaxed);
-            drip_param(d->engine, i, v);
-            drip_midi_param(d->ears, i, v);
+    if (atomic_exchange(&d->any_dirty, false)) {
+        for (int i = 0; i < SLOTS; i++) {
+            if (atomic_exchange(&d->dirty[i], false)) sound(d, i, atomic_load(&d->values[i]));
         }
     }
     if (atomic_exchange(&d->any_ruled, false)) {
@@ -170,10 +213,10 @@ static void catch_up(Drip *d) {
 
 // A parameter or a controller reaches the sound.
 static void turn(Drip *d, uint32_t id, double value) {
-    if (id < PARAMS) {
-        atomic_store_explicit(&d->values[id], clean(value), memory_order_relaxed);
-        drip_param(d->engine, (int)id, clean(value));
-        drip_midi_param(d->ears, (int)id, clean(value));
+    int slot = slot_of(id);
+    if (slot >= 0) {
+        atomic_store_explicit(&d->values[slot], clean(value), memory_order_relaxed);
+        sound(d, slot, clean(value));
         return;
     }
     if (id >= CC_FIRST && id < CC_END) {
@@ -242,31 +285,45 @@ static Result CALL component_terminate(void *p) { let_go_of_handler(OF(Drip, com
 static Result CALL component_controller_id(void *p, Steinberg_TUID id) { (void)p, (void)id; return Steinberg_kNotImplemented; }
 static Result CALL component_io_mode(void *p, Steinberg_Vst_IoMode mode) { (void)p, (void)mode; return Steinberg_kNotImplemented; }
 
-static bool has_bus(Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir) {
-    return (type == Steinberg_Vst_MediaTypes_kAudio && dir == Steinberg_Vst_BusDirections_kOutput)
-        || (type == Steinberg_Vst_MediaTypes_kEvent && dir == Steinberg_Vst_BusDirections_kInput);
+// Notes come in, and sound goes out. Beside the main output each kind of drum has one, and there is
+// an input for what the sound makes room for. Hosts only see those as off until someone wants them.
+static i32 bus_count(Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir) {
+    bool in = dir == Steinberg_Vst_BusDirections_kInput;
+    if (!in && dir != Steinberg_Vst_BusDirections_kOutput) return 0;
+    if (type == Steinberg_Vst_MediaTypes_kAudio) return in ? 1 : 1 + DRUMS;
+    return type == Steinberg_Vst_MediaTypes_kEvent && in;
 }
 
-static i32 CALL component_bus_count(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir) { (void)p; return has_bus(type, dir); }
+static bool has_bus(Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir, i32 index) { return index >= 0 && index < bus_count(type, dir); }
+
+static i32 CALL component_bus_count(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir) { (void)p; return bus_count(type, dir); }
 
 static Result CALL component_bus_info(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir, i32 index, struct Steinberg_Vst_BusInfo *bus) {
     (void)p;
-    if (!bus || index != 0 || !has_bus(type, dir)) return Steinberg_kInvalidArgument;
-    bool audio = type == Steinberg_Vst_MediaTypes_kAudio;
+    if (!bus || !has_bus(type, dir, index)) return Steinberg_kInvalidArgument;
+    bool audio = type == Steinberg_Vst_MediaTypes_kAudio, in = dir == Steinberg_Vst_BusDirections_kInput;
+    bool extra = audio && (in || index > 0);
+    char name[64] = "out";
+    if (extra && !in) name[drip_drum_name(index - 1, (uint8_t *)name, sizeof name - 1)] = 0;
     bus->mediaType = type;
     bus->direction = dir;
     bus->channelCount = audio ? 2 : 16;
-    wide(bus->name, audio ? "out" : "notes", 128);
-    bus->busType = Steinberg_Vst_BusTypes_kMain;
-    bus->flags = Steinberg_Vst_BusInfo_BusFlags_kDefaultActive;
+    wide(bus->name, !audio ? "notes" : in ? "sidechain" : name, 128);
+    bus->busType = extra ? Steinberg_Vst_BusTypes_kAux : Steinberg_Vst_BusTypes_kMain;
+    bus->flags = extra ? 0 : Steinberg_Vst_BusInfo_BusFlags_kDefaultActive;
     return OK;
 }
 
 static Result CALL component_routing(void *p, struct Steinberg_Vst_RoutingInfo *in, struct Steinberg_Vst_RoutingInfo *out) { (void)p, (void)in, (void)out; return Steinberg_kNotImplemented; }
 
 static Result CALL component_activate_bus(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir, i32 index, Steinberg_TBool on) {
-    (void)p, (void)on;
-    return index == 0 && has_bus(type, dir) ? OK : Steinberg_kInvalidArgument;
+    Drip *d = OF(Drip, component, p);
+    if (!has_bus(type, dir, index)) return Steinberg_kInvalidArgument;
+    if (type != Steinberg_Vst_MediaTypes_kAudio) return OK;
+    if (dir == Steinberg_Vst_BusDirections_kInput) atomic_store(&d->listening, on != 0);
+    else if (index > 0 && on) atomic_fetch_or(&d->apart, 1u << (index - 1));
+    else if (index > 0) atomic_fetch_and(&d->apart, ~(1u << (index - 1)));
+    return OK;
 }
 
 static Result CALL component_active(void *p, Steinberg_TBool on) {
@@ -292,7 +349,7 @@ static bool move_all(struct Steinberg_IBStream *s, unsigned char *bytes, i32 n, 
 static void put32(unsigned char *out, uint32_t v) { for (int i = 0; i < 4; i++) out[i] = (unsigned char)(v >> (8 * i)); }
 static uint32_t get32(const unsigned char *in) { return in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24; }
 
-static void editor_param(Editor *e, int id, float value);
+static void editor_value(Editor *e, int slot, float value);
 static void editor_skin(Editor *e, int skin);
 static void editor_rule(Editor *e, int id, int value);
 
@@ -302,24 +359,55 @@ static void rule(Drip *d, int id, int value) {
     atomic_store(&d->any_ruled, true);
 }
 
+static void put_floats(unsigned char *out, const _Atomic float *in, int n) {
+    for (int i = 0; i < n; i++) {
+        float v = atomic_load(&in[i]);
+        uint32_t bits;
+        memcpy(&bits, &v, 4);
+        put32(out + i * 4, bits);
+    }
+}
+
+static float get_float(const unsigned char *in) {
+    uint32_t bits = get32(in);
+    float v;
+    memcpy(&v, &bits, 4);
+    return clean(v);
+}
+
 // A project keeps "drip", how many parameters follow, those, the skin, how many settings follow,
-// and those.
+// and those. After that come parts that each have a name of four letters and a length, so that a
+// drip can skip what it doesn't know. "deep" has how many deep values follow, and those.
 static Result CALL component_get_state(void *p, struct Steinberg_IBStream *s) {
     Drip *d = OF(Drip, component, p);
     if (!s) return Steinberg_kInvalidArgument;
-    unsigned char bytes[8 + PARAMS * 4 + 8 + SETTINGS * 4] = "drip";
+    unsigned char bytes[8 + PARAMS * 4 + 8 + SETTINGS * 4 + 12 + DEEP * 4] = "drip";
     put32(bytes + 4, PARAMS);
-    for (int i = 0; i < PARAMS; i++) {
-        float v = atomic_load(&d->values[i]);
-        uint32_t bits;
-        memcpy(&bits, &v, 4);
-        put32(bytes + 8 + i * 4, bits);
-    }
+    put_floats(bytes + 8, d->values, PARAMS);
     unsigned char *rest = bytes + 8 + PARAMS * 4;
     put32(rest, (uint32_t)atomic_load(&d->skin));
     put32(rest + 4, SETTINGS);
     for (int i = 0; i < SETTINGS; i++) put32(rest + 8 + i * 4, (uint32_t)atomic_load(&d->rules[i]));
+    rest += 8 + SETTINGS * 4;
+    memcpy(rest, "deep", 4);
+    put32(rest + 4, 4 + DEEP * 4);
+    put32(rest + 8, DEEP);
+    put_floats(rest + 12, d->values + PARAMS, DEEP);
     return move_all(s, bytes, sizeof bytes, true) ? OK : NO;
+}
+
+static bool skip(struct Steinberg_IBStream *s, uint32_t n) {
+    unsigned char bytes[1024];
+    for (uint32_t m; n > 0; n -= m) {
+        m = n < sizeof bytes ? n : sizeof bytes;
+        if (!move_all(s, bytes, (i32)m, false)) return false;
+    }
+    return true;
+}
+
+static void load(Drip *d, int slot, float value) {
+    change(d, slot, value);
+    editor_value(d->editor, slot, value);
 }
 
 static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
@@ -329,41 +417,46 @@ static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
     if (!move_all(s, bytes, 8, false) || memcmp(bytes, "drip", 4) != 0) return NO;
     uint32_t all = get32(bytes + 4), n = all > PARAMS ? PARAMS : all; // a later drip may save more
     if (!move_all(s, bytes + 8, (i32)n * 4, false)) return NO;
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t bits = get32(bytes + 8 + i * 4);
-        float v;
-        memcpy(&v, &bits, 4);
-        atomic_store(&d->values[i], clean(v));
-        atomic_store(&d->dirty[i], true);
-        editor_param(d->editor, (int)i, clean(v));
-    }
+    for (uint32_t i = 0; i < n; i++) load(d, (int)i, get_float(bytes + 8 + i * 4));
     if (all == OLD_PARAMS) {
         // Before the library there were 16 sounds and fewer parameters. The new ones rest.
         float rest[PARAMS];
         drip_preset(0, rest, PARAMS);
         rest[P_PRESET] = floorf(atomic_load(&d->values[P_PRESET]) * 15 + 0.5f) / 1023;
-        for (int i = P_PRESET; i < PARAMS; i = i < OLD_PARAMS ? OLD_PARAMS : i + 1) {
-            atomic_store(&d->values[i], rest[i]);
-            atomic_store(&d->dirty[i], true);
-            editor_param(d->editor, i, rest[i]);
-        }
+        for (int i = P_PRESET; i < PARAMS; i = i < OLD_PARAMS ? OLD_PARAMS : i + 1) load(d, i, rest[i]);
     }
     // The first drip had no skins, so its projects end here.
-    unsigned char skin[4], more[SETTINGS * 4];
-    bool goes_on = all == n && move_all(s, skin, 4, false) && get32(skin) < 64;
+    unsigned char head[8], more[SETTINGS * 4];
+    bool goes_on = all == n && move_all(s, head, 4, false) && get32(head) < 64;
     if (goes_on) {
-        atomic_store(&d->skin, (int)get32(skin));
-        editor_skin(d->editor, (int)get32(skin));
+        atomic_store(&d->skin, (int)get32(head));
+        editor_skin(d->editor, (int)get32(head));
     }
     // The settings came after that. Without them, they rest.
-    uint32_t kept = goes_on && move_all(s, skin, 4, false) ? get32(skin) : 0;
-    if (kept > SETTINGS) kept = SETTINGS;
-    if (kept && !move_all(s, more, (i32)kept * 4, false)) kept = 0;
+    goes_on = goes_on && move_all(s, head, 4, false);
+    uint32_t saved = goes_on ? get32(head) : 0, kept = saved > SETTINGS ? SETTINGS : saved;
+    if (kept && !move_all(s, more, (i32)kept * 4, false)) kept = 0, goes_on = false;
     for (int i = 0; i < SETTINGS; i++) {
         int v = (uint32_t)i < kept ? (int)get32(more + i * 4) : drip_setting_rest(i);
         rule(d, i, v);
         editor_rule(d->editor, i, v);
     }
+    // Then the parts with a name.
+    float deep[DEEP];
+    for (int i = 0; i < DEEP; i++) deep[i] = drip_deep_rest(i);
+    goes_on = goes_on && saved < 1 << 20 && skip(s, (saved - kept) * 4);
+    while (goes_on && move_all(s, head, 8, false)) {
+        uint32_t length = get32(head + 4);
+        if (memcmp(head, "deep", 4) == 0 && length >= 4) {
+            unsigned char value[4];
+            if (!move_all(s, value, 4, false)) break;
+            length -= 4;
+            uint32_t count = get32(value);
+            for (uint32_t i = 0; i < count && i < DEEP && length >= 4 && move_all(s, value, 4, false); i++, length -= 4) deep[i] = get_float(value);
+        }
+        goes_on = skip(s, length);
+    }
+    for (int i = 0; i < DEEP; i++) load(d, PARAMS + i, deep[i]);
     return OK;
 }
 
@@ -375,14 +468,18 @@ static Steinberg_Vst_IComponentVtbl COMPONENT = {
 
 // ---- processor
 
+// A host may offer any number of the outputs, as long as all it offers are stereo.
 static Result CALL processor_set_buses(void *p, Steinberg_Vst_SpeakerArrangement *in, i32 ins, Steinberg_Vst_SpeakerArrangement *out, i32 outs) {
-    (void)p, (void)in;
-    return ins == 0 && outs == 1 && out && out[0] == Steinberg_Vst_SpeakerArr_kStereo ? OK : NO;
+    (void)p;
+    if (ins < 0 || ins > 1 || outs < 1 || outs > 1 + DRUMS || !out || (ins && !in)) return NO;
+    if (ins && in[0] != Steinberg_Vst_SpeakerArr_kStereo) return NO;
+    for (i32 i = 0; i < outs; i++) if (out[i] != Steinberg_Vst_SpeakerArr_kStereo) return NO;
+    return OK;
 }
 
 static Result CALL processor_get_bus(void *p, Steinberg_Vst_BusDirection dir, i32 index, Steinberg_Vst_SpeakerArrangement *arr) {
     (void)p;
-    if (!arr || dir != Steinberg_Vst_BusDirections_kOutput || index != 0) return Steinberg_kInvalidArgument;
+    if (!arr || !has_bus(Steinberg_Vst_MediaTypes_kAudio, dir, index)) return Steinberg_kInvalidArgument;
     *arr = Steinberg_Vst_SpeakerArr_kStereo;
     return OK;
 }
@@ -409,28 +506,70 @@ static void time_passes(Drip *d, const struct Steinberg_Vst_ProcessContext *t) {
     drip_transport(d->engine, bpm, playing && place, place ? t->projectTimeMusic : 0);
 }
 
-static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
-    float *left = NULL, *right = NULL;
-    if (data->numOutputs > 0 && data->outputs && data->outputs[0].numChannels >= 2 && data->outputs[0].Steinberg_Vst_AudioBusBuffers_channelBuffers32) {
-        left = data->outputs[0].Steinberg_Vst_AudioBusBuffers_channelBuffers32[0];
-        right = data->outputs[0].Steinberg_Vst_AudioBusBuffers_channelBuffers32[1];
-        data->outputs[0].silenceFlags = 0;
+// The two channels of a bus, each NULL if it isn't there. Hosts leave out buses they don't use.
+typedef struct { float *ch[2]; } Pair;
+
+static Pair pair(struct Steinberg_Vst_AudioBusBuffers *buses, i32 count, i32 index) {
+    Pair p = {{NULL, NULL}};
+    struct Steinberg_Vst_AudioBusBuffers *b = buses && index < count ? &buses[index] : NULL;
+    if (!b || !b->Steinberg_Vst_AudioBusBuffers_channelBuffers32) return p;
+    for (int c = 0; c < 2 && c < b->numChannels; c++) p.ch[c] = b->Steinberg_Vst_AudioBusBuffers_channelBuffers32[c];
+    return p;
+}
+
+// Where this block's sound goes, and what it listens to.
+typedef struct { Pair main, side, drum[DRUMS]; unsigned apart; } Places;
+
+static Places find_places(Drip *d, struct Steinberg_Vst_ProcessData *data) {
+    Places to = {.main = pair(data->outputs, data->numOutputs, 0)};
+    if (!to.main.ch[1]) to.main.ch[0] = NULL;
+    if (atomic_load_explicit(&d->listening, memory_order_relaxed)) to.side = pair(data->inputs, data->numInputs, 0);
+    unsigned apart = atomic_load_explicit(&d->apart, memory_order_relaxed);
+    for (int i = 0; i < DRUMS; i++) {
+        to.drum[i] = pair(data->outputs, data->numOutputs, i + 1);
+        if (!to.drum[i].ch[0]) continue;
+        if (apart >> i & 1) to.apart |= 1u << i;
+        else for (int c = 0; c < 2 && data->numSamples > 0; c++) if (to.drum[i].ch[c]) memset(to.drum[i].ch[c], 0, (size_t)data->numSamples * 4);
     }
+    for (i32 i = 0; data->outputs && i < data->numOutputs; i++) data->outputs[i].silenceFlags = i == 0 || (i <= DRUMS && to.apart >> (i - 1) & 1) ? 0 : 3;
+    return to;
+}
+
+static void render(Drip *d, const Places *to, i32 at, i32 end) {
+    if (!to->main.ch[0] && !to->apart) return;
+    for (i32 n; at < end; at += n) {
+        n = end - at < CHUNK ? end - at : CHUNK;
+        // An input may share its memory with an output, so it is read first.
+        const float *a = to->side.ch[0], *b = to->side.ch[1] ? to->side.ch[1] : a;
+        for (i32 i = 0; a && i < n; i++) d->side[i] = 0.5f * (a[at + i] + b[at + i]);
+        float *left = to->main.ch[0] ? to->main.ch[0] + at : d->spare[0], *right = to->main.ch[0] ? to->main.ch[1] + at : d->spare[1];
+        size_t size = (size_t)n;
+        drip_render_all(d->engine, left, size, right, size, d->side, a ? size : 0, d->parts, to->apart ? size * 2 * DRUMS : 0, to->apart);
+        for (int i = 0; i < DRUMS * 2; i++) {
+            float *out = to->apart >> (i / 2) & 1 ? to->drum[i / 2].ch[i % 2] : NULL;
+            if (out) memcpy(out + at, d->parts + (size_t)i * size, size * 4);
+        }
+    }
+}
+
+static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
+    Places to = find_places(d, data);
     time_passes(d, data->processContext);
 
     catch_up(d);
     hear(d, data, 0);
 
     struct Steinberg_Vst_IParamValueQueue *queues[QUEUES];
-    i32 points[QUEUES] = {0};
+    i32 points[QUEUES];
     int queue_count = 0;
     if (data->inputParameterChanges) {
         struct Steinberg_Vst_IParameterChanges *c = data->inputParameterChanges;
         i32 n = c->lpVtbl->getParameterCount(c);
-        for (i32 i = 0; i < n && i < ALL_PARAMS; i++) {
+        for (i32 i = 0; i < n && i < ALL_PARAMS + DEEP; i++) {
             struct Steinberg_Vst_IParamValueQueue *q = c->lpVtbl->getParameterData(c, i);
             if (!q) continue;
             if (queue_count < QUEUES) {
+                points[queue_count] = 0;
                 queues[queue_count++] = q;
                 continue;
             }
@@ -476,7 +615,7 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
             hear(d, data, at);
         }
         if (at >= total) break;
-        if (left && right) drip_render(d->engine, left + at, (size_t)(next - at), right + at, (size_t)(next - at));
+        render(d, &to, at, next);
         at = next;
     }
 
@@ -535,20 +674,32 @@ static Result CALL midi_get(void *p, i32 bus, Steinberg_int16 channel, Steinberg
 
 static Steinberg_Vst_IMidiMappingVtbl MIDI = {midi_query, midi_add, midi_release, midi_get};
 
-// ---- units: only there because hosts want a list of programs before they pass on a program change
+// ---- units: folders for the parameters, and the list of programs that hosts want to see before
+// they pass on a program change
 
-static i32 CALL units_count(void *p) { (void)p; return 1; }
+static i32 CALL units_count(void *p) {
+    (void)p;
+    uint8_t name[64];
+    i32 n = 0;
+    while (drip_host_group_name(n, name, sizeof name)) n++;
+    return n;
+}
 
 static Result CALL units_info(void *p, i32 index, struct Steinberg_Vst_UnitInfo *info) {
     (void)p;
-    if (index != 0 || !info) return Steinberg_kInvalidArgument;
+    char name[64];
+    uint32_t n = drip_host_group_name(index, (uint8_t *)name, sizeof name - 1);
+    if (n == 0 || !info) return Steinberg_kInvalidArgument;
+    name[n] = 0;
     memset(info, 0, sizeof *info);
-    info->id = Steinberg_Vst_kRootUnitId;
-    info->parentUnitId = Steinberg_Vst_kNoParentUnitId;
-    wide(info->name, "drip", 128);
-    info->programListId = MIDI_PROGRAM;
+    info->id = index; // the first is what VST calls the root, and holds the others
+    info->parentUnitId = index == 0 ? Steinberg_Vst_kNoParentUnitId : Steinberg_Vst_kRootUnitId;
+    wide(info->name, name, 128);
+    info->programListId = index == 0 ? MIDI_PROGRAM : Steinberg_Vst_kNoProgramListId;
     return OK;
 }
+
+static i32 CALL units_lists(void *p) { (void)p; return 1; }
 
 static Result CALL units_list(void *p, i32 index, struct Steinberg_Vst_ProgramListInfo *info) {
     (void)p;
@@ -574,11 +725,11 @@ static Result CALL units_attribute(void *p, Steinberg_Vst_ProgramListID list, i3
 static Result CALL units_has_names(void *p, Steinberg_Vst_ProgramListID list, i32 index) { (void)p, (void)list, (void)index; return NO; }
 static Result CALL units_pitch_name(void *p, Steinberg_Vst_ProgramListID list, i32 index, Steinberg_int16 pitch, Steinberg_Vst_String128 out) { (void)p, (void)list, (void)index, (void)pitch, (void)out; return NO; }
 static Steinberg_Vst_UnitID CALL units_selected(void *p) { (void)p; return Steinberg_Vst_kRootUnitId; }
-static Result CALL units_select(void *p, Steinberg_Vst_UnitID id) { (void)p; return id == Steinberg_Vst_kRootUnitId ? OK : NO; }
+static Result CALL units_select(void *p, Steinberg_Vst_UnitID id) { return id >= 0 && id < units_count(p) ? OK : NO; }
 
 static Result CALL units_by_bus(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir, i32 bus, i32 channel, Steinberg_Vst_UnitID *id) {
     (void)p, (void)channel;
-    if (!id || bus != 0 || !has_bus(type, dir)) return NO;
+    if (!id || !has_bus(type, dir, bus)) return NO;
     *id = Steinberg_Vst_kRootUnitId;
     return OK;
 }
@@ -586,7 +737,7 @@ static Result CALL units_by_bus(void *p, Steinberg_Vst_MediaType type, Steinberg
 static Result CALL units_data(void *p, i32 id, i32 index, struct Steinberg_IBStream *s) { (void)p, (void)id, (void)index, (void)s; return Steinberg_kNotImplemented; }
 
 static Steinberg_Vst_IUnitInfoVtbl UNITS = {
-    units_query, units_add, units_release, units_count, units_info, units_count, units_list, units_program,
+    units_query, units_add, units_release, units_count, units_info, units_lists, units_list, units_program,
     units_attribute, units_has_names, units_pitch_name, units_selected, units_select, units_by_bus, units_data,
 };
 
@@ -596,13 +747,13 @@ static Result CALL controller_initialize(void *p, struct Steinberg_FUnknown *hos
 static Result CALL controller_terminate(void *p) { let_go_of_handler(OF(Drip, controller, p)); return OK; }
 // The component has already saved and loaded everything there is.
 static Result CALL controller_nothing(void *p, struct Steinberg_IBStream *s) { (void)p, (void)s; return OK; }
-static i32 CALL controller_count(void *p) { (void)p; return ALL_PARAMS; }
+static i32 CALL controller_count(void *p) { return ALL_PARAMS + OF(Drip, controller, p)->names; }
 
 static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_ParameterInfo *info) {
-    (void)p;
-    if (!info || index < 0 || index >= ALL_PARAMS) return Steinberg_kInvalidArgument;
+    Drip *d = OF(Drip, controller, p);
+    if (!info || index < 0 || index >= ALL_PARAMS + d->names) return Steinberg_kInvalidArgument;
     memset(info, 0, sizeof *info);
-    if (index >= EARLY_PARAMS) {
+    if (index >= EARLY_PARAMS && index < ALL_PARAMS) {
         int which = index - EARLY_PARAMS, cc = which % CCS;
         char name[] = "midi 00 cc 000";
         name[5] = (char)('0' + (which / CCS + 1) / 10);
@@ -616,7 +767,7 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
         info->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden;
         return OK;
     }
-    if (index >= PARAMS) {
+    if (index >= PARAMS && index < EARLY_PARAMS) {
         static const char *const names[] = {"pitch bend", "pedal", "all notes off", "program"};
         info->id = (uint32_t)(MIDI_BEND + index - PARAMS);
         wide(info->title, names[index - PARAMS], 128);
@@ -628,21 +779,18 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
         }
         return OK;
     }
-    char name[64] = "", *end = name;
-    // Both halves of drip have an attack, a decay and a release.
-    if (index >= 7 && index <= 9) end = strcpy(name, "glass ") + 6;
-    if (index >= 19 && index <= 22) end = strcpy(name, "velvet ") + 7;
-    end[drip_param_name(index, (uint8_t *)end, 40)] = 0;
+    int slot = index < PARAMS ? index : PARAMS + d->named[index - ALL_PARAMS], choices = choices_of(slot);
+    char name[64];
     float row[PARAMS];
     drip_preset(0, row, PARAMS);
-    int choices = drip_param_choices(index);
-    info->id = (uint32_t)index;
-    wide(info->title, name, 128);
+    info->id = id_of(slot);
+    wide(info->title, name_of(slot, name), 128);
     wide(info->shortTitle, name, 128);
+    info->unitId = drip_host_group(slot);
     info->stepCount = choices > 0 ? choices - 1 : 0;
-    info->defaultNormalizedValue = row[index];
+    info->defaultNormalizedValue = slot < PARAMS ? row[slot] : drip_deep_rest(slot - PARAMS);
     // "sound" only says which sound was picked. Its knobs are what a host should record.
-    info->flags = index == P_PRESET ? Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden : Steinberg_Vst_ParameterInfo_ParameterFlags_kCanAutomate;
+    info->flags = slot == P_PRESET ? Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden : Steinberg_Vst_ParameterInfo_ParameterFlags_kCanAutomate;
     if (choices > 2) info->flags |= Steinberg_Vst_ParameterInfo_ParameterFlags_kIsList;
     return OK;
 }
@@ -650,10 +798,23 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
 // Whether this only carries MIDI.
 static bool is_midi(Steinberg_Vst_ParamID id) { return (id >= MIDI_BEND && id < MIDI_END) || (id >= CC_FIRST && id < CC_END); }
 
+// The slot of a parameter that a host may ask about, or -1.
+static int known(Steinberg_Vst_ParamID id) {
+    char name[64];
+    int slot = slot_of(id);
+    return slot >= 0 && *name_of(slot, name) ? slot : -1;
+}
+
+static int steps_of(Steinberg_Vst_ParamID id) {
+    int slot = slot_of(id), choices = id == MIDI_PROGRAM ? 128 : slot >= 0 ? choices_of(slot) : 0;
+    return choices > 1 ? choices - 1 : 0;
+}
+
 static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue value, Steinberg_Vst_String128 out) {
     (void)p;
     if (!out) return Steinberg_kInvalidArgument;
     char text[64];
+    int slot = known(id);
     if (id == MIDI_PROGRAM) return units_program(p, MIDI_PROGRAM, (int)(clean(value) * 127 + 0.5f), out);
     if (is_midi(id)) {
         int n = (int)(clean(value) * 100 + 0.5f), i = 0;
@@ -661,8 +822,10 @@ static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_
         if (n >= 10) text[i++] = (char)('0' + n / 10 % 10);
         text[i++] = (char)('0' + n % 10);
         text[i] = 0;
-    } else if (id < PARAMS) {
-        text[drip_param_text((int)id, clean(value), (uint8_t *)text, sizeof text - 1)] = 0;
+    } else if (slot >= PARAMS) {
+        text[drip_deep_text(slot - PARAMS, clean(value), (uint8_t *)text, sizeof text - 1)] = 0;
+    } else if (slot >= 0) {
+        text[drip_param_text(slot, clean(value), (uint8_t *)text, sizeof text - 1)] = 0;
     } else {
         return Steinberg_kInvalidArgument;
     }
@@ -672,7 +835,7 @@ static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_
 
 // Finds the value whose text is what was typed.
 static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_TChar *typed, Steinberg_Vst_ParamValue *out) {
-    if (!typed || !out || (id >= PARAMS && !is_midi(id))) return NO;
+    if (!typed || !out || (known(id) < 0 && !is_midi(id))) return NO;
     if (is_midi(id) && id != MIDI_PROGRAM) {
         int n = 0, i = 0;
         for (; typed[i] >= '0' && typed[i] <= '9' && n <= 100; i++) n = n * 10 + typed[i] - '0';
@@ -680,7 +843,7 @@ static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg
         *out = n / 100.0;
         return OK;
     }
-    int choices = id == MIDI_PROGRAM ? 128 : drip_param_choices((int)id), steps = choices > 0 ? choices - 1 : 1000;
+    int steps = steps_of(id) ? steps_of(id) : 1000;
     Steinberg_Vst_String128 text;
     for (int i = 0; i <= steps; i++) {
         controller_text(p, id, (double)i / steps, text);
@@ -696,27 +859,28 @@ static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg
 
 static Steinberg_Vst_ParamValue CALL controller_plain(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     (void)p;
-    int choices = id == MIDI_PROGRAM ? 128 : id < PARAMS ? drip_param_choices((int)id) : 0;
-    return choices > 1 ? floor(clean(v) * (choices - 1) + 0.5) : v;
+    int steps = steps_of(id);
+    return steps ? floor(clean(v) * steps + 0.5) : v;
 }
 
 static Steinberg_Vst_ParamValue CALL controller_normal(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     (void)p;
-    int choices = id == MIDI_PROGRAM ? 128 : id < PARAMS ? drip_param_choices((int)id) : 0;
-    return choices > 1 ? v / (choices - 1) : v;
+    int steps = steps_of(id);
+    return steps ? v / steps : v;
 }
 
 static Steinberg_Vst_ParamValue CALL controller_get(void *p, Steinberg_Vst_ParamID id) {
-    if (id < PARAMS) return atomic_load(&OF(Drip, controller, p)->values[id]);
+    if (slot_of(id) >= 0) return atomic_load(&OF(Drip, controller, p)->values[slot_of(id)]);
     return id == MIDI_BEND || (id >= CC_FIRST && id < CC_END && (id - CC_FIRST) % CCS == CC_BEND) ? 0.5 : 0;
 }
 
 static Result CALL controller_set(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     Drip *d = OF(Drip, controller, p);
     if (is_midi(id)) return OK;
-    if (id >= PARAMS) return Steinberg_kInvalidArgument;
-    atomic_store(&d->values[id], clean(v)); // the sound hears of it in `process`
-    editor_param(d->editor, (int)id, clean(v));
+    int slot = known(id);
+    if (slot < 0) return Steinberg_kInvalidArgument;
+    atomic_store(&d->values[slot], clean(v)); // the sound hears of it in `process`
+    editor_value(d->editor, slot, clean(v));
     return OK;
 }
 
@@ -753,11 +917,17 @@ struct Editor {
     int32_t rects[RECTS];
     float telemetry[TELEMETRY];
     double last, down_at, x, y;
-    uint32_t held[(PARAMS + 31) / 32]; // parameters between a begin and an end
+    uint32_t held[(SLOTS + 31) / 32]; // values between a begin and an end
+    bool pressed;
+    int wish;                  // a file to open, 1, or to save, 1 and its kind, once the hand lets go
+    double looked;             // when we last looked whether another drip changed the book
+    unsigned long long book;   // how that file was then
 };
 
-static void editor_param(Editor *e, int id, float value) {
-    if (e) drip_panel_param(&e->panel, id, value);
+static void editor_value(Editor *e, int slot, float value) {
+    if (!e) return;
+    if (slot < PARAMS) drip_panel_param(&e->panel, slot, value);
+    else drip_panel_deep(&e->panel, slot - PARAMS, value);
 }
 
 static void editor_skin(Editor *e, int skin) {
@@ -776,10 +946,73 @@ static void unsaved(Steinberg_Vst_IComponentHandler *h) {
     more->lpVtbl->release(more);
 }
 
+// ---- files
+
+enum { F_BOOK = 2 };
+
+// What the panel writes in a file of that kind, or NULL. Free it.
+static unsigned char *give(Editor *e, int kind, size_t *length) {
+    uint8_t none[1];
+    *length = drip_panel_give(&e->panel, kind, none, 0);
+    unsigned char *bytes = *length ? malloc(*length) : NULL;
+    if (bytes && drip_panel_give(&e->panel, kind, bytes, *length) == *length) return bytes;
+    free(bytes);
+    return NULL;
+}
+
+// A name that every system takes, for whatever the sound is called.
+static void file_name(Editor *e, int kind, char out[64]) {
+    char name[56];
+    uint32_t n = drip_panel_file_name(&e->panel, kind, (uint8_t *)name, sizeof name - 1);
+    name[n] = 0;
+    for (uint32_t i = 0; i < n; i++) if (name[i] < 32 || name[i] > 126 || strchr("/\\:*?\"<>|", name[i])) name[i] = ' ';
+    // A name that starts with one of these is hidden, or looks like a command's option.
+    snprintf(out, 64, "%s%s", strchr(".- ", name[0]) ? "drip " : "", name);
+}
+
+// Your own sounds are one file that every drip of yours shares.
+static bool book_path(char out[PATH_ROOM]) { return file_own(out, NULL, "sounds.drip"); }
+
+static void book_save(Editor *e) {
+    char path[PATH_ROOM];
+    size_t n;
+    unsigned char *bytes = give(e, F_BOOK, &n);
+    if (!book_path(path)) { free(bytes); return; }
+    if (bytes) file_replace(path, bytes, n);
+    else if (n == 0) file_remove(path); // the last one was thrown away
+    e->book = file_changed(path);
+    free(bytes);
+}
+
+static void book_load(Editor *e) {
+    char path[PATH_ROOM];
+    if (!book_path(path)) return;
+    e->book = file_changed(path);
+    size_t n;
+    unsigned char *bytes = file_read(path, &n);
+    if (!bytes) return;
+    drip_panel_take(&e->panel, bytes, n);
+    free(bytes);
+    float out[2];
+    while (drip_panel_poll(&e->panel, out, 2)); // nothing changed that anyone must hear of
+}
+
+// A dragged file has to stay after the drag, as nobody says when a host has read it.
+static void drag_out(Editor *e, int kind) {
+    char name[64], path[PATH_ROOM];
+    size_t n;
+    unsigned char *bytes = give(e, kind, &n);
+    file_name(e, kind, name);
+    if (bytes && file_own(path, "dragged", name) && file_replace(path, bytes, n)) window_drag(e->window, path);
+    free(bytes);
+}
+
 // Passes what happened on the panel to the host and to the sound.
 static void editor_drain(Editor *e) {
     Drip *d = e->drip;
     Steinberg_Vst_IComponentHandler *h = d->handler;
+    bool quiet = false, book = false; // whether something changed that a host can't automate
+    int drag = 0;
     float out[2];
     for (int kind; (kind = drip_panel_poll(&e->panel, out, 2)) != 0;) {
         int id = (int)out[0];
@@ -791,37 +1024,58 @@ static void editor_drain(Editor *e) {
             atomic_store_explicit(&d->note_in, in + 1, memory_order_release);
             continue;
         }
-        if (kind == 6) {
-            atomic_store(&d->skin, id);
-            unsaved(h);
+        if (kind == 6) atomic_store(&d->skin, id), quiet = true;
+        if (kind == 7 && id >= 0 && id < SETTINGS) rule(d, id, (int)out[1]), quiet = true;
+        if (kind == 8) atomic_store(&d->learn, id);
+        if (kind == 11) e->wish = 1;
+        if (kind == 12) e->wish = 1 + id;
+        if (kind == 13) drag = id;
+        if (kind == 14) book = true;
+        int slot = kind == 1 || kind == 4 || kind == 5 ? id : kind == 10 || kind == 15 || kind == 16 ? id + PARAMS : -1;
+        if (id < 0 || slot < 0 || slot >= (kind < 10 ? PARAMS : SLOTS)) continue;
+        bool moves = kind == 1 || kind == 10, begins = kind == 4 || kind == 15;
+        if (moves) change(d, slot, clean(out[1]));
+        if (known(id_of(slot)) < 0) {
+            quiet = quiet || moves;
             continue;
         }
-        if (kind == 7 && id >= 0 && id < SETTINGS) {
-            rule(d, id, (int)out[1]);
-            unsaved(h);
-            continue;
-        }
-        if (kind == 8) {
-            atomic_store(&d->learn, id);
-            continue;
-        }
-        if (kind > 5 || id < 0 || id >= PARAMS) continue;
-        uint32_t bit = 1u << (id % 32), *held = &e->held[id / 32];
-        if (kind == 4 && !(*held & bit)) {
-            *held |= bit;
-            if (h) h->lpVtbl->beginEdit(h, (uint32_t)id);
-        } else if (kind == 5 && (*held & bit)) {
-            *held &= ~bit;
-            if (h) h->lpVtbl->endEdit(h, (uint32_t)id);
-        } else if (kind == 1) {
-            atomic_store(&d->values[id], out[1]);
-            atomic_store_explicit(&d->dirty[id], true, memory_order_release);
-            if (!h) continue;
-            if (!(*held & bit)) h->lpVtbl->beginEdit(h, (uint32_t)id);
-            h->lpVtbl->performEdit(h, (uint32_t)id, out[1]);
-            if (!(*held & bit)) h->lpVtbl->endEdit(h, (uint32_t)id);
-        }
+        uint32_t bit = 1u << (slot % 32), *held = &e->held[slot / 32];
+        bool holds = *held & bit;
+        if (begins) *held |= bit;
+        else if (!moves) *held &= ~bit;
+        if (!h) continue;
+        if (!holds && (begins || moves)) h->lpVtbl->beginEdit(h, id_of(slot));
+        if (moves) h->lpVtbl->performEdit(h, id_of(slot), clean(out[1]));
+        if (holds ? !begins && !moves : moves) h->lpVtbl->endEdit(h, id_of(slot));
     }
+    if (quiet) unsaved(h);
+    if (book) book_save(e);
+    if (drag && e->window) drag_out(e, drag);
+    // The system's window for files would swallow the letting go of the button.
+    if (e->wish && !e->pressed && e->window) {
+        int kind = e->wish - 1;
+        char name[64] = "";
+        e->wish = 0;
+        if (kind) file_name(e, kind, name);
+        window_ask(e->window, kind, name);
+    }
+}
+
+void editor_file(Editor *e, int kind, const char *path) {
+    size_t n;
+    unsigned char *bytes = kind ? give(e, kind, &n) : file_read(path, &n);
+    if (bytes && kind) {
+        // Not every system adds the ending.
+        char name[64], whole[PATH_ROOM + 8];
+        file_name(e, kind, name);
+        const char *end = strrchr(name, '.'), *slash = strrchr(path, '/');
+        snprintf(whole, sizeof whole, "%s%s", path, end && !strchr(slash ? slash : path, '.') ? end : "");
+        file_write(strcmp(whole, path) && file_exists(whole) ? path : whole, bytes, n);
+    } else if (bytes) {
+        drip_panel_take(&e->panel, bytes, n);
+    }
+    free(bytes);
+    editor_drain(e);
 }
 
 static void editor_fit(Editor *e) {
@@ -849,8 +1103,8 @@ static void editor_hear(Editor *e) {
     Drip *d = e->drip;
     drip_panel_heard(&e->panel, atomic_load(&d->heard));
     if (atomic_exchange(&d->any_turned, false)) {
-        for (int i = 0; i < PARAMS; i++) {
-            if (atomic_exchange(&d->turned[i], false)) drip_panel_param(&e->panel, i, atomic_load(&d->values[i]));
+        for (int i = 0; i < SLOTS; i++) {
+            if (atomic_exchange(&d->turned[i], false)) editor_value(e, i, atomic_load(&d->values[i]));
         }
     }
     if (atomic_exchange(&d->any_taught, false)) {
@@ -873,7 +1127,10 @@ Picture editor_tick(Editor *e) {
     editor_hear(e);
     size_t n = (size_t)e->w * (size_t)e->h;
     int count = drip_panel_frame(&e->panel, e->front, n, e->back, n, e->w, e->h, (float)(dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt), e->telemetry, TELEMETRY, e->rects, RECTS);
-    if (e->window) window_cursor(e->window, drip_panel_cursor(&e->panel));
+    if (e->window) {
+        window_cursor(e->window, drip_panel_cursor(&e->panel));
+        window_letters(e->window, drip_panel_typing(&e->panel));
+    }
     editor_drain(e);
     return (Picture){e->front, e->w, e->h, e->rects, count};
 }
@@ -885,6 +1142,8 @@ Picture editor_picture(const Editor *e) {
 
 void editor_pointer(Editor *e, int kind, double x, double y, double delta, int fine) {
     x *= WIDTH, y *= HEIGHT;
+    if (kind == POINTER_DOWN) e->pressed = true;
+    if (kind == POINTER_UP) e->pressed = false;
     if (kind == POINTER_DOWN) {
         double now = window_seconds();
         bool again = now - e->down_at < 0.32 && fabs(x - e->x) + fabs(y - e->y) < 14;
@@ -897,6 +1156,7 @@ void editor_pointer(Editor *e, int kind, double x, double y, double delta, int f
 }
 
 void editor_blur(Editor *e) {
+    e->pressed = false;
     drip_panel_blur(&e->panel);
     editor_drain(e);
 }
@@ -955,18 +1215,33 @@ static Result CALL view_attached(void *p, void *parent, Steinberg_FIDString type
 static Result CALL view_removed(void *p) { view_shut(OF(Editor, view, p)); return OK; }
 static Result CALL view_wheel(void *p, float by) { (void)p, (void)by; return NO; }
 
-// Letters play the panel's keyboard. The space bar stays with the host, which starts its song.
-static Result view_key(Editor *e, Steinberg_char16 key, Steinberg_int16 modifiers, int down) {
-    if (modifiers & ~1) return NO; // anything but shift is a shortcut
-    int c = key >= 'A' && key <= 'Z' ? key + 32 : key;
-    if (!(c >= 'a' && c <= 'z') && c != ';' && c != '\'') return NO;
-    int used = drip_panel_key(&e->panel, c, down);
+// Letters go where the panel waits for them, or else play its keyboard. The space bar stays with
+// the host, which starts its song.
+int editor_key(Editor *e, int c, int shift, int shortcut, int down) {
+    if (c >= 'A' && c <= 'Z') c += 32;
+    int used = 0;
+    if (shortcut) {
+        if (c > 0 && c < 27) c += 96; // some hosts send ctrl and z as the letter 26
+        used = c == 'z' || c == 'y';
+        if (used && down) drip_panel_command(&e->panel, c == 'y' || shift);
+    } else {
+        // While it waits, a sign it can't write must not play a note.
+        used = down && c > 0 && c < 127 && (drip_panel_type(&e->panel, c) || (c > 32 && drip_panel_typing(&e->panel)));
+        if (!used && ((c >= 'a' && c <= 'z') || c == ';' || c == '\'')) used = drip_panel_key(&e->panel, c, down);
+    }
     editor_drain(e);
-    return used ? OK : NO;
+    return used;
 }
 
-static Result CALL view_key_down(void *p, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods) { (void)code; return view_key(OF(Editor, view, p), key, mods, 1); }
-static Result CALL view_key_up(void *p, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods) { (void)code; return view_key(OF(Editor, view, p), key, mods, 0); }
+static Result view_key(Editor *e, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods, int down) {
+    // Keys without a letter have a number of their own.
+    int c = code == 1 ? 8 : code == 4 || code == 19 ? 13 : code == 6 ? 27 : code == 7 ? ' ' : key;
+    if (mods & ~5) return NO; // anything but shift, and ctrl or cmd, is for the host
+    return editor_key(e, c, mods & 1, mods & 4, down) ? OK : NO;
+}
+
+static Result CALL view_key_down(void *p, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods) { return view_key(OF(Editor, view, p), key, code, mods, 1); }
+static Result CALL view_key_up(void *p, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods) { return view_key(OF(Editor, view, p), key, code, mods, 0); }
 
 static Result CALL view_size(void *p, struct Steinberg_ViewRect *r) {
     Editor *e = OF(Editor, view, p);
@@ -1044,7 +1319,8 @@ static struct Steinberg_IPlugView *CALL controller_view(void *p, Steinberg_FIDSt
     e->width = d->width ? d->width : 1080;
     e->height = d->height ? d->height : 738;
     drip_panel_init(&e->panel);
-    for (int i = 0; i < PARAMS; i++) drip_panel_param(&e->panel, i, atomic_load(&d->values[i]));
+    book_load(e); // first, as the project may play one of those
+    for (int i = 0; i < SLOTS; i++) editor_value(e, i, atomic_load(&d->values[i]));
     editor_skin(e, atomic_load(&d->skin));
     for (int i = 0; i < SETTINGS; i++) editor_rule(e, i, atomic_load(&d->rules[i]));
     drip_panel_link(&e->panel, 0, 0, 0);
@@ -1135,7 +1411,9 @@ static Result CALL factory_create(void *p, Steinberg_FIDString cid, Steinberg_FI
     d->rate = 48000;
     float row[PARAMS];
     drip_preset(0, row, PARAMS);
-    for (int i = 0; i < PARAMS; i++) atomic_init(&d->values[i], row[i]);
+    for (int i = 0; i < SLOTS; i++) atomic_init(&d->values[i], i < PARAMS ? row[i] : drip_deep_rest(i - PARAMS));
+    char name[64];
+    for (int i = 0; i < DEEP; i++) if (*name_of(PARAMS + i, name)) d->named[d->names++] = (short)i;
     for (int i = 0; i < SETTINGS; i++) atomic_init(&d->rules[i], drip_setting_rest(i));
     atomic_init(&d->learn, -2);
     wake(d);
