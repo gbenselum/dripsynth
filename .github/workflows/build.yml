@@ -14,6 +14,14 @@ on:
         description: Release the version in VERSION
         type: boolean
         default: false
+      skip_macs:
+        description: Don't try the plugin on Macs first (when GitHub has none free)
+        type: boolean
+        default: false
+      commit:
+        description: Build this commit, not the newest one
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -46,7 +54,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ inputs.commit }}" }
       - name: A release needs its own number and notes
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release
         run: |
@@ -94,7 +102,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ inputs.commit }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: part-*, path: parts }
       - name: Make the downloads
@@ -125,14 +133,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { on: windows-2025, system: windows }
-          - { on: windows-11-arm, system: windows }
-          - { on: macos-15, system: mac }
-          - { on: macos-15-intel, system: mac }
-          - { on: ubuntu-22.04, system: linux }
-          - { on: ubuntu-24.04-arm, system: linux }
+        on: ${{ fromJSON(inputs.skip_macs && '["windows-2025", "windows-11-arm", "ubuntu-22.04", "ubuntu-24.04-arm"]' || '["windows-2025", "windows-11-arm", "macos-15", "macos-15-intel", "ubuntu-22.04", "ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.on }}
+    env:
+      SYSTEM: ${{ startsWith(matrix.on, 'windows') && 'windows' || startsWith(matrix.on, 'macos') && 'mac' || 'linux' }}
     timeout-minutes: 30
     steps:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,7 +161,7 @@ jobs:
       - name: Load the plugin and run every check
         run: |
           mkdir it
-          if [[ $RUNNER_OS == Windows ]]; then 7z x -oit "get/drip-${{ matrix.system }}.zip" > /dev/null; else unzip -q "get/drip-${{ matrix.system }}.zip" -d it; fi
+          if [[ $RUNNER_OS == Windows ]]; then 7z x -oit "get/drip-$SYSTEM.zip" > /dev/null; else unzip -q "get/drip-$SYSTEM.zip" -d it; fi
           ./validator/validator "$PWD/it/drip.vst3" | tee log.txt
           grep -q ' 0 tests failed' log.txt
 
@@ -170,7 +174,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: "${{ inputs.commit }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: drip, path: get }
       - name: Release
@@ -181,4 +185,4 @@ jobs:
           awk -v v="$(cat VERSION)" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           printf '\n' >> notes.md
           cat .github/downloads.md >> notes.md
-          gh release create "v$(cat VERSION)" get/* --target "$GITHUB_SHA" --title "drip $(cat VERSION)" --notes-file notes.md
+          gh release create "v$(cat VERSION)" get/* --target "$(git rev-parse HEAD)" --title "drip $(cat VERSION)" --notes-file notes.md
