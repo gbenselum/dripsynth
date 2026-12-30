@@ -1,0 +1,193 @@
+/// drip's own typeface: one round-ended line, bent into letters.
+///
+/// A glyph is a width digit, then strokes. `L` is a line (x y x y) and `A` an arc (x y radius start
+/// sweep, in eighths of a turn). Digits are base 36. Eight units make the height of an `x`, and the
+/// baseline is at 4.
+namespace drip
+
+fn glyph(ch: u8) -> view str {
+    match ch {
+        'a' => "8A48408L848C"
+        'b' => "8A48408L040G"
+        'c' => "7A48416"
+        'd' => "8A48408L848G"
+        'e' => "8L0888A48407"
+        'f' => "5L242DA5D322L0C5C"
+        'g' => "8A48408L8C84A44453"
+        'h' => "8L040GA48404L8488"
+        'i' => "0L040CL0F0F"
+        'j' => "3L3C33A03362L3F3F"
+        'k' => "7L040GL076CL2974"
+        'l' => "0L040G"
+        'm' => "CL040CA39304L6469A99304LC4C9"
+        'n' => "8L040CA48404L8488"
+        'o' => "8A48408"
+        'p' => "8A48408L000C"
+        'q' => "8A48408L808C"
+        'r' => "6L040CA48413"
+        's' => "6A2A224L2C5CL2848A46264L4414"
+        't' => "5L2F27A57342L0C5C"
+        'u' => "8L0C08A48444L8C84"
+        'v' => "8L0C44L448C"
+        'w' => "CL0C34L346CL6C94L94CC"
+        'x' => "7L0C74L047C"
+        'y' => "8L0C44L8C20"
+        'z' => "7L0C7CL7C04L0474"
+        '0' => "8A4C404A48444L080CL888C"
+        '1' => "3L343GL3G0D"
+        '2' => "8A4C475L7904L0484"
+        '3' => "7A3D365A37355"
+        '4' => "8L646GL6G07L0787"
+        '5' => "8L7G1GL1G1BA48456"
+        '6' => "8A48408L1A5G"
+        '7' => "8L0G8GL8G34"
+        '8' => "8A4D308A47408"
+        '9' => "8A4C408L7A34"
+        '.' => "0L0404"
+        ',' => "1L1402"
+        ':' => "0L0606L0C0C"
+        ';' => "1L1402L1C1C"
+        '\'' => "0L0G0D"
+        '-' => "5L0858"
+        '+' => "6L0868L353B"
+        '/' => "5L035G"
+        '%' => "8L048GL1F1FL7575"
+        '#' => "8L242GL646GL0787L0D8D"
+        '<' => "4L4C08L0844"
+        '>' => "4L0C48L4804"
+        '=' => "6L0A6AL0666"
+        '!' => "0L0G08L0404"
+        _ => "4"
+    }
+}
+
+@inline(always)
+fn digit(b: u8) -> f32 {
+    let v = b.to_i32()
+    if v >= 65 { (v - 55).to_f32() } else { (v - 48).to_f32() }
+}
+
+
+/// How wide `s` is when the height of its `x` is `size`.
+pub fn text_width(s: view str, size: f32) -> f32 {
+    let w = 0.0f32
+    for i in 0..s.len() { w += digit(glyph(s.byte(i)).byte(0)) + 3.4 }
+    std.f32.max(w - 3.4, 0.0) * size / 8.0
+}
+
+/// Writes `s` with its baseline at `y`. `size` is the height of an `x`, `weight` the line's width.
+pub fn text(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    let u = size / 8.0
+    let at = x
+    for i in 0..s.len() {
+        let g = glyph(s.byte(i))
+        draw_glyph(mut fb, c, g, at, y + 4.0 * u, u, weight * 0.5, col, a)
+        at += (digit(g.byte(0)) + 3.4) * u
+    }
+}
+
+/// Writes `s` centred on `x`.
+pub fn text_mid(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    text(mut fb, c, s, x - text_width(s, size) * 0.5, y, size, weight, col, a)
+}
+
+/// Writes `s` so that it ends at `x`.
+pub fn text_end(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    text(mut fb, c, s, x - text_width(s, size), y, size, weight, col, a)
+}
+
+fn draw_glyph(mut fb: [u32], c: Canvas, g: view str, x: f32, y: f32, u: f32, half: f32, col: Rgb, a: f32) {
+    // Unpack the strokes first, so that each pixel only does arithmetic.
+    let strokes: [[f32; 7]; 6] = [[0.0; 7]; 6]
+    let n = 0u64
+    let i = 1u64
+    while i + 4 < g.len() && n < 6 {
+        let q = [digit(g.byte(i + 1)), digit(g.byte(i + 2)), digit(g.byte(i + 3)), digit(g.byte(i + 4))]
+        if g.byte(i) == 'L' {
+            strokes[n] = [0.0, x + q[0] * u, y - q[1] * u, x + q[2] * u, y - q[3] * u, 0.0, 0.0]
+            i += 5
+        } else {
+            let sweep = digit(g.byte(i + 5))
+            let middle = (q[3] + sweep * 0.5) * 0.78539816
+            let open = std.f32.cos(sweep * 0.39269908)
+            strokes[n] = [if sweep > 7.5 { 2.0 } else { 1.0 }, x + q[0] * u, y - q[1] * u, q[2] * u, open, std.f32.cos(middle), -std.f32.sin(middle)]
+            i += 6
+        }
+        n += 1
+    }
+    if n == 0 { return }
+    let s = c.s
+    let w = digit(g.byte(0)) * u
+    paint(mut fb, c, x - half - 1.0, y - 16.0 * u - half - 1.0, x + w + half + 1.0, y + half + 1.0) { px, py =>
+        let d = 1000.0f32
+        for k in 0..n {
+            let t = strokes[k]
+            let e = if t[0] < 0.5 {
+                line_distance(px, py, t[1], t[2], t[3], t[4])
+            } else {
+                let vx = px - t[1]
+                let vy = py - t[2]
+                let len = length(vx, vy)
+                let along = (vx * t[5] + vy * t[6])
+                if t[0] > 1.5 || along >= t[4] * len {
+                    (len - t[3]).abs()
+                } else {
+                    // Past the end of the arc: measure to the nearer end.
+                    let side = if vx * t[6] - vy * t[5] > 0.0 { -1.0 } else { 1.0 }
+                    let sn = std.f32.sqrt(std.f32.max(1.0 - t[4] * t[4], 0.0)) * side
+                    let ex = (t[5] * t[4] - t[6] * sn) * t[3]
+                    let ey = (t[6] * t[4] + t[5] * sn) * t[3]
+                    length(vx - ex, vy - ey)
+                }
+            }
+            if e < d { d = e }
+        }
+        (col, cover(d - half, s) * a)
+    }
+}
+
+/// A short line of text that is put together while the panel runs.
+@derive(Copy)
+pub struct Label { n: u64, b: [u8; 24] }
+
+pub fn label() -> Label { Label { n: 0, b: [0u8; 24] } }
+
+pub fn Label.add(mut l: Label, s: view str) {
+    for i in 0..s.len() {
+        if l.n < 24 {
+            l.b[l.n] = s.byte(i)
+            l.n += 1
+        }
+    }
+}
+
+pub fn Label.number(mut l: Label, value: i32) {
+    let v = value
+    if v < 0 {
+        l.add("-")
+        v = -v
+    }
+    let size = 1i32
+    while v / size >= 10 { size *= 10 }
+    while size > 0 {
+        let at = (v / size % 10).to_u64()
+        l.add("0123456789"[at..at + 1])
+        size /= 10
+    }
+}
+
+pub fn Label.width(l: Label, size: f32) -> f32 {
+    let w = 0.0f32
+    for i in 0..l.n { w += digit(glyph(l.b[i]).byte(0)) + 3.4 }
+    std.f32.max(w - 3.4, 0.0) * size / 8.0
+}
+
+pub fn Label.draw(l: Label, mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    let u = size / 8.0
+    let at = x
+    for i in 0..l.n {
+        let g = glyph(l.b[i])
+        draw_glyph(mut fb, c, g, at, y + 4.0 * u, u, weight * 0.5, col, a)
+        at += (digit(g.byte(0)) + 3.4) * u
+    }
+}

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>drip</title>
+<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a glossy, dripping red case. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and 16 sounds. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#f7cdc5;color:#5a0f18;font:16px/1.5 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
+#stage{position:fixed;inset:0;display:grid;place-items:center}
+canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage.turn canvas{transform:rotate(90deg)}
+#say{position:fixed;inset:auto 0 max(12px,1.5vh);text-align:center;pointer-events:none;margin:0;padding:0 16px;transition:opacity .6s}
+#say.gone{opacity:0}
+@media(pointer:coarse){#say span{display:none}}
+@media(prefers-reduced-motion:reduce){#say{transition:none}}
+</style>
+</head>
+<body>
+<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound."></canvas></main>
+<p id="say" role="status">Tap a key<span>, or press space to start the beat</span></p>
+<script id="sound">
+/*SOUND*/
+</script>
+<script id="wasm" type="text/plain">/*WASM*/</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const stage = $('stage'), canvas = $('panel'), say = $('say');
+const ctx = canvas.getContext('2d', { alpha: false });
+const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
+const COUNT = 58, PLAY = 34, SAVED = 'drip.panel.1';
+
+const tell = text => { say.textContent = text; say.classList.remove('gone'); };
+
+const start = async () => {
+  const w = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+  w.__wasm_call_ctors?.();
+  const block = n => {
+    const at = w.blood_alloc(n, 16) >>> 0;
+    new Uint8Array(w.memory.buffer, at, n).fill(0);
+    return at;
+  };
+  const panel = block(w.drip_panel_size()), out = block(16), rects = block(512 * 4);
+  const teleSize = w.drip_telemetry_size(), tele = block(teleSize * 4), row = block(COUNT * 4);
+  w.drip_panel_init(panel);
+
+  // ---- what the knobs say, kept in this browser between visits
+  w.drip_preset(0, row, COUNT);
+  const values = new Float32Array(w.memory.buffer, row, COUNT).slice();
+  try {
+    const old = JSON.parse(localStorage.getItem(SAVED));
+    if (Array.isArray(old) && old.length === COUNT && old.every(Number.isFinite)) {
+      old[PLAY] = 0;
+      old.forEach((v, i) => { values[i] = v; w.drip_panel_param(panel, i, v); });
+    }
+  } catch {}
+  let saving = 0;
+  const save = () => {
+    clearTimeout(saving);
+    saving = setTimeout(() => { try { localStorage.setItem(SAVED, JSON.stringify([...values])); } catch {} }, 300);
+  };
+
+  // ---- sound, which a browser only allows after a click or a key
+  let audio = null, send = null, waiting = [];
+  const idle = new DripSound(bytes, 48000), nothing = new Float32Array(128);
+  let latest = null;
+  const rest = () => { idle.render(nothing, nothing); latest = idle.telemetry(); };
+  const post = message => {
+    if (send) return send(message);
+    if (message[0] === 'note') waiting.push(message);
+    else if (message[1] !== PLAY) { idle.take(message); rest(); }
+  };
+  values.forEach((v, i) => post(['param', i, v]));
+  const wake = async () => {
+    if (audio) { if (audio.state !== 'running') audio.resume().catch(() => {}); return; }
+    try {
+      audio = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      audio.resume().catch(() => {});
+      let give;
+      try {
+        // A page opened from a file can't load a blob here, but can load a data link.
+        const code = $('sound').textContent, load = url => audio.audioWorklet.addModule(url);
+        await load(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+          .catch(() => load('data:text/javascript;charset=utf-8,' + encodeURIComponent(code)));
+        const node = new AudioWorkletNode(audio, 'drip', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { bytes } });
+        node.port.onmessage = e => { latest = e.data; };
+        node.onprocessorerror = () => { send = null; tell('The sound stopped. Reload the page to bring it back.'); };
+        node.connect(audio.destination);
+        give = m => node.port.postMessage(m);
+      } catch {
+        const sound = new DripSound(bytes, audio.sampleRate), node = audio.createScriptProcessor(1024, 0, 2);
+        node.onaudioprocess = e => { sound.render(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)); latest = sound.telemetry(); };
+        node.connect(audio.destination);
+        self.dripNode = node;
+        give = m => sound.take(m);
+      }
+      values.forEach((v, i) => give(['param', i, v]));
+      send = give;
+      // Notes played while the sound was starting. Let each ring for a moment.
+      for (const m of waiting) if (m[2] > 0) send(m); else setTimeout(() => send?.(m), 180);
+      waiting = [];
+    } catch {
+      tell('This browser has no Web Audio, so drip is silent here.');
+    }
+  };
+
+  const drain = () => {
+    for (let kind; (kind = w.drip_panel_poll(panel, out, 2)) !== 0;) {
+      const [id, value] = new Float32Array(w.memory.buffer, out, 2);
+      if (kind === 1) { values[id] = value; post(['param', id, value]); save(); }
+      if (kind === 2) post(['note', id, value]);
+      if (kind === 3) post(['note', id, 0]);
+    }
+  };
+
+  // ---- picture
+  let W = 0, H = 0, fb = 0, back = 0, image = null, turned = false, detail = 1, cssW = 0, cssH = 0;
+  const fit = () => {
+    const vw = innerWidth, vh = innerHeight;
+    turned = vw < 700 && vh > vw * 1.2;
+    const [a, b] = turned ? [vh, vw] : [vw, vh];
+    const s = Math.min(a / 1200, b / 820, 1.6);
+    cssW = 1200 * s; cssH = 820 * s;
+    const px = Math.min((devicePixelRatio || 1) * detail, 2600 / cssW);
+    const nw = Math.max(16, Math.round(cssW * px)), nh = Math.max(16, Math.round(cssH * px));
+    stage.classList.toggle('turn', turned);
+    canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+    canvas.style.margin = turned ? `${(cssW - cssH) / 2}px ${(cssH - cssW) / 2}px` : '0';
+    if (nw === W && nh === H) return;
+    if (fb) { w.blood_free(fb, W * H * 4, 16); w.blood_free(back, W * H * 4, 16); }
+    W = nw; H = nh;
+    fb = block(W * H * 4); back = block(W * H * 4);
+    canvas.width = W; canvas.height = H;
+    image = null;
+  };
+  addEventListener('resize', fit);
+  fit();
+
+  let last = performance.now(), slow = 0, cursor = -1;
+  const frame = now => {
+    requestAnimationFrame(frame);
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    if (latest) new Float32Array(w.memory.buffer, tele, teleSize).set(latest);
+    const t = performance.now();
+    const n = w.drip_panel_frame(panel, fb, W * H, back, W * H, W, H, dt, tele, teleSize, rects, 512);
+    if (!image || image.data.buffer !== w.memory.buffer) image = new ImageData(new Uint8ClampedArray(w.memory.buffer, fb, W * H * 4), W, H);
+    const r = new Int32Array(w.memory.buffer, rects, n * 4);
+    for (let i = 0; i < n * 4; i += 4) ctx.putImageData(image, 0, 0, r[i], r[i + 1], r[i + 2], r[i + 3]);
+    // On a slow machine, draw fewer pixels.
+    slow = slow * 0.97 + (performance.now() - t) * 0.03;
+    if (slow > 9 && detail > 0.5 && W > 900) { detail *= 0.75; slow = 0; fit(); }
+    const c = w.drip_panel_cursor(panel);
+    if (c !== cursor) canvas.style.cursor = ['default', 'pointer', 'grabbing'][cursor = c];
+    drain();
+  };
+  requestAnimationFrame(frame);
+
+  // ---- hands
+  const at = e => {
+    const b = canvas.getBoundingClientRect();
+    const u = (e.clientX - b.left) / b.width, v = (e.clientY - b.top) / b.height;
+    return turned ? [v * 1200, (1 - u) * 820] : [u * 1200, v * 820];
+  };
+  const point = (kind, e, delta = 0) => {
+    const [x, y] = at(e);
+    w.drip_panel_pointer(panel, kind, x, y, delta, e.shiftKey ? 1 : 0);
+    drain();
+  };
+  let finger = null, lastDown = 0, lastAt = [0, 0];
+  canvas.addEventListener('pointerdown', e => {
+    if (finger !== null || e.button !== 0) return;
+    finger = e.pointerId;
+    canvas.setPointerCapture(finger);
+    canvas.focus({ preventScroll: true });
+    say.classList.add('gone');
+    wake();
+    const p = at(e), twice = e.timeStamp - lastDown < 320 && Math.hypot(p[0] - lastAt[0], p[1] - lastAt[1]) < 14;
+    lastDown = e.timeStamp; lastAt = p;
+    point(twice ? 3 : 1, e);
+    e.preventDefault();
+  });
+  canvas.addEventListener('pointermove', e => { if (finger === null || finger === e.pointerId) point(0, e); });
+  for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, e => {
+    if (finger !== e.pointerId) return;
+    finger = null;
+    point(2, e);
+    if (audio?.state !== 'running') wake();
+  });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', e => { e.preventDefault(); point(4, e, Math.max(-1, Math.min(1, -e.deltaY / 40))); }, { passive: false });
+
+  // Keys go by their place on the keyboard, so the piano shape holds on any layout.
+  const CODES = { ArrowLeft: 1, ArrowRight: 2, Space: 32, Semicolon: 59, Quote: 39 };
+  const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : 0);
+  addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const c = code(e);
+    if (!c) return;
+    if (e.repeat) { e.preventDefault(); return; }
+    if (w.drip_panel_key(panel, c, 1)) { e.preventDefault(); say.classList.add('gone'); wake(); }
+    drain();
+  });
+  addEventListener('keyup', e => { const c = code(e); if (c) { w.drip_panel_key(panel, c, 0); drain(); } });
+  const hush = () => { w.drip_panel_blur(panel); finger = null; drain(); };
+  addEventListener('blur', hush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
+
+  // ---- MIDI, where the browser lets a page have it
+  const midi = async () => {
+    let access;
+    try { access = await navigator.requestMIDIAccess?.(); } catch {}
+    if (!access) return;
+    const hear = ({ data: [status, a, b] }) => {
+      const kind = status & 0xf0;
+      if (kind === 0x90 && b > 0) post(['note', a, b / 127]);
+      else if (kind === 0x80 || kind === 0x90) post(['note', a, 0]);
+      else if (kind === 0xe0) post(['bend', ((a | b << 7) - 8192) / 4096]);
+      else if (kind === 0xb0 && a === 1) { values[24] = b / 127; w.drip_panel_param(panel, 24, b / 127); post(['param', 24, b / 127]); }
+      else if (kind === 0xb0 && a === 123) post(['off']);
+    };
+    const listen = () => access.inputs.forEach(i => { i.onmidimessage = hear; });
+    access.onstatechange = listen;
+    listen();
+  };
+  addEventListener('pointerdown', midi, { once: true });
+};
+// ---- as an installed desktop app: its own window size and icon
+const install = async () => {
+  const desktop = await window.claude?.use?.('desktop');
+  if (!desktop?.window) return;
+  const icon = document.createElement('canvas'), g = icon.getContext('2d');
+  icon.width = icon.height = 256;
+  g.fillStyle = '#ee3a28'; g.beginPath(); g.roundRect(12, 12, 232, 232, 56); g.fill();
+  g.fillStyle = '#fbf3e6'; g.beginPath(); g.moveTo(128, 44);
+  g.bezierCurveTo(140, 84, 192, 112, 192, 152); g.arc(128, 152, 64, 0, Math.PI); g.bezierCurveTo(64, 112, 116, 84, 128, 44); g.fill();
+  g.fillStyle = '#5a0f18';
+  for (const x of [104, 152]) { g.beginPath(); g.ellipse(x, 148, 8, 11, 0, 0, 7); g.fill(); }
+  g.strokeStyle = '#5a0f18'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.arc(128, 164, 11, 0.3, 2.84); g.stroke();
+  desktop.app.dock.setIcon(icon.toDataURL('image/png')).catch(() => {});
+  desktop.window.setOptions({ width: 1240, height: 880, minWidth: 720, minHeight: 520, backgroundColor: '#f7cdc5' }).catch(() => {});
+};
+install().catch(() => {});
+start().catch(() => tell('drip needs a browser with WebAssembly.'));
+}
+</script>
+</body>
+</html>

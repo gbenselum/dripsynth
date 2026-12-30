@@ -1,0 +1,343 @@
+/// One note: six glass operators and one velvet oscillator with a ladder filter.
+namespace drip
+
+/// Envelopes and pitch move once per block of this many samples.
+pub const BLOCK: u64 = 16
+
+@repr(C) @derive(Copy)
+pub struct Voice {
+    /// 0 when silent.
+    active: i32,
+    note: i32,
+    /// 1 while the key is down.
+    held: i32,
+    /// 0 for the player, 1 for the sequencer.
+    source: i32,
+    age: u32,
+    seed: u32,
+    vel: f32,
+    pitch: f32,
+    target: f32,
+    drift: f32,
+    pan: f32,
+    phase: [f32; 6],
+    level: [f32; 6],
+    gain: [f32; 6],
+    stage: [i32; 6],
+    fb1: f32,
+    fb2: f32,
+    dco: f32,
+    sub: f32,
+    env: f32,
+    env_stage: i32,
+    amp: f32,
+    g: f32,
+    hp: f32,
+    s1: f32,
+    s2: f32,
+    s3: f32,
+    s4: f32,
+}
+
+/// What every voice needs to know for one block.
+@derive(Copy)
+pub struct Block {
+    sr: f32,
+    /// Seconds per block.
+    dt: f32,
+    n: u64,
+    glass: f32,
+    velvet: f32,
+    blend: f32,
+    patch: Patch,
+    algo: u64,
+    bright: f32,
+    feedback: f32,
+    warp: f32,
+    attack: f32,
+    decay: f32,
+    release: f32,
+    saw: f32,
+    pulse: f32,
+    sub: f32,
+    noise: f32,
+    width: f32,
+    cutoff: f32,
+    reso: f32,
+    env: f32,
+    hpf: f32,
+    ea: f32,
+    ed: f32,
+    es: f32,
+    er: f32,
+    vib: f32,
+    wah: f32,
+    glide: f32,
+    bend: f32,
+}
+
+/// The sine of a phase in turns. Any phase will do.
+@inline(always)
+pub fn sin_turn(x: f32) -> f32 {
+    let y = x - std.f32.floor(x) - 0.5
+    let a = y.abs()
+    let b = std.f32.min(a, 0.5 - a)
+    let q = b * b
+    let s = b * (6.2831853 + q * (-41.341702 + q * (81.605249 + q * (-76.70586 + q * 42.058694))))
+    if y < 0.0 { s } else { -s }
+}
+
+/// Rounds the corner of a step in a waveform, so that high notes don't alias.
+@inline(always)
+fn corner(phase: f32, inc: f32) -> f32 {
+    if phase < inc {
+        let t = phase / inc
+        t + t - t * t - 1.0
+    } else if phase > 1.0 - inc {
+        let t = (phase - 1.0) / inc
+        t * t + t + t + 1.0
+    } else {
+        0.0
+    }
+}
+
+/// White noise from -1 to 1.
+@inline(always)
+pub fn noise(mut seed: u32) -> f32 {
+    seed = seed.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+    (seed >> 8u32).to_f32() / 8388608.0 - 1.0
+}
+
+/// A soft limit at -1 and 1.
+@inline(always)
+pub fn soft(x: f32) -> f32 {
+    let c = std.f32.clamp(x, -3.0, 3.0)
+    let q = c * c
+    c * (27.0 + q) / (27.0 + 9.0 * q)
+}
+
+/// How far warp pulls each operator off its harmonic.
+const BENT: [f32; 6] = [0.0, 0.618, 0.0, 0.414, 0.27, 0.732]
+
+/// 40 dB, as a power of two.
+const FALL: f32 = -6.6438562
+
+fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f32, glide: bool) {
+    let fresh = v.active == 0
+    v.active = 1
+    v.note = note
+    v.held = 1
+    v.source = source
+    v.age = age
+    v.vel = vel
+    v.target = note.to_f32()
+    v.pitch = if glide { from } else { v.target }
+    v.seed = v.seed.wrapping_mul(31u32).wrapping_add(age.wrapping_mul(2654435761u32)) | 1u32
+    v.drift = noise(mut v.seed) * 0.03
+    v.pan = noise(mut v.seed) * 0.28
+    for i in 0..6 { v.stage[i] = 0 }
+    v.env_stage = 0
+    if fresh {
+        for i in 0..6 {
+            v.phase[i] = 0.0
+            v.level[i] = 0.0
+            v.gain[i] = 0.0
+        }
+        v.fb1 = 0.0
+        v.fb2 = 0.0
+        v.env = 0.0
+        v.amp = 0.0
+        v.g = 0.0
+        v.hp = 0.0
+        v.s1 = 0.0
+        v.s2 = 0.0
+        v.s3 = 0.0
+        v.s4 = 0.0
+        v.dco = noise(mut v.seed) * 0.5 + 0.5
+        v.sub = noise(mut v.seed) * 0.5 + 0.5
+    }
+}
+
+fn release_voice(mut v: Voice) {
+    v.held = 0
+    for i in 0..6 { v.stage[i] = 3 }
+    v.env_stage = 3
+}
+
+/// Moves one operator's envelope on by one block.
+fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
+    let lv = v.level[i]
+    let st = v.stage[i]
+    if st == 0 {
+        let up = lv + b.dt / (op.a + b.attack)
+        if up >= 1.0 {
+            v.level[i] = 1.0
+            v.stage[i] = 1
+        } else {
+            v.level[i] = up
+        }
+    } else if st == 1 {
+        let to = lv * std.f32.exp2(FALL * b.dt / (op.d1 * b.decay))
+        if to <= op.l1 {
+            v.level[i] = std.f32.min(lv, op.l1)
+            v.stage[i] = 2
+        } else {
+            v.level[i] = to
+        }
+    } else if st == 2 {
+        let to = lv * std.f32.exp2(FALL * b.dt / (op.d2 * b.decay))
+        v.level[i] = std.f32.max(to, std.f32.min(lv, op.l2))
+    } else {
+        v.level[i] = lv * std.f32.exp2(FALL * b.dt / (op.r * b.release))
+    }
+}
+
+/// Adds one block of this voice to `left` and `right`.
+fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16]) {
+    v.pitch += (v.target - v.pitch) * b.glide
+    let semis = v.pitch + v.drift + b.bend + b.vib
+    let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
+    let loudest = 0.0
+
+    // glass
+    let glass: [f32; 16] = [0.0; 16]
+    if b.glass > 0.001 {
+        let incs: [f32; 6] = [0.0; 6]
+        let gains: [f32; 6] = [0.0; 6]
+        let slope: [f32; 6] = [0.0; 6]
+        let heard: [f32; 6] = [0.0; 6]
+        let mods: [f32; 36] = [0.0; 36]
+        let voices = 0.0f32
+        let over = std.f32.max(v.pitch - 48.0, 0.0) / 12.0
+        for i in 0..6 {
+            let op = b.patch.ops[i]
+            step_op(mut v, i, op, b)
+            let hears = algo_heard(b.algo, i)
+            let odd = b.warp * b.warp * BENT[i]
+            incs[i] = inc * op.ratio * (1.0 + op.cents * 0.00057779 + odd)
+            let lv = std.f32.exp2((op.level - 99.0) * 0.1246) * (1.0 - op.vel + op.vel * v.vel)
+            let to = 0.0
+            if op.level > 0.5 && incs[i] < 0.46 {
+                to = v.level[i] * lv
+                if hears {
+                    heard[i] = 1.0
+                    voices += 1.0
+                    loudest = std.f32.max(loudest, to)
+                } else {
+                    to *= 2.0 * b.bright * std.f32.exp2(-op.key * over)
+                    // A fast modulator makes sidebands past what the sample rate can hold.
+                    to = std.f32.min(to, std.f32.max((0.5 - incs[i]) / (incs[i] * 6.2831853), 0.0) + 0.02)
+                }
+            }
+            gains[i] = v.gain[i]
+            slope[i] = (to - v.gain[i]) / b.n.to_f32()
+            v.gain[i] = to
+            let m = algo_mods(b.algo, i)
+            for j in 0..6 { if ((m >> j) & 1) == 1 { mods[i * 6 + j] = 1.0 } }
+        }
+        let scale = b.patch.gain * b.glass * 0.42 / std.f32.sqrt(std.f32.max(voices, 1.0))
+        let fto = algo_feedback_to(b.algo)
+        let ffrom = algo_feedback_from(b.algo)
+        let out: [f32; 6] = [0.0; 6]
+        for k in 0..b.n {
+            let sum = 0.0
+            for r in 0..6 {
+                let i = 5 - r
+                let m = if i == fto { (v.fb1 + v.fb2) * b.feedback } else { 0.0 }
+                for j in i + 1..6 { m += out[j] * mods[i * 6 + j] }
+                let g = gains[i] + slope[i]
+                gains[i] = g
+                let p = v.phase[i] + incs[i]
+                v.phase[i] = p - std.f32.floor(p)
+                let wave = sin_turn(p + m)
+                out[i] = wave * g
+                if i == ffrom {
+                    v.fb2 = v.fb1
+                    v.fb1 = wave * std.f32.min(v.level[i], 1.0)
+                }
+                sum += out[i] * heard[i]
+            }
+            glass[k] = sum * scale
+        }
+    }
+
+    // velvet
+    let st = v.env_stage
+    if st == 0 {
+        v.env += b.dt / b.ea * (1.25 - v.env)
+        if v.env >= 1.0 {
+            v.env = 1.0
+            v.env_stage = 1
+        }
+    } else if st == 1 {
+        v.env = b.es + (v.env - b.es) * std.f32.exp2(FALL * b.dt / b.ed)
+    } else {
+        v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
+    }
+    let uses_filter = b.velvet > 0.001 || b.blend > 0.001
+    if uses_filter {
+        let amp_to = v.env * (0.45 + 0.55 * v.vel)
+        loudest = std.f32.max(loudest, amp_to)
+        let octaves = b.cutoff * 10.2 + b.env * v.env * (0.6 + 0.4 * v.vel) + b.wah + (v.pitch - 48.0) / 24.0
+        let hz = std.f32.clamp(18.0 * std.f32.exp2(octaves), 18.0, b.sr * 0.42)
+        let w = 3.1415927 * hz / b.sr
+        let g_to = std.f32.tan(w)
+        if v.g == 0.0 { v.g = g_to }
+        let g_slope = (g_to - v.g) / b.n.to_f32()
+        let amp_slope = (amp_to - v.amp) / b.n.to_f32()
+        let k = b.reso * 4.15
+        let drive = 1.0 + b.reso * 0.6
+        let hp = std.f32.min(6.2831853 * 12.0 * std.f32.exp2(b.hpf * 7.0) / b.sr, 0.9)
+        for i in 0..b.n {
+            let p = v.dco + inc
+            if p >= 1.0 { p -= 1.0 }
+            v.dco = p
+            let q = v.sub + inc * 0.5
+            if q >= 1.0 { q -= 1.0 }
+            v.sub = q
+            let saw = p + p - 1.0 - corner(p, inc)
+            let p2 = p + 1.0 - b.width
+            if p2 >= 1.0 { p2 -= 1.0 }
+            let pulse = (if p < b.width { 1.0 } else { -1.0 }) + corner(p, inc) - corner(p2, inc) - (b.width + b.width - 1.0)
+            let q2 = if q >= 0.5 { q - 0.5 } else { q + 0.5 }
+            let sub = (if q < 0.5 { 1.0 } else { -1.0 }) + corner(q, inc * 0.5) - corner(q2, inc * 0.5)
+            let x = saw * b.saw + pulse * b.pulse + sub * b.sub + noise(mut v.seed) * b.noise
+            x = x * 0.42 * b.velvet + glass[i] * b.blend * 1.6
+            v.hp += hp * (x - v.hp)
+            x -= v.hp
+
+            v.g += g_slope
+            v.amp += amp_slope
+            let h = 1.0 / (1.0 + v.g)
+            let gg = v.g * h
+            let s = h * (gg * gg * gg * v.s1 + gg * gg * v.s2 + gg * v.s3 + v.s4)
+            let g4 = gg * gg * gg * gg
+            let u = soft((x * drive * (1.0 + k * 0.45) - k * s) / (1.0 + k * g4))
+            let a = (u - v.s1) * gg
+            let y1 = a + v.s1
+            v.s1 = y1 + a
+            let c = (y1 - v.s2) * gg
+            let y2 = c + v.s2
+            v.s2 = y2 + c
+            let d = (y2 - v.s3) * gg
+            let y3 = d + v.s3
+            v.s3 = y3 + d
+            let e = (y3 - v.s4) * gg
+            let y4 = e + v.s4
+            v.s4 = y4 + e
+            glass[i] = glass[i] * (1.0 - b.blend) + y4 * v.amp * 0.95
+        }
+        v.g = g_to
+        v.amp = amp_to
+    }
+
+    let l = 1.0 - std.f32.max(v.pan, 0.0)
+    let r = 1.0 + std.f32.min(v.pan, 0.0)
+    for i in 0..b.n {
+        left[i] += glass[i] * l
+        right[i] += glass[i] * r
+    }
+    if loudest < 0.00004 && v.held == 0 { v.active = 0 }
+    // A plucked note that has died away frees its voice, even with the key down.
+    if loudest < 0.00001 && v.stage[0] >= 2 && v.env_stage >= 1 { v.active = 0 }
+}

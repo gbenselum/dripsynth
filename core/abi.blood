@@ -1,0 +1,118 @@
+/// What a plugin, an app or a web page calls. The caller owns the memory of the engine and the
+/// panel: ask for the size, pass zeroed bytes, then call `init`.
+namespace drip
+
+@export("drip_engine_size")
+pub fn c_engine_size() -> u32 { std.mem.size_of<Engine>().to_u32() }
+
+@export("drip_engine_init")
+pub fn c_engine_init(mut e: Engine, sample_rate: f32) { e.init(sample_rate) }
+
+@export("drip_param")
+pub fn c_param(mut e: Engine, id: i32, value: f32) { e.set(id, value) }
+
+@export("drip_note")
+pub fn c_note(mut e: Engine, note: i32, velocity: f32) {
+    if velocity > 0.0 { e.note_on(note, velocity) } else { e.note_off(note) }
+}
+
+@export("drip_all_off")
+pub fn c_all_off(mut e: Engine) { e.all_off() }
+
+/// Bends every note by up to a few semitones.
+@export("drip_bend")
+pub fn c_bend(mut e: Engine, semitones: f32) { e.bend = std.f32.clamp(semitones, -24.0, 24.0) }
+
+@export("drip_transport")
+pub fn c_transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) { e.transport(bpm, playing, quarters) }
+
+@export("drip_render")
+pub fn c_render(mut e: Engine, mut left: [f32], mut right: [f32]) { e.render(mut left, mut right) }
+
+@export("drip_telemetry_size")
+pub fn c_telemetry_size() -> u32 { TELEMETRY.to_u32() }
+
+@export("drip_telemetry")
+pub fn c_telemetry(e: Engine, mut out: [f32]) { e.telemetry(mut out) }
+
+@export("drip_param_count")
+pub fn c_param_count() -> u32 { P_COUNT.to_u32() }
+
+@export("drip_param_choices")
+pub fn c_param_choices(id: i32) -> i32 { if id < 0 { 0 } else { param_choices(id.to_u64()) } }
+
+/// Copies a parameter's name to `out` and returns its length.
+@export("drip_param_name")
+pub fn c_param_name(id: i32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 58 { return 0u32 }
+    copy_text(PARAM_NAMES[id.to_u64()], mut out)
+}
+
+@export("drip_preset_name")
+pub fn c_preset_name(id: i32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= PRESET_COUNT { return 0u32 }
+    copy_text(PRESET_NAMES[id.to_u64()], mut out)
+}
+
+@export("drip_preset")
+pub fn c_preset(id: i32, mut out: [f32]) { preset(id, mut out) }
+
+fn copy_text(s: view str, mut out: [u8]) -> u32 {
+    let n = std.num.min(s.len(), out.len())
+    for i in 0..n { out[i] = s.byte(i) }
+    n.to_u32()
+}
+
+@export("drip_panel_size")
+pub fn c_panel_size() -> u32 { std.mem.size_of<Panel>().to_u32() }
+
+@export("drip_panel_init")
+pub fn c_panel_init(mut p: Panel) { p.init() }
+
+/// `kind` is 0 to move, 1 to press, 2 to let go, 3 to double-click and 4 to scroll by `delta`.
+/// The panel is 1200 units wide and 820 high.
+@export("drip_panel_pointer")
+pub fn c_panel_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) { p.pointer(kind, x, y, delta, fine) }
+
+@export("drip_panel_key")
+pub fn c_panel_key(mut p: Panel, code: i32, down: i32) -> i32 { p.key(code, down) }
+
+@export("drip_panel_blur")
+pub fn c_panel_blur(mut p: Panel) { p.blur() }
+
+@export("drip_panel_param")
+pub fn c_panel_param(mut p: Panel, id: i32, value: f32) { p.param(id, value) }
+
+/// Takes one event. `out` becomes its id and value. Returns its kind: 0 for none, 1 for a
+/// parameter, 2 and 3 for a note on and off, 4 and 5 for the start and end of a drag.
+@export("drip_panel_poll")
+pub fn c_panel_poll(mut p: Panel, mut out: [f32]) -> i32 {
+    if out.len() < 2 { return 0 }
+    let e = p.poll()
+    out[0] = e.id.to_f32()
+    out[1] = e.value
+    e.kind
+}
+
+@export("drip_panel_frame")
+pub fn c_panel_frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32, dt: f32, tele: [f32], mut rects: [i32]) -> i32 {
+    p.frame(mut fb, mut back, w, h, dt, tele, mut rects)
+}
+
+/// What the pointer should look like: 0 for an arrow, 1 for a finger, 2 for a hand that drags.
+@export("drip_panel_cursor")
+pub fn c_panel_cursor(p: Panel) -> i32 {
+    if p.held >= 0 { return 2 }
+    if p.hot >= 0 { 1 } else { 0 }
+}
+
+/// Writes a parameter's value the way the panel shows it, and returns its length.
+@export("drip_param_text")
+pub fn c_param_text(id: i32, value: f32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 58 { return 0u32 }
+    let l = label()
+    describe(id.to_u64(), value, mut l)
+    let n = std.num.min(l.n, out.len())
+    for i in 0..n { out[i] = l.b[i] }
+    n.to_u32()
+}

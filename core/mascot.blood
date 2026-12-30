@@ -1,0 +1,175 @@
+/// The drop that lives in the screen. It is glass at one end of the morph slider and velvet at the
+/// other, it listens to what you play, and it does not like to be poked.
+namespace drip
+
+/// How the drop feels right now.
+@derive(Copy)
+pub struct Mood {
+    /// Glass (0) to velvet (1).
+    morph: f32,
+    /// How far the tip lags behind, in units.
+    lean: f32,
+    /// Above 0 it is squashed flat, below 0 it is stretched.
+    squash: f32,
+    hop: f32,
+    look_x: f32,
+    look_y: f32,
+    /// 1 is open, 0 is shut.
+    eyes: f32,
+    mouth: f32,
+    poked: f32,
+    happy: f32,
+    sleepy: f32,
+    time: f32,
+    tap: f32,
+}
+
+pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
+    let x = MASCOT_X
+    let r = 50.0f32
+    let floor = MASCOT_Y + 52.0
+    let y = MASCOT_Y - m.hop
+    let sx = 1.0 + m.squash * 0.22
+    let sy = 1.0 - m.squash * 0.2
+    // its feet stay on the floor when it is squashed
+    let cy = y + r * (1.0 - sy)
+
+    ellipse(mut fb, c, x, floor + 3.0, 44.0 * sx - m.hop * 0.5, 6.5, Rgb { r: 0.0, g: 0.0, b: 0.0 }, 0.55)
+    glow(mut fb, c, x, cy, 104.0, mix(Rgb { r: 120.0, g: 190.0, b: 220.0 }, Rgb { r: 220.0, g: 30.0, b: 50.0 }, m.morph), 0.2 + m.mouth * 0.25)
+    // feet
+    let shoe = mix(Rgb { r: 238.0, g: 90.0, b: 70.0 }, Rgb { r: 255.0, g: 206.0, b: 92.0 }, m.morph)
+    ellipse(mut fb, c, x - 18.0 * sx, floor - m.hop * 0.7, 11.0, 6.0, shoe, 1.0)
+    ellipse(mut fb, c, x + 18.0 * sx, floor - m.hop * 0.7 - m.tap * 4.0, 11.0, 6.0, shoe, 1.0)
+
+    draw_body(mut fb, c, x, cy, r, sx, sy, m)
+    draw_headphones(mut fb, c, x, cy, sx, sy, m)
+    draw_face(mut fb, c, x, cy, sx, m)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 40.0 + k * 26.0 + sin_turn(k) * 4.0, cy - 50.0 - k * 46.0, 5.0 + k * 6.0, 1.6, SKY, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32, m: Mood) {
+    let s = c.s
+    let velvet = ramp(0.25, 0.75, m.morph)
+    let lean = m.lean
+    let tall = 86.0f32
+    paint(mut fb, c, x - 74.0, cy - 112.0, x + 74.0, cy + 60.0) { px, py =>
+        let ly = (py - cy) / sy
+        let up = std.f32.max(-ly, 0.0) / tall
+        let lx = (px - x) / sx - lean * up * up
+        if lx * lx + ly * ly > 9000.0 {
+            (INK, 0.0)
+        } else {
+            // only velvet has a pile
+            let grain = noise_at(px * 2.6, py * 2.6)
+            let d = drop_distance(lx, ly, r, 5.0, tall) + grain * 1.8 * velvet
+            if d > 2.0 {
+                (INK, 0.0)
+            } else {
+                let deep = unit(-d / r)
+                let rim = (1.0 - deep) * (1.0 - deep)
+                let light = unit(0.55 - lx / r * 0.32 - ly / r * 0.42)
+                // glass: clear in the middle, bright where it curves away, with light pooled below
+                let pool = unit(1.0 - length((lx - 14.0) / 34.0, (ly - 25.0) / 20.0))
+                let g = mix(Rgb { r: 110.0, g: 176.0, b: 206.0 }, Rgb { r: 222.0, g: 246.0, b: 252.0 }, unit(rim * rim * 1.25 + light * 0.32))
+                g = mix(g, Rgb { r: 255.0, g: 186.0, b: 176.0 }, pool * pool * 0.95)
+                // velvet: dark in the middle, a pale sheen at the edge
+                let sheen = rim * rim * rim * 0.75 + unit(light - 0.45) * 0.3
+                let v = mix(Rgb { r: 168.0, g: 12.0, b: 34.0 }, Rgb { r: 255.0, g: 128.0, b: 128.0 }, unit(sheen + grain * 0.1))
+                (mix(g, v, velvet), cover(d, s))
+            }
+        }
+    }
+    // the shine on the glass
+    let shine = 1.0 - velvet * 0.86
+    ellipse(mut fb, c, x - 25.0 * sx, cy - 20.0 * sy, 5.4, 11.5, IVORY, 0.92 * shine)
+    fill_circle(mut fb, c, x - 31.5 * sx, cy - 1.0, 3.0, IVORY, 0.85 * shine)
+}
+
+/// Cheap smooth noise between -0.5 and 0.5.
+@inline(always)
+fn noise_at(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let h = (ix.to_i32() * 374761 + iy.to_i32() * 668265) & 0xffff
+    let k = (h * ((h & 255) * 7 + 19)) & 1023
+    k.to_f32() / 1023.0 - 0.5
+}
+
+fn draw_headphones(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32, m: Mood) {
+    let s = c.s
+    let band = Rgb { r: 250.0, g: 243.0, b: 230.0 }
+    let rx = 53.0 * sx
+    let ry = 54.0 * sy
+    paint(mut fb, c, x - rx - 6.0, cy - ry - 6.0, x + rx + 6.0, cy) { px, py =>
+        let q = length((px - x) / rx, (py - cy) / ry)
+        let d = (q - 1.0).abs() * 53.0 - 3.0
+        (shade(band, (1.0 - q) * 2.4 - 0.06), cover(d, s))
+    }
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let ex = x + way * 54.0 * sx
+        lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, Rgb { r: 255.0, g: 218.0, b: 116.0 }, Rgb { r: 240.0, g: 172.0, b: 52.0 }, 0.7)
+        // sound leaks out when it is loud
+        if m.mouth > 0.12 {
+            let k = unit(m.mouth * 1.4)
+            line(mut fb, c, ex + way * 15.0, cy - 8.0 * k, ex + way * 15.0, cy + 8.0 * k, 2.0, BUTTER, 0.8 * k)
+            line(mut fb, c, ex + way * 20.0, cy - 4.0 * k, ex + way * 20.0, cy + 4.0 * k, 2.0, BUTTER, 0.45 * k)
+        }
+    }
+}
+
+fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
+    let ink = Rgb { r: 40.0, g: 10.0, b: 20.0 }
+    let gx = x + m.look_x * 6.0
+    let gy = cy + 3.0 + m.look_y * 4.5
+    let ex = 17.5 * sx
+    let blush = mix(Rgb { r: 255.0, g: 128.0, b: 124.0 }, Rgb { r: 255.0, g: 150.0, b: 140.0 }, m.morph)
+    glow(mut fb, c, gx - ex - 11.0, gy + 12.0, 13.0, blush, 0.95)
+    glow(mut fb, c, gx + ex + 11.0, gy + 12.0, 13.0, blush, 0.95)
+    let dark = mix(ink, Rgb { r: 28.0, g: 0.0, b: 8.0 }, m.morph)
+    if m.poked > 0.25 {
+        for side in 0..2 {
+            let w = side.to_f32() * 2.0 - 1.0
+            let cx = gx + w * ex
+            line(mut fb, c, cx + w * 6.0, gy - 6.0, cx - w * 4.0, gy, 3.4, dark, 1.0)
+            line(mut fb, c, cx - w * 4.0, gy, cx + w * 6.0, gy + 6.0, 3.4, dark, 1.0)
+        }
+    } else if m.sleepy > 0.5 {
+        smile(mut fb, c, gx - ex, gy, 6.0, 3.2, false, dark, 1.0)
+        smile(mut fb, c, gx + ex, gy, 6.0, 3.2, false, dark, 1.0)
+    } else if m.happy > 0.5 {
+        smile(mut fb, c, gx - ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
+        smile(mut fb, c, gx + ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
+    } else {
+        for side in 0..2 {
+            let cx = gx + (side.to_f32() * 2.0 - 1.0) * ex
+            let open = std.f32.max(m.eyes, 0.13)
+            ellipse(mut fb, c, cx, gy, 6.8, 9.2 * open, dark, 1.0)
+            if m.eyes > 0.5 {
+                fill_circle(mut fb, c, cx - 2.0 + m.look_x, gy - 3.6 + m.look_y, 2.6, IVORY, 1.0)
+                fill_circle(mut fb, c, cx + 2.2 + m.look_x, gy + 2.8, 1.3, IVORY, 0.8)
+            }
+        }
+    }
+    let my = gy + 13.0
+    if m.poked > 0.25 {
+        smile(mut fb, c, gx, my + 3.0, 4.2, 2.8, true, dark, 1.0)
+    } else if m.mouth > 0.1 {
+        let k = unit(m.mouth)
+        ellipse(mut fb, c, gx, my + 2.0, 5.0 + k * 3.0, 2.4 + k * 7.4, dark, 1.0)
+        ellipse(mut fb, c, gx, my + 3.0 + k * 5.0, 3.2 + k * 1.6, 1.0 + k * 2.6, Rgb { r: 255.0, g: 104.0, b: 100.0 }, 1.0)
+    } else if m.sleepy > 0.5 {
+        fill_circle(mut fb, c, gx, my + 2.0, 2.4 + sin_turn(m.time * 0.3) * 0.8, dark, 1.0)
+    } else {
+        // a cat's mouth
+        smile(mut fb, c, gx - 3.8, my - 0.6, 3.8, 2.6, false, dark, 1.0)
+        smile(mut fb, c, gx + 3.8, my - 0.6, 3.8, 2.6, false, dark, 1.0)
+    }
+}

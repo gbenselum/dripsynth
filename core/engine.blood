@@ -1,0 +1,407 @@
+/// The whole instrument: voices, sequencer, arpeggiator and effects.
+namespace drip
+
+const VOICES: u64 = 12
+const LIVE: i32 = 0
+const SEQ: i32 = 1
+
+@repr(C)
+pub struct Engine {
+    sr: f32,
+    clock: u32,
+    /// Where each parameter is heading, and where it is now.
+    target: [f32; 58],
+    now: [f32; 58],
+    bend: f32,
+    lfo: f32,
+    last_pitch: f32,
+    /// Sequencer position in sixteenth notes.
+    beat: f64,
+    next_step: i64,
+    running: i32,
+    host_playing: i32,
+    host_bpm: f32,
+    step: i32,
+    arp_at: i32,
+    /// The notes the sequencer and arpeggiator hold, and when to let go.
+    seq_note: i32,
+    seq_off: f64,
+    arp_note: i32,
+    arp_off: f64,
+    keys: [f32; 128],
+    hits: u32,
+    level: f32,
+    scope_pos: u32,
+    scope: [f32; 2048],
+    voices: [Voice; 12],
+    fx: Effects,
+}
+
+/// Gets a zeroed engine ready to play.
+pub fn Engine.init(mut e: Engine, sr: f32) {
+    e.sr = std.f32.clamp(sr, 8000.0, 192000.0)
+    preset(0, mut e.target)
+    e.now = e.target
+    e.last_pitch = 60.0
+    e.step = -1
+    e.seq_note = -1
+    e.arp_note = -1
+    e.host_bpm = 0.0
+    e.fx.seed = 77u32
+    e.fx.echo_time = e.sr * 0.3
+    for i in 0..VOICES { e.voices[i].seed = 1234567u32.wrapping_mul(i.to_u32() + 1u32) | 1u32 }
+}
+
+pub fn Engine.set(mut e: Engine, id: i32, value: f32) {
+    if id < 0 || id >= 58 || !std.f32.is_finite(value) { return }
+    e.target[id.to_u64()] = std.f32.clamp(value, 0.0, 1.0)
+}
+
+fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
+    if note < 0 || note > 127 { return }
+    let pick = 0u64
+    let best = 0xffffffffu32
+    let found = false
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if v.active == 1 && v.note == note && v.source == source {
+            pick = i
+            found = true
+            break
+        }
+    }
+    if !found {
+        for i in 0..VOICES {
+            // Take a silent voice first, then the oldest one that was let go, then the oldest.
+            let v = e.voices[i]
+            let cost = if v.active == 0 { 0u32 } else if v.held == 0 { (v.age >> 2u32) + 1u32 } else { (v.age >> 2u32) + 0x40000000u32 }
+            if cost < best {
+                best = cost
+                pick = i
+            }
+        }
+    }
+    e.clock = e.clock.wrapping_add(1u32)
+    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, e.target[P_GLIDE] > 0.01)
+    e.last_pitch = note.to_f32()
+    e.hits = e.hits.wrapping_add(1u32)
+}
+
+fn Engine.stop(mut e: Engine, note: i32, source: i32) {
+    for i in 0..VOICES {
+        if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == source {
+            release_voice(mut e.voices[i])
+        }
+    }
+}
+
+/// The notes a chord button adds above `note`, in the scale of C major. 0 means none.
+pub fn chord_note(mode: i32, note: i32, index: u64) -> i32 {
+    if mode == 0 { return 0 }
+    if mode == 1 { return if index == 0 { 7 } else { 0 } }
+    let pc = ((note % 12) + 12) % 12
+    let major = pc == 0 || pc == 5 || pc == 7
+    let flat = pc == 11
+    if index == 0 { return if major { 4 } else { 3 } }
+    if index == 1 { return if flat { 6 } else { 7 } }
+    if mode == 3 && index == 2 { return if pc == 0 || pc == 5 { 11 } else { 10 } }
+    0
+}
+
+fn Engine.key(mut e: Engine, note: i32, vel: f32) {
+    if note < 0 || note > 127 { return }
+    let arp = choice(e.target[P_ARP], 4) > 0
+    e.keys[note.to_u64()] = vel
+    if !arp { e.start(note, vel, LIVE) }
+}
+
+/// Plays a note, and the rest of its chord.
+pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
+    let mode = choice(e.target[P_CHORD], 4)
+    let v = std.f32.clamp(vel, 0.05, 1.0)
+    e.key(note, v)
+    for i in 0..3 {
+        let add = chord_note(mode, note, i)
+        if add > 0 { e.key(note + add, v * 0.85) }
+    }
+}
+
+pub fn Engine.note_off(mut e: Engine, note: i32) {
+    let mode = choice(e.target[P_CHORD], 4)
+    e.lift(note)
+    for i in 0..3 {
+        let add = chord_note(mode, note, i)
+        if add > 0 { e.lift(note + add) }
+    }
+}
+
+fn Engine.lift(mut e: Engine, note: i32) {
+    if note < 0 || note > 127 { return }
+    e.keys[note.to_u64()] = 0.0
+    e.stop(note, LIVE)
+}
+
+/// Lets go of every note.
+pub fn Engine.all_off(mut e: Engine) {
+    for i in 0..128 { e.keys[i] = 0.0 }
+    for i in 0..VOICES { if e.voices[i].active == 1 { release_voice(mut e.voices[i]) } }
+    e.seq_note = -1
+    e.arp_note = -1
+}
+
+/// The held key that the arpeggiator plays next, or -1.
+fn Engine.arp_next(mut e: Engine, mode: i32) -> i32 {
+    let held: [i32; 128] = [0; 128]
+    let n = 0i32
+    for i in 0..128 {
+        if e.keys[i] > 0.0 {
+            held[n.to_u64()] = i.to_i32()
+            n += 1
+        }
+    }
+    if n == 0 {
+        e.arp_at = 0
+        return -1
+    }
+    let span = n * 2
+    let at = e.arp_at
+    e.arp_at = (at + 1) % 100000
+    let i = at % span
+    if mode == 2 {
+        let round = std.num.max(span * 2 - 2, 1)
+        i = at % round
+        if i >= span { i = round - i }
+    } else if mode == 3 {
+        let seed = e.clock.wrapping_mul(2654435761u32)
+        i = ((seed >> 9u32).to_i32() & 0xffff) % span
+    }
+    let up = if i >= n { 12 } else { 0 }
+    held[(i % n).to_u64()] + up
+}
+
+fn Engine.on_step(mut e: Engine, step: i64) {
+    let at = (((step % 16) + 16) % 16).to_u64()
+    // All the way up, a note rings until the next one.
+    let gate = if e.target[P_GATE] > 0.97 { 1000.0 } else { 0.1 + 0.95 * e.target[P_GATE].to_f64() }
+    let accent = if at % 4 == 0 { 0.95 } else if at % 2 == 0 { 0.75 } else { 0.62 }
+    if e.target[P_PLAY] >= 0.5 || e.host_playing == 1 {
+        e.step = at.to_i32()
+        let pitch = choice(e.target[P_STEP0 + at], 26)
+        if pitch > 0 {
+            if e.seq_note >= 0 {
+                let old = e.seq_note
+                e.stop(old, SEQ)
+            }
+            let note = 48 + (choice(e.target[P_OCT], 5) - 2) * 12 + pitch - 13
+            e.start(note, accent, SEQ)
+            e.seq_note = note
+            e.seq_off = e.beat + gate
+        }
+    }
+    let arp = choice(e.target[P_ARP], 4)
+    if arp > 0 {
+        let note = e.arp_next(arp)
+        if e.arp_note >= 0 {
+            let old = e.arp_note
+            e.stop(old, LIVE)
+            e.arp_note = -1
+        }
+        if note >= 0 {
+            e.start(note, accent, LIVE)
+            e.arp_note = note
+            e.arp_off = e.beat + gate
+        }
+    }
+}
+
+/// Follows a host's transport. `quarters` is its position in quarter notes.
+pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
+    e.host_bpm = bpm
+    if playing == 1 {
+        let beat = quarters * 4.0
+        let off = beat - e.beat
+        if e.host_playing == 0 || off > 0.25 || off < -0.25 {
+            e.next_step = std.f64.ceil(beat - 0.0001).to_i64()
+        }
+        e.beat = beat
+    } else if e.host_playing == 1 {
+        e.step = -1
+    }
+    e.host_playing = playing
+}
+
+fn Engine.advance(mut e: Engine, n: u64) {
+    let arp = choice(e.target[P_ARP], 4) > 0
+    let wants = e.target[P_PLAY] >= 0.5 || e.host_playing == 1 || (arp && e.clock_wanted())
+    if wants && e.running == 0 {
+        if e.host_playing == 0 {
+            e.beat = 0.0
+            e.next_step = 0
+        }
+        e.running = 1
+    }
+    if !wants && e.running == 1 {
+        e.running = 0
+        e.step = -1
+    }
+    if e.target[P_PLAY] < 0.5 && e.host_playing == 0 { e.step = -1 }
+    if e.running == 1 {
+        let late = if e.next_step % 2 != 0 { e.target[P_SWING].to_f64() * 0.5 } else { 0.0 }
+        if e.beat >= e.next_step.to_f64() + late {
+            let step = e.next_step
+            e.next_step = step + 1
+            e.on_step(step)
+        }
+        e.beat += n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
+    }
+    if e.seq_note >= 0 && (e.running == 0 || e.beat >= e.seq_off) {
+        let old = e.seq_note
+        e.stop(old, SEQ)
+        e.seq_note = -1
+    }
+    if e.arp_note >= 0 && (e.running == 0 || e.beat >= e.arp_off) {
+        let old = e.arp_note
+        e.stop(old, LIVE)
+        e.arp_note = -1
+    }
+}
+
+fn Engine.clock_wanted(e: Engine) -> bool {
+    for i in 0..128 { if e.keys[i] > 0.0 { return true } }
+    false
+}
+
+/// Beats per minute, from the host if there is one.
+pub fn Engine.bpm(e: Engine) -> f32 {
+    if e.host_bpm > 10.0 { e.host_bpm } else { knob_bpm(e.target[P_BPM]) }
+}
+
+pub fn knob_bpm(value: f32) -> f32 { std.f32.floor(60.0 + value * 120.0 + 0.5) }
+
+/// How many sixteenth notes the echo waits.
+pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
+
+/// Turns the knobs into numbers the voices can use.
+fn Engine.block(mut e: Engine, n: u64) -> Block {
+    for i in 0..42 { e.now[i] += (e.target[i] - e.now[i]) * 0.06 }
+    let p = e.now
+    let dt = n.to_f32() / e.sr
+    let hz = 0.08 * std.f32.exp2(p[P_RATE] * 7.6)
+    e.lfo += hz * dt
+    e.lfo -= std.f32.floor(e.lfo)
+    let wave = sin_turn(e.lfo)
+    let morph = p[P_MORPH]
+    let feedback = p[P_FEEDBACK]
+    let late = p[P_GATK]
+    let glide = p[P_GLIDE]
+    Block {
+        sr: e.sr,
+        dt: dt,
+        n: n,
+        glass: std.f32.sqrt(std.f32.max(1.0 - morph, 0.0)),
+        velvet: std.f32.sqrt(std.f32.max(morph, 0.0)),
+        blend: std.f32.min(morph * 1.6, 1.0) * (if morph > 0.004 { 1.0 } else { 0.0 }),
+        patch: PATCHES[choice(e.target[P_VOICE], 8).to_u64()],
+        algo: ALGORITHMS[choice(e.target[P_ALGO], 32).to_u64()],
+        bright: std.f32.exp2((p[P_BRIGHT] - 0.5) * 5.0),
+        feedback: feedback * feedback * 0.32,
+        warp: p[P_WARP],
+        attack: late * late * 2.5,
+        decay: std.f32.exp2((p[P_GDEC] - 0.5) * 6.0),
+        release: std.f32.exp2((p[P_GREL] - 0.5) * 6.0),
+        saw: p[P_SAW],
+        pulse: p[P_PULSE],
+        sub: p[P_SUB],
+        noise: p[P_NOISE] * p[P_NOISE] * 0.8,
+        width: std.f32.clamp(0.5 - p[P_PWM] * 0.42 * (0.55 + 0.45 * wave), 0.05, 0.95),
+        cutoff: p[P_CUTOFF],
+        reso: p[P_RESO],
+        env: p[P_ENV] * p[P_ENV] * 8.0,
+        hpf: p[P_HPF],
+        ea: 0.0015 + p[P_ATK] * p[P_ATK] * p[P_ATK] * 4.0,
+        ed: 0.03 + p[P_DEC] * p[P_DEC] * p[P_DEC] * 14.0,
+        es: p[P_SUS],
+        er: 0.02 + p[P_REL] * p[P_REL] * p[P_REL] * 12.0,
+        vib: wave * p[P_VIB] * p[P_VIB] * 1.5,
+        wah: wave * p[P_WAH] * 2.2,
+        glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * 0.35)) },
+        bend: e.bend,
+    }
+}
+
+/// Fills `left` and `right`, which must be equally long.
+pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
+    let total = std.num.min(left.len(), right.len())
+    let done = 0u64
+    while done < total {
+        let n = std.num.min(BLOCK, total - done)
+        e.advance(n)
+        let b = e.block(n)
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        for i in 0..VOICES {
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], b, mut l, mut r) }
+        }
+        let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
+        let volume = e.now[P_MASTER]
+        let rack = Rack {
+            sr: e.sr,
+            drive: e.now[P_DRIVE],
+            wobble: e.now[P_WOBBLE],
+            chorus: choice(e.target[P_CHORUS], 4),
+            echo_samples: std.f32.min(steps * 15.0 / e.bpm() * e.sr, 262000.0),
+            echo: e.now[P_ECHO],
+            space: e.now[P_SPACE],
+            size: e.now[P_SIZE],
+            gain: volume * volume * 1.9,
+        }
+        run_effects(mut e.fx, rack, mut l, mut r, n)
+        for i in 0..n {
+            left[done + i] = l[i]
+            right[done + i] = r[i]
+            let m = (l[i] + r[i]) * 0.5
+            e.scope[(e.scope_pos & 2047u32).to_u64()] = m
+            e.scope_pos = e.scope_pos.wrapping_add(1u32)
+            let a = m.abs()
+            e.level += (a - e.level) * (if a > e.level { 0.02 } else { 0.0003 })
+        }
+        done += n
+    }
+}
+
+/// How many numbers `telemetry` fills: 8, then a flag for each note, then a waveform.
+pub const TELEMETRY: u64 = 392
+
+/// Tells the panel what the engine is doing.
+pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
+    if out.len() < TELEMETRY { return }
+    out[0] = e.level
+    out[1] = e.step.to_f32()
+    out[2] = (e.beat * 0.25 - std.f64.floor(e.beat * 0.25)).to_f32()
+    out[3] = (e.hits & 0xffffu32).to_f32()
+    out[4] = e.running.to_f32()
+    out[5] = e.bpm()
+    out[6] = e.host_playing.to_f32()
+    out[7] = e.lfo
+    for i in 0..128 { out[8 + i] = 0.0 }
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if v.active == 1 && v.held == 1 {
+            out[8 + v.note.to_u64()] = if v.source == SEQ { 0.5 } else { 1.0 }
+        }
+    }
+    // Start the waveform where it crosses zero, so that it stands still.
+    let start = e.scope_pos.wrapping_sub(2047u32)
+    let from = 0u32
+    for i in 1u32..1000u32 {
+        let a = e.scope[(start.wrapping_add(i - 1u32) & 2047u32).to_u64()]
+        let b = e.scope[(start.wrapping_add(i) & 2047u32).to_u64()]
+        if a < 0.0 && b >= 0.0 {
+            from = i
+            break
+        }
+    }
+    for i in 0..256 {
+        out[136 + i] = e.scope[(start.wrapping_add(from + i.to_u32() * 4u32) & 2047u32).to_u64()]
+    }
+}
