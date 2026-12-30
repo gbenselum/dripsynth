@@ -33,6 +33,7 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         11 => bank_comes(mut p)
         12 => every_page(mut p)
         13 => answers_all(mut p)
+        14 => fine_stays(mut p)
         _ => { assert false }
     }
 }
@@ -51,6 +52,7 @@ test "a full book says so and loses nothing" { provide { std.Unsafe } { provide 
 test "a bank of 32 voices becomes 32 sounds that come back whole" { provide { std.Unsafe } { provide { Room } { with_panel(11, 0u64) } } }
 test "every deep value can be undone, whichever page it is on" { provide { std.Unsafe } { provide { Room } { with_panel(12, 0u64) } } }
 test "a sound takes nothing along from the one before it, however it is picked" { provide { std.Unsafe } { provide { Room } { with_panel(13, 0u64) } } }
+test "the quality stays with your computer" { provide { std.Unsafe } { provide { Room } { with_panel(14, 0u64) } } }
 
 fn wait_frames(mut p: Panel, n: i32) {
     for i in 0..n {
@@ -571,7 +573,7 @@ fn every_page(mut p: Panel) {
 
 /// Whether every deep value of the sound is at rest.
 fn at_rest(p: Panel) -> bool {
-    for i in 0..D_PATTERN { if p.deep[i] != deep_rest(i) { return false } }
+    for i in 0..D_PATTERN { if deep_of_sound(i) && p.deep[i] != deep_rest(i) { return false } }
     true
 }
 
@@ -614,13 +616,26 @@ fn rested(program: i32) -> [bool; 640] {
 test "a program change puts the deep values of the sound to rest" {
     let seen = rested(40)
     // those of the song stay as they are
-    for i in 0..DEEP { assert seen[i] == (i < D_PATTERN) }
+    for i in 0..DEEP { assert seen[i] == deep_of_sound(i) }
 }
 
 test "a program change to a sound with its own tune makes the steps plain" {
     let seen = rested(5)
     for i in 0..DEEP {
         let plain = i == D_LEN || (i >= D_LOUD && i < D_LOUD + 16) || (i >= D_FEEL && i < D_FEEL + 16)
-        assert seen[i] == (i < D_PATTERN || plain)
+        assert seen[i] == (deep_of_sound(i) || plain)
     }
+}
+
+fn fine_stays(mut p: Panel) {
+    let fine = D_STUDIO + S_QUALITY
+    p.put(fine, 1.0)
+    p.load(9)
+    assert p.deep[fine] == 1.0
+    let n = save_as(mut p, "fine")
+    assert p.book.deeps[(n - OWN_FIRST).to_u64()][fine] == deep_rest(fine)
+    p.put(fine, 0.5)
+    assert !p.differs_from_book()
+    p.load(n)
+    assert p.deep[fine] == 0.5
 }

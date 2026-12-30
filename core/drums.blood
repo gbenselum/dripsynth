@@ -350,8 +350,8 @@ fn start_drum(mut h: Hit, kit: i32, note: i32, vel: f32, age: u32) {
 
 const RINGS: [f32; 6] = [2.0, 3.0, 4.16, 5.43, 6.79, 8.21]
 
-/// Adds one block of a drum to `left` and `right`.
-fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, n: u64, mut left: [f32; 16], mut right: [f32; 16]) {
+/// Adds one block of a drum to `left` and `right`. `white` is how loud white noise is at this `sr`.
+fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, white: f32, n: u64, mut left: [f32; 16], mut right: [f32; 16]) {
     let dt = 1.0 / sr
     let g = std.f32.tan(3.1415927 * std.f32.clamp(h.colour * std.f32.sqrt(bright), 40.0, sr * 0.42) / sr)
     let damp = if h.side == 1 { 0.9 } else { 1.3 }
@@ -393,7 +393,7 @@ fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, n: u64,
                 }
                 grain = if (h.bits & 1u32) == 1u32 { 0.7 } else { -0.7 }
             } else if h.hiss > 0.0 {
-                grain = noise(mut h.seed)
+                grain = noise(mut h.seed) * white
             }
             let ring = 0.0f32
             if h.metal > 0.0 {
@@ -419,7 +419,7 @@ fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, n: u64,
             x += kept * strength * std.f32.min(h.time * 4000.0, 1.0)
             if h.time >= bursts { hiss *= hiss_step }
         }
-        if h.click > 0.0 && h.time < 0.006 { x += h.click * (1.0 - h.time / 0.006) * (if h.time < 0.0012 { 0.9 } else { noise(mut h.seed) * 0.35 }) }
+        if h.click > 0.0 && h.time < 0.006 { x += h.click * (1.0 - h.time / 0.006) * (if h.time < 0.0012 { 0.9 } else { noise(mut h.seed) * 0.35 * white }) }
         if h.grit > 0.0 { x = soft(x * push) * pull * 1.4 }
         h.fade *= choke
         x *= h.fade

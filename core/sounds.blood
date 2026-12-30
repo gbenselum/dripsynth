@@ -177,7 +177,7 @@ fn tidy(row: [f32; 74]) -> [f32; 74] {
 
 /// A deep value that a sound can have.
 fn tidy_deep(id: u64, v: f32) -> f32 {
-    if !std.f32.is_finite(v) { return deep_rest(id) }
+    if !std.f32.is_finite(v) || !deep_of_sound(id) { return deep_rest(id) }
     let n = deep_choices(id)
     if n > 1 { choice_value(choice(std.f32.clamp(v, 0.0, 1.0), n), n) } else { std.f32.clamp(v, 0.0, 1.0) }
 }
@@ -228,7 +228,7 @@ fn Panel.keep_sound(mut p: Panel, name: Label, row: [f32; 74], deep: [f32; 384])
 
 fn Panel.sound_now(p: Panel) -> ([f32; 74], [f32; 384]) {
     let deep: [f32; 384] = [0.0; 384]
-    for i in 0..D_PATTERN { deep[i] = p.deep[i] }
+    for i in 0..D_PATTERN { deep[i] = if deep_of_sound(i) { p.deep[i] } else { deep_rest(i) } }
     (tidy(p.params), deep)
 }
 

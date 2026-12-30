@@ -585,7 +585,7 @@ fn Midi.load(mut m: Midi, index: i32) {
         m.values[i] = row[i]
         m.send(M_LOAD, i.to_i32(), row[i])
     }
-    for i in 0..D_PATTERN { m.send(M_DEEP, i.to_i32(), deep_rest(i)) }
+    for i in 0..D_PATTERN { if deep_of_sound(i) { m.send(M_DEEP, i.to_i32(), deep_rest(i)) } }
     // a tune the sound brings is sixteen plain steps
     if !tune { return }
     m.send(M_DEEP, D_LEN.to_i32(), deep_rest(D_LEN))
