@@ -23,12 +23,6 @@ const FACE_DRUMS: i32 = 2
 /// Which of its three faces the panel shows.
 fn Panel.face(p: Panel) -> i32 { if drumming(p.deep) { FACE_DRUMS } else if p.deep[D_MONO + X_ON] >= 0.5 { FACE_MONO } else { FACE_SYNTH } }
 
-/// The part of the switch on the table that is under the pointer.
-fn Panel.face_under(p: Panel) -> i32 {
-    let w = widget(W_MODE, p.skin, false)
-    std.num.clamp(((p.x - w.x) / w.w * 3.0).to_i32(), 0, 2)
-}
-
 /// Turns to another face. The synthesizer and the mono voice each come back with the sound they had.
 fn Panel.turn_to(mut p: Panel, face: i32) {
     if face == p.face() { return }

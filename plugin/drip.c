@@ -45,7 +45,7 @@ enum {
     TELEMETRY = 448, RECTS = 512, NOTES = 64, BEND = -1,
     DRUMS = 11,  // kinds of drums, each with an output of its own
     CHUNK = 512, // samples to render at once, a multiple of what the engine renders at once
-    WIDTH = 1200, HEIGHT = 820,
+    WIDTH = 1200, HEIGHT = 760,
 };
 
 static const Steinberg_TUID DRIP_ID = SMTG_INLINE_UID(0x6472E9A1, 0x51D84C0B, 0xB1D0D1A5, 0x7A5E0D01);

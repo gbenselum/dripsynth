@@ -8,12 +8,17 @@ const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 }
 
 fn draw_drum_case(mut fb: [u32], c: Canvas) {
     let k = skin(c.skin)
+    paint(mut fb, c, 0.0, 0.0, PANEL_W + 1.0, PANEL_H + 1.0) { x, y =>
+        (mix(k.table[0], k.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 370.0) / 430.0))), 1.0)
+    }
+    draw_drum_body(mut fb, c)
+}
+
+fn draw_drum_body(mut fb: [u32], c: Canvas) {
+    let k = skin(c.skin)
     let z = suit(c.skin)
     let dark = k.dark
     let bright = c.skin == PLASTIC
-    paint(mut fb, c, 0.0, 0.0, PANEL_W + 1.0, PANEL_H + 1.0) { x, y =>
-        (mix(k.table[0], k.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 380.0) / 430.0))), 1.0)
-    }
     if c.skin == WALNUT { walnut_body(mut fb, c) } else {
         soft_box(mut fb, c, 58.0, 76.0, 1084.0, 652.0, 40.0, 44.0, dark, 0.32)
         soft_box(mut fb, c, 42.0, 40.0, 1116.0, 674.0, 24.0, 8.0, dark, 0.34)
@@ -34,7 +39,7 @@ fn draw_drum_case(mut fb: [u32], c: Canvas) {
     for i in 0..17 {
         for j in 0..4 {
             let x = 948.0 + i.to_f32() * 11.4 + (j % 2).to_f32() * 5.7
-            if x > 1134.0 { continue }
+            if x > 1086.0 { continue }
             let y = 63.0 + j.to_f32() * 9.4
             fill_circle(mut fb, c, x, y + 0.7, 2.5, shade(z.body[0], 0.5, dark), 0.7)
             fill_circle(mut fb, c, x, y, 2.4, shade(z.body[1], -0.62, dark), 1.0)
@@ -62,24 +67,6 @@ fn sunk(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: R
     fill_box(mut fb, c, x, y + 1.4, w, h, r, WHITE, if c.skin == PLASTIC { 0.9 } else { 0.13 })
     fill_box(mut fb, c, x, y - 0.6, w, h, r, shade(col, -0.24, dark), 1.0)
     fill_box(mut fb, c, x, y + 0.8, w, h - 0.8, r, col, 1.0)
-}
-
-/// The switch on the table: a drop for the synthesizer, a whale for the mono voice, a bunny for the drums.
-fn draw_mode_switch(mut fb: [u32], c: Canvas, w: Widget, at: i32, k: Look) {
-    let ink = skin(c.skin).dark
-    let y = w.y + w.h * 0.5
-    let part = w.w / 3.0
-    fill_box(mut fb, c, w.x, w.y + 1.6, w.w, w.h, w.h * 0.5, ink, 0.12)
-    fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, WHITE, 0.4 + k.hover * 0.25)
-    let left = w.x + 3.0 + at.to_f32() * part
-    fill_box(mut fb, c, left, w.y + 4.4, part - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, ink, 0.2)
-    fill_box(mut fb, c, left, w.y + 3.0 + k.press, part - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, WHITE, 1.0)
-    for i in 0..3 {
-        let a = if i.to_i32() == at { 1.0 } else { 0.65 }
-        let x = w.x + part * i.to_f32() + [18.0f32, 19.0, 17.0][i]
-        if i == 0 { draw_drop(mut fb, c, x, y + 1.5, 5.0, skin(c.skin).panel.hot, a) } else if i == 1 { draw_whale_mark(mut fb, c, x - 1.0, y + 2.0, ink, a) } else { draw_bunny_mark(mut fb, c, x - 1.0, y + 2.6, 1.0, ink, a) }
-        text(mut fb, c, ["synth", "mono", "drums"][i], x + [10.5f32, 14.5, 11.0][i], y + 3.4, 6.8, 1.35, ink, a)
-    }
 }
 
 fn draw_bunny_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, ink: Rgb, a: f32) {
@@ -212,8 +199,7 @@ fn Panel.drum_sign(p: Panel, i: u64, d: Piece, tele: [f32]) -> u32 {
         .Rec => if p.pads.rec == 0 { 0u32 } else if tele[4] < 0.5 || tele[2] < 0.5 { 1u32 } else { 2u32 }
         .Tempo => knob_bpm(p.params[P_BPM]).to_u32()
         .Swing => (p.params[P_SWING] * 100.0 + 0.5).to_u32()
-        .Skin => if d.index == p.skin { 1u32 } else { 0u32 }
-        .Sheet => if p.open == 2 { 1u32 } else { 0u32 }
+        .Menu => if p.open == MENU { 1u32 } else { 0u32 }
         .Title => p.pads.lane.to_u32()
         _ => 0u32
     }
@@ -373,9 +359,7 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
                 line(mut fb, c, ax + 3.0, my + way * 4.0, ax, my + way * 7.4, 1.4, ink, 0.5)
             }
         }
-        .Mode => draw_mode_switch(mut fb, c, widget(W_MODE, 0, false), 2, Look { value: 0.0, press, hover, lit: 1.0 })
-        .Skin => draw_swatch(mut fb, c, widget(W_SKIN + k, 0, false), Look { value: 0.0, press, hover, lit: if d.index == p.skin { 1.0 } else { 0.0 } })
-        .Sheet => draw_sheet_button(mut fb, c, widget(W_SHEET + 1, 0, false), Look { value: 0.0, press, hover, lit: if p.open == 2 { 1.0 } else { 0.0 } })
+        .Menu => draw_widget(mut fb, c, W_MENU, Look { value: 0.0, press, hover, lit: if p.open == MENU { 1.0 } else { 0.0 } })
         .Title => {
             let lane = p.pads.lane
             let tone = lane_tone(z, lane)
@@ -730,10 +714,12 @@ fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: 
     p.remember()
     if p.open > 0 {
         if !fresh && p.stale == 0 { return count }
-        let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+        if fresh { p.stale = 1 }
+        let r = p.menu_part(c)
         restore(mut fb, back, r)
-        p.draw_settings(mut fb, c)
+        if p.open == MENU { p.draw_menu(mut fb, r) } else { p.draw_settings(mut fb, c) }
         if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+        if p.open == MENU { p.draw_coats(mut fb, r) }
         p.stale = 0
         return grow_rects(mut rects, count, r)
     }

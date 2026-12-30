@@ -25,15 +25,9 @@ fn press_widget(mut p: Panel, i: u64) {
     wait_frames(mut p, 12)
 }
 
-/// Presses one third of the switch between the three faces.
 fn press_face(mut p: Panel, face: i32) {
-    let w = widget(W_MODE, 0, false)
     p.solo_step(0.02)
-    let x = w.x + w.w * (face.to_f32() + 0.5) / 3.0
-    p.pointer(1, x, w.y + 15.0, 0.0, 0)
-    p.pointer(2, x, w.y + 15.0, 0.0, 0)
-    wait_frames(mut p, 12)
-    assert p.face() == face
+    pick_face(mut p, face)
 }
 
 fn mono_touch(mut p: Panel) {
@@ -43,7 +37,7 @@ fn mono_touch(mut p: Panel) {
     for look in 0..SKIN_COUNT {
         p.wear(look)
         wait_frames(mut p, 2)
-        for i in W_VOICE..W_SKIN {
+        for i in W_VOICE..W_LIB {
             let w = widget(i, look, true)
             match w.kind {
                 // a switch moves its value, and comes back

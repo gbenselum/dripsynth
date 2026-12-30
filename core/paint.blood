@@ -7,10 +7,10 @@ pub struct Rgb { r: f32, g: f32, b: f32 }
 /// Where to paint: the size in pixels, pixels per unit, the only pixels that may change, which
 /// skin the panel wears, and whether the mono voice plays.
 @derive(Copy)
-pub struct Canvas { w: i32, h: i32, s: f32, x0: i32, y0: i32, x1: i32, y1: i32, skin: i32, solo: bool }
+pub struct Canvas { w: i32, h: i32, s: f32, x0: i32, y0: i32, x1: i32, y1: i32, skin: i32, solo: bool, ox: i32, oy: i32 }
 
 pub fn canvas(w: i32, h: i32, skin: i32) -> Canvas {
-    Canvas { w: w, h: h, s: w.to_f32() / PANEL_W, x0: 0, y0: 0, x1: w, y1: h, skin: skin, solo: false }
+    Canvas { w: w, h: h, s: w.to_f32() / PANEL_W, x0: 0, y0: 0, x1: w, y1: h, skin: skin, solo: false, ox: 0, oy: 0 }
 }
 
 /// The same canvas, but only the pixels of one rectangle may change.
@@ -19,13 +19,24 @@ pub fn Canvas.clip(c: Canvas, x: f32, y: f32, w: f32, h: f32) -> Canvas {
         w: c.w,
         h: c.h,
         s: c.s,
-        x0: std.num.clamp((x * c.s).to_i32(), c.x0, c.x1),
-        y0: std.num.clamp((y * c.s).to_i32(), c.y0, c.y1),
-        x1: std.num.clamp(std.f32.ceil((x + w) * c.s).to_i32(), c.x0, c.x1),
-        y1: std.num.clamp(std.f32.ceil((y + h) * c.s).to_i32(), c.y0, c.y1),
+        x0: std.num.clamp((x * c.s).to_i32() + c.ox, c.x0, c.x1),
+        y0: std.num.clamp((y * c.s).to_i32() + c.oy, c.y0, c.y1),
+        x1: std.num.clamp(std.f32.ceil((x + w) * c.s).to_i32() + c.ox, c.x0, c.x1),
+        y1: std.num.clamp(std.f32.ceil((y + h) * c.s).to_i32() + c.oy, c.y0, c.y1),
         skin: c.skin,
         solo: c.solo,
+        ox: c.ox,
+        oy: c.oy,
     }
+}
+
+/// A smaller panel inside this one, with its corner at a point, and each of its units `k` of these.
+pub fn Canvas.inset(c: Canvas, x: f32, y: f32, k: f32) -> Canvas {
+    let to = c
+    to.s = c.s * k
+    to.ox = (x * c.s).to_i32() + c.ox
+    to.oy = (y * c.s).to_i32() + c.oy
+    to
 }
 
 @inline(always)
@@ -52,15 +63,15 @@ pub fn ramp(a: f32, b: f32, x: f32) -> f32 {
 /// Runs `shader` on every pixel of a rectangle. It returns a colour and how much of it to use.
 @inline(always)
 pub fn paint(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, shader: (f32, f32) -> (Rgb, f32)) {
-    let ax = std.num.max((x0 * c.s).to_i32(), c.x0)
-    let ay = std.num.max((y0 * c.s).to_i32(), c.y0)
-    let bx = std.num.min((x1 * c.s).to_i32() + 1, c.x1)
-    let by = std.num.min((y1 * c.s).to_i32() + 1, c.y1)
+    let ax = std.num.max((x0 * c.s).to_i32() + c.ox, c.x0)
+    let ay = std.num.max((y0 * c.s).to_i32() + c.oy, c.y0)
+    let bx = std.num.min((x1 * c.s).to_i32() + c.ox + 1, c.x1)
+    let by = std.num.min((y1 * c.s).to_i32() + c.oy + 1, c.y1)
     let inv = 1.0 / c.s
     for y in ay..by {
-        let py = (y.to_f32() + 0.5) * inv
+        let py = ((y - c.oy).to_f32() + 0.5) * inv
         for x in ax..bx {
-            let (k, a) = shader((x.to_f32() + 0.5) * inv, py)
+            let (k, a) = shader(((x - c.ox).to_f32() + 0.5) * inv, py)
             if a > 0.003 {
                 let i = (y * c.w + x).to_u64()
                 let d = fb[i]
@@ -219,14 +230,14 @@ pub fn line(mut fb: [u32], c: Canvas, ax: f32, ay: f32, bx: f32, by: f32, width:
 /// Draws the curve that `f` gives for each `x`, with a glow. `floor` is where the fill under it ends.
 @inline(always)
 pub fn plot(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, col: Rgb, a: f32, fill: f32, floor: f32, f: f32 -> f32) {
-    let ax = std.num.max((x0 * c.s).to_i32(), c.x0)
-    let bx = std.num.min((x1 * c.s).to_i32(), c.x1)
+    let ax = std.num.max((x0 * c.s).to_i32() + c.ox, c.x0)
+    let bx = std.num.min((x1 * c.s).to_i32() + c.ox, c.x1)
     let inv = 1.0 / c.s
     let last = 0.0f32
     for x in ax - 1..bx {
-        let next = f((x.to_f32() + 1.0) * inv)
+        let next = f(((x - c.ox).to_f32() + 1.0) * inv)
         if x >= ax {
-            let px = (x.to_f32() + 0.5) * inv
+            let px = ((x - c.ox).to_f32() + 0.5) * inv
             let mid = (last + next) * 0.5
             let slope = (next - last) * c.s
             let lean = 1.0 / std.f32.sqrt(1.0 + slope * slope)

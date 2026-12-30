@@ -813,10 +813,10 @@ fn Panel.draw_pattern(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32
 
 /// A plain box to the nearest pixel. It covers what is below, and is much quicker than a smooth one.
 fn slab(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb) {
-    let x0 = std.num.clamp((x * c.s + 0.5).to_i32(), c.x0, c.x1)
-    let x1 = std.num.clamp(std.num.max(((x + w) * c.s + 0.5).to_i32(), (x * c.s + 0.5).to_i32() + 1), c.x0, c.x1)
-    let y0 = std.num.clamp((y * c.s + 0.5).to_i32(), c.y0, c.y1)
-    let y1 = std.num.clamp(((y + h) * c.s + 0.5).to_i32(), c.y0, c.y1)
+    let x0 = std.num.clamp((x * c.s + 0.5).to_i32() + c.ox, c.x0, c.x1)
+    let x1 = std.num.clamp(std.num.max(((x + w) * c.s + 0.5).to_i32() + c.ox, (x * c.s + 0.5).to_i32() + c.ox + 1), c.x0, c.x1)
+    let y0 = std.num.clamp((y * c.s + 0.5).to_i32() + c.oy, c.y0, c.y1)
+    let y1 = std.num.clamp(((y + h) * c.s + 0.5).to_i32() + c.oy, c.y0, c.y1)
     let ink = 0xff000000u32 | byte(col.r) | (byte(col.g) << 8u32) | (byte(col.b) << 16u32)
     for j in y0..y1 {
         let row = (j * c.w).to_u64()

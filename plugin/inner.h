@@ -12,7 +12,7 @@
 enum {
     INNER_ROOM = 256,                           // things that happen between two calls of drip's `process`
     INNER_OUTS = 12,                            // the main output and one for each kind of drum
-    INNER_WIDTH = 1200, INNER_HEIGHT = 820,     // the panel's shape
+    INNER_WIDTH = 1200, INNER_HEIGHT = 760,     // the panel's shape
     INNER_NAME = 64,
 };
 

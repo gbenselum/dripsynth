@@ -279,9 +279,3 @@ test "settings stay in their range" {
 test "everything that can be taught a knob is there once" {
     for i in 0..TEACH_COUNT { for j in 0..i { assert TEACH[i.to_u64()] != TEACH[j.to_u64()] } }
 }
-
-test "the library and the settings can be opened from every skin" {
-    for look in 0..SKIN_COUNT {
-        for i in 0..2 { assert widget_at(SHEET_BX[i] + 40.0, 780.0, look, false) == W_SHEET.to_i32() + i.to_i32() }
-    }
-}

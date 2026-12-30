@@ -19,9 +19,9 @@ fn plastic_case(mut fb: [u32], c: Canvas) {
     // the speaker: a round one, so the rows are shorter at the ends
     for gy in 0..6 {
         for gx in 0..19 {
-            let x = 1006.0 + gx.to_f32() * 7.2
+            let x = 958.0 + gx.to_f32() * 7.2
             let y = 55.0 + gy.to_f32() * 7.4
-            if box_distance(x, y, 1070.8, 73.5, 65.5, 19.5, 19.5) > 0.0 { continue }
+            if box_distance(x, y, 1022.8, 73.5, 65.5, 19.5, 19.5) > 0.0 { continue }
             fill_circle(mut fb, c, x, y + 0.8, 2.3, rgb(255.0, 255.0, 255.0), 1.0)
             fill_circle(mut fb, c, x, y, 2.2, z.ink, 1.0)
         }
@@ -71,7 +71,7 @@ fn plastic_case(mut fb: [u32], c: Canvas) {
                 for t in 0..5 { line(mut fb, c, cx + 7.0, w.y + 8.0 + t.to_f32() * 20.0, cx + 9.0, w.y + 8.0 + t.to_f32() * 20.0, 1.0, z.deep, 0.9) }
                 text_mid(mut fb, c, widget_name(i, c.solo), cx, 454.0, 5.6, 1.15, z.light, 1.0)
             }
-            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave => soft_box(mut fb, c, w.x + 1.0, w.y + 4.0, w.w - 2.0, w.h - 1.0, 7.0, 3.0, k.dark, 0.3)
+            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Menu => soft_box(mut fb, c, w.x + 1.0, w.y + 4.0, w.w - 2.0, w.h - 1.0, 7.0, 3.0, k.dark, 0.3)
             .Play => soft_box(mut fb, c, w.x + 3.0, w.y + 6.0, w.w - 6.0, w.h - 6.0, w.w * 0.5 - 3.0, 5.0, k.dark, 0.34)
             _ => {}
         }
@@ -180,6 +180,10 @@ fn plastic_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
         .Grid => {
             let y = cy + plastic_key(mut fb, c, w, if on { z.ink } else { z.light }, k)
             grow_mark(mut fb, c, cx, y, if on { z.light } else { z.hot })
+        }
+        .Menu => {
+            let y = cy + plastic_key(mut fb, c, w, if on { z.ink } else { z.light }, k)
+            menu_mark(mut fb, c, cx, y, if on { z.light } else { z.ink }, z.hot)
         }
         .Octave => {
             let y = cy + plastic_key(mut fb, c, w, z.light, k)

@@ -77,6 +77,8 @@ pub struct Panel {
     hand: i32,
     /// Whether the sheet has to be painted again.
     stale: i32,
+    /// The part of the menu that the pointer changed, when `stale` is 2: left, top, right, bottom.
+    part: [f32; 4],
     roll: f32,
     heard_at: f32,
     /// When to let go of the note a sound was tried with, or 0.
@@ -296,6 +298,7 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
     if p.open > 0 && p.held < 0 {
         // a finger that went down on the library belongs to it until it is lifted
         if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 {
+            if p.open == MENU { return p.choose(kind, x, y) }
             if p.open == 2 { return p.adjust(kind, x, y, delta) }
             if p.open >= ADVANCED { return p.tinker(kind, x, y, delta, fine) }
             return p.browse(kind, x, y, delta, fine)
@@ -382,14 +385,9 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.solo.tail_v += if p.x > MASCOT_X { -14.0 } else { 14.0 }
         }
         .Library => p.open_library()
-        .Sheet => p.open_sheet(w.index)
+        .Menu => p.open_sheet(MENU)
         .Grid => p.open_sheet(SEQUENCER)
-        .Mode => p.turn_to(p.face_under())
         .Key => p.play_key(w.index)
-        .Skin => {
-            p.wear(w.index)
-            p.send(EV_SKIN, w.index, 0.0)
-        }
         .Toggle => p.step_by(w.param, 1, true)
         // a click steps on when it is let go, unless it turned into a drag
         .Wave | .Range => {
@@ -464,7 +462,7 @@ fn Panel.drag(mut p: Panel, fine: bool) {
         }
         .Key => {
             let over = widget_at(p.x, p.y, p.skin, soloing(p))
-            if over >= W_KEY.to_i32() && over < W_SKIN.to_i32() && over != p.held {
+            if over >= W_KEY.to_i32() && over < W_LIB.to_i32() && over != p.held {
                 p.held = over
                 p.hot = over
                 p.play_key(over - W_KEY.to_i32())
@@ -597,7 +595,7 @@ fn Panel.move_mascot(mut p: Panel, tele: [f32], dt: f32) {
     if p.fall >= 0.0 {
         p.fall_v += 620.0 * dt
         p.fall += p.fall_v * dt
-        if p.fall > 46.0 {
+        if p.fall > PANEL_H - 22.0 - LEAK_Y {
             p.fall = -1.0
             p.splash = 1.0
         }
@@ -759,8 +757,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
                 if down { lit = 1.0 }
             }
             .Chorus => { if choice(v, 4) & d.index != 0 { lit = 1.0 } }
-            .Skin => { if d.index == p.skin { lit = 1.0 } }
-            .Sheet => { if d.index == p.open { lit = 1.0 } }
+            .Menu => { if p.open == MENU { lit = 1.0 } }
             .Grid => { if p.open == SEQUENCER { lit = 1.0 } }
             .Play => { if v >= 0.5 { lit = 1.0 } }
             .Step => { if tele[1] >= 0.0 && tele[1].to_i32() == d.index { lit = 1.0 } }
@@ -785,13 +782,13 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             .Preset | .Library | .Poke | .Nothing => true
             _ => false
         }
-        if quiet || (p.open > 0 && i < W_PLAY) { continue }
+        if quiet || (p.open > 0 && (i < W_PLAY || i == W_MENU)) { continue }
         let k = p.look(i)
         let s = p.seen[i]
         let same = (s[0] - k.value).abs() < 0.0012 && (s[1] - k.press).abs() < 0.03 && (s[2] - k.hover).abs() < 0.04 && s[3] == k.lit
         if same && !fresh { continue }
         p.seen[i] = [k.value, k.press, k.hover, k.lit]
-        if piano && i >= W_KEY && i < W_SKIN {
+        if piano && i >= W_KEY && i < W_LIB {
             let semi = i - W_KEY
             if is_black(semi) {
                 stale[semi - 1] = true
@@ -841,12 +838,13 @@ fn Panel.frame_end(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: b
     p.remember()
     if p.open > 0 {
         let whole = fresh || p.stale == 1
-        if whole || p.meters(tele) {
+        if whole || p.stale == 2 || p.meters(tele) {
             // when only a meter moved, its corner will do
-            let r = if whole { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else if p.leaf() == G_MONO { c.clip(SHEET_X, 262.0, SHEET_W, 208.0) } else { c.clip(694.0, 168.0, 440.0, 298.0) }
+            let r = if whole { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else if p.open == MENU { p.menu_part(c) } else if p.leaf() == G_MONO { c.clip(SHEET_X, 262.0, SHEET_W, 208.0) } else { c.clip(694.0, 168.0, 440.0, 298.0) }
             restore(mut fb, back, r)
-            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, r, tele) } else { p.draw_library(mut fb, c) }
+            if p.open == MENU { p.draw_menu(mut fb, r) } else if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, r, tele) } else { p.draw_library(mut fb, c) }
             if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+            if p.open == MENU { p.draw_coats(mut fb, r) }
             count = add_rect(mut rects, count, r)
             p.stale = 0
         } else if p.roll_view.hop == 1 {

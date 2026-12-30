@@ -3,9 +3,9 @@
 namespace drip
 
 /// What `Panel.open` is while it is open.
-const ADVANCED: i32 = 3
+const ADVANCED: i32 = 4
 /// And while the big sequencer is, which is a sheet with a single page.
-const SEQUENCER: i32 = 4
+const SEQUENCER: i32 = 5
 const PAGES: i32 = 5
 const G_SOUNDS: i32 = 0
 const G_FM: i32 = 1

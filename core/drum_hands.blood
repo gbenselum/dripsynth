@@ -33,10 +33,10 @@ pub struct DrumPage {
     focus: i32,
     focus_at: f32,
     /// How each piece looks, and what it looked like when it was last painted.
-    shown: [f32; 322],
-    press: [f32; 322],
-    hover: [f32; 322],
-    seen: [u32; 322],
+    shown: [f32; 316],
+    press: [f32; 316],
+    hover: [f32; 316],
+    seen: [u32; 316],
     heard: [i32; 11],
     // the bunny
     ear: [f32; 2],
@@ -347,12 +347,7 @@ fn Panel.drum_press(mut p: Panel, d: Piece, double: bool, fine: bool) {
             p.lean_v += if p.x > MASCOT_X { -220.0 } else { 220.0 }
             p.pads.ear_v = [-520.0, 520.0]
         }
-        .Mode => p.turn_to(p.face_under())
-        .Skin => {
-            p.wear(i)
-            p.send(EV_SKIN, i, 0.0)
-        }
-        .Sheet => p.open_sheet(2)
+        .Menu => p.open_sheet(MENU)
         _ => {}
     }
 }

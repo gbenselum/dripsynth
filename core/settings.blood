@@ -71,7 +71,7 @@ fn Panel.open_sheet(mut p: Panel, which: i32) {
     if p.open > 0 { p.shut_library() }
     if which == 1 { return p.open_library() }
     if which >= ADVANCED { return p.open_advanced(which) }
-    p.open = 2
+    p.open = which
     p.over = 0
     p.hand = 0
     p.stale = 1
@@ -91,26 +91,6 @@ fn Panel.draw_sheet_top(p: Panel, mut fb: [u32], c: Canvas, z: Palette, name: st
     line(mut fb, c, 1118.0, 65.0, 1132.0, 79.0, 3.2, z.light, a)
     line(mut fb, c, 1132.0, 65.0, 1118.0, 79.0, 3.2, z.light, a)
     fill_box(mut fb, c, 66.0, 93.5, 1068.0, 1.4, 0.6, z.deep, 0.9)
-}
-
-/// The buttons on the table that open the sheets.
-fn draw_sheet_button(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
-    let ink = skin(c.skin).dark
-    let white = rgb(255.0, 255.0, 255.0)
-    let on = k.lit > 0.5
-    let y = w.y + w.h * 0.5 + k.press
-    fill_box(mut fb, c, w.x, w.y + 1.6, w.w, w.h, w.h * 0.5, ink, if on { 0.16 } else { 0.08 })
-    fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, white, if on { 0.9 } else { 0.36 + k.hover * 0.3 })
-    let a = if on { 1.0 } else { 0.8 }
-    let x = w.x + 14.0
-    for i in 0..3 {
-        let at = y - 5.0 + i.to_f32() * 5.0
-        line(mut fb, c, x, at, x + 11.0, at, 1.9, ink, a)
-        // three little sliders
-        if w.index == ADVANCED { fill_circle(mut fb, c, x + 9.5 - i.to_f32() * 4.0, at, 2.7, ink, 1.0) }
-        if w.index == 2 { fill_circle(mut fb, c, x + (if i == 1 { 8.0 } else { 3.0 }), at, 2.7, ink, 1.0) }
-    }
-    text(mut fb, c, if w.index == 1 { "library" } else if w.index == 2 { "settings" } else { "advanced" }, x + 18.0, y + 3.4, 6.8, 1.35, ink, a)
 }
 
 // ---- what the page or the plugin tells the panel

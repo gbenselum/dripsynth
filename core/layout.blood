@@ -1,8 +1,8 @@
-/// Where everything sits on the panel, in units. The panel is 1200 by 820.
+/// Where everything sits on the panel, in units. The panel is 1200 by 760.
 namespace drip
 
 pub const PANEL_W: f32 = 1200.0
-pub const PANEL_H: f32 = 820.0
+pub const PANEL_H: f32 = 760.0
 
 pub const SCREEN_X: f32 = 64.0
 pub const SCREEN_Y: f32 = 58.0
@@ -14,20 +14,16 @@ pub const MASCOT_X: f32 = 162.0
 pub const MASCOT_Y: f32 = 208.0
 
 /// The drop that falls off the case.
-pub const LEAK_X: f32 = 860.0
-pub const LEAK_Y: f32 = 748.0
+pub const LEAK_X: f32 = 905.0
+pub const LEAK_Y: f32 = 724.0
 
-const WIDGETS: u64 = 112
+const WIDGETS: u64 = 104
 /// The name of the sound, which opens the library.
-const W_LIB: u64 = 104
-/// The buttons on the table that open the library, the settings and the advanced panel.
-const W_SHEET: u64 = 105
-const SHEET_BX: [f32; 3] = [66.0, 160.0, 267.0]
-const SHEET_BW: [f32; 3] = [88.0, 101.0, 114.0]
+const W_LIB: u64 = 99
+/// The one button for everything else: what the panel is, how it looks, and the other sheets.
+const W_MENU: u64 = 100
 /// The button beside the steps that opens the big sequencer.
-const W_GRID: u64 = 108
-/// The switch between the synthesizer, the mono voice and the drum machine, on the table.
-const W_MODE: u64 = 109
+const W_GRID: u64 = 101
 const W_MORPH: u64 = 0
 const W_FX: u64 = 1
 const W_VOICE: u64 = 8
@@ -44,16 +40,13 @@ const W_PREV: u64 = 66
 const W_NEXT: u64 = 67
 const W_POKE: u64 = 68
 const W_KEY: u64 = 70
-const W_SKIN: u64 = 99
 /// The wheels beside the keys, on the skins that have them.
-const W_WHEEL: u64 = 110
+const W_WHEEL: u64 = 102
 /// From one step to the next.
 const STEP_WIDE: f32 = 46.2
-const SKIN_X: [f32; 5] = [413.0, 505.0, 583.0, 675.0, 743.0]
-const SKIN_W: [f32; 5] = [90.0, 76.0, 90.0, 66.0, 90.0]
 
 @derive(Copy, std.Eq)
-pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Library, Sheet, Grid, Mode, Wheel, Wave, Range, Toggle, Nothing }
+pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Library, Menu, Grid, Wheel, Wave, Range, Toggle, Nothing }
 
 /// One thing you can touch: its box, what it moves, and which one of its kind it is. `param` is a
 /// parameter, or 74 and more for a deep value.
@@ -249,7 +242,7 @@ fn plain_widget(i: u64, look: i32) -> Widget {
     if i == W_PREV { return Widget { kind: .Preset, x: 520.0, y: 68.0, w: 36.0, h: 40.0, param: P_PRESET, index: -1, tone: z.light } }
     if i == W_NEXT { return Widget { kind: .Preset, x: 558.0, y: 68.0, w: 42.0, h: 40.0, param: P_PRESET, index: 1, tone: z.light } }
     if i == W_POKE { return Widget { kind: .Poke, x: 84.0, y: 78.0, w: 160.0, h: 200.0, param: 0, index: 0, tone: z.light } }
-    if i >= W_KEY && i < W_SKIN {
+    if i >= W_KEY && i < W_LIB {
         let semi = i - W_KEY
         let slot = KEY_SLOT[semi % 12] + (semi / 12).to_f32() * 7.0
         let black = is_black(semi)
@@ -267,16 +260,8 @@ fn plain_widget(i: u64, look: i32) -> Widget {
             tone: if black { z.ink } else { z.light },
         }
     }
-    if i >= W_SKIN && i < W_LIB {
-        let k = i - W_SKIN
-        return Widget { kind: .Skin, x: SKIN_X[k], y: 766.0, w: SKIN_W[k], h: 30.0, param: 0, index: k.to_i32(), tone: z.light }
-    }
-    if i >= W_SHEET && i < W_GRID {
-        let k = i - W_SHEET
-        return Widget { kind: .Sheet, x: SHEET_BX[k], y: 766.0, w: SHEET_BW[k], h: 30.0, param: 0, index: k.to_i32() + 1, tone: z.light }
-    }
+    if i == W_MENU { return Widget { kind: .Menu, x: 1100.0, y: 57.0, w: 36.0, h: 36.0, param: 0, index: 0, tone: z.light } }
     if i == W_GRID { return Widget { kind: .Grid, x: 1111.0, y: 486.0, w: 25.0, h: 60.0, param: 0, index: 0, tone: z.light } }
-    if i == W_MODE { return Widget { kind: .Mode, x: 888.0, y: 764.0, w: 248.0, h: 34.0, param: 0, index: 0, tone: z.light } }
     if i == W_LIB { return Widget { kind: .Library, x: 260.0, y: 70.0, w: 254.0, h: 36.0, param: 0, index: 0, tone: z.light } }
     none
 }

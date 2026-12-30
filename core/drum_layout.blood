@@ -3,12 +3,12 @@ namespace drip
 
 /// What a piece of the drum machine does.
 @derive(Copy)
-enum Bit { Pad, Name, Mute, Solo, Cell, Count, Dial, Part, Chain, Slot, Tool, Tab, Step, Play, Rec, Tempo, Swing, Kit, Beat, Poke, Mode, Skin, Sheet, Title, None }
+enum Bit { Pad, Name, Mute, Solo, Cell, Count, Dial, Part, Chain, Slot, Tool, Tab, Step, Play, Rec, Tempo, Swing, Kit, Beat, Poke, Menu, Title, None }
 
 @derive(Copy)
 struct Piece { bit: Bit, x: f32, y: f32, w: f32, h: f32, index: i32 }
 
-const PIECES: u64 = 322
+const PIECES: u64 = 316
 const PI_PAD: u64 = 0
 const PI_NAME: u64 = 12
 const PI_MUTE: u64 = 23
@@ -29,10 +29,8 @@ const PI_SWING: u64 = 308
 const PI_KIT: u64 = 309
 const PI_BEAT: u64 = 311
 const PI_POKE: u64 = 313
-const PI_MODE: u64 = 314
-const PI_SKIN: u64 = 315
-const PI_SHEET: u64 = 320
-const PI_TITLE: u64 = 321
+const PI_MENU: u64 = 314
+const PI_TITLE: u64 = 315
 
 /// The drum each pad plays, from the bottom left. The last one sets the roll.
 const PADS: [i32; 12] = [0, 1, 4, 5, 2, 3, 6, 10, 9, 8, 7, -1]
@@ -90,17 +88,9 @@ fn piece(i: u64) -> Piece {
     if i < PI_BEAT { return put_piece(.Kit, if i == PI_KIT { 262.0 } else { 566.0 }, 70.0, 24.0, 28.0, i - PI_KIT) }
     if i < PI_POKE { return put_piece(.Beat, if i == PI_BEAT { 262.0 } else { 566.0 }, 100.0, 24.0, 28.0, i - PI_BEAT) }
     if i == PI_POKE { return put_piece(.Poke, 84.0, 72.0, 160.0, 206.0, 0) }
-    if i == PI_MODE {
-        let w = widget(W_MODE, 0, false)
-        return put_piece(.Mode, w.x, w.y, w.w, w.h, 0)
-    }
-    if i < PI_SHEET {
-        let w = widget(W_SKIN + i - PI_SKIN, 0, false)
-        return put_piece(.Skin, w.x, w.y, w.w, w.h, i - PI_SKIN)
-    }
-    if i == PI_SHEET {
-        let w = widget(W_SHEET + 1, 0, false)
-        return put_piece(.Sheet, w.x, w.y, w.w, w.h, 2)
+    if i == PI_MENU {
+        let w = widget(W_MENU, 0, false)
+        return put_piece(.Menu, w.x, w.y, w.w, w.h, 0)
     }
     if i == PI_TITLE { return put_piece(.Title, 650.0, 115.0, 94.0, 74.0, 0) }
     put_piece(.None, 0.0, 0.0, 0.0, 0.0, 0)

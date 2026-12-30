@@ -103,8 +103,13 @@ pub fn has_piano(i: i32) -> bool { i == DX || i == JUNO || i == WALNUT }
 fn draw_case(mut fb: [u32], c: Canvas) {
     let z = skin(c.skin)
     paint(mut fb, c, 0.0, 0.0, PANEL_W + 1.0, PANEL_H + 1.0) { x, y =>
-        (mix(z.table[0], z.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 380.0) / 430.0))), 1.0)
+        (mix(z.table[0], z.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 370.0) / 430.0))), 1.0)
     }
+    case_body(mut fb, c)
+}
+
+/// The case without the table that it stands on.
+fn case_body(mut fb: [u32], c: Canvas) {
     match c.skin {
         PLASTIC => plastic_case(mut fb, c)
         DX => dx_case(mut fb, c)
@@ -114,44 +119,18 @@ fn draw_case(mut fb: [u32], c: Canvas) {
     }
 }
 
-/// One of the four names on the table that pick a skin. They stay put, whatever the skin.
-fn draw_swatch(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
-    let ink = skin(c.skin).dark
-    let white = rgb(255.0, 255.0, 255.0)
-    let y = w.y + w.h * 0.5 + k.press
-    if k.lit > 0.5 {
-        fill_box(mut fb, c, w.x, w.y + 1.6, w.w, w.h, w.h * 0.5, ink, 0.16)
-        fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, white, 0.9)
-    } else {
-        fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, white, k.hover * 0.4)
-    }
-    let x = w.x + 16.0
-    let it = skin(w.index)
-    fill_circle(mut fb, c, x, y, 7.4, ink, 0.3)
-    fill_circle(mut fb, c, x, y, 6.6, it.swatch, 1.0)
-    // a hint of what it looks like
-    let dot = match w.index {
-        DX => rgb(43.0, 35.0, 32.0)
-        DRIP => it.panel.soft
-        WALNUT => rgb(26.0, 20.0, 18.0)
-        _ => it.panel.hot
-    }
-    fill_circle(mut fb, c, x, y, 2.9, dot, 1.0)
-    text(mut fb, c, SKIN_NAMES[w.index.to_u64()], x + 13.0, y + 3.4, 6.8, 1.35, ink, if k.lit > 0.5 { 1.0 } else { 0.66 })
-}
-
 /// Turns the light picture of the dx screen into dark crystals on green glass.
 fn draw_crystals(mut fb: [u32], c: Canvas) {
     let s = c.s
     let cell = 2.0f32
     for y in c.y0..c.y1 {
-        let v = (y.to_f32() + 0.5) / s / cell
+        let v = ((y - c.oy).to_f32() + 0.5) / s / cell
         let fy = v - std.f32.floor(v)
         let down = unit((v * cell - SCREEN_Y) / SCREEN_H)
         for x in c.x0..c.x1 {
             let i = (y * c.w + x).to_u64()
             let on = ((fb[i] >> 8u32) & 255u32).to_f32() / 255.0
-            let u = (x.to_f32() + 0.5) / s / cell
+            let u = ((x - c.ox).to_f32() + 0.5) / s / cell
             let fx = u - std.f32.floor(u)
             // thin gaps between the crystals
             let gap = if fx < 0.16 || fy < 0.16 { 0.86 } else { 1.0 }

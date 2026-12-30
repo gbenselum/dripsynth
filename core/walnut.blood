@@ -18,18 +18,18 @@ fn walnut_body(mut fb: [u32], c: Canvas) {
 /// Four stripes that run along the top, then turn up and over the edge.
 fn walnut_stripes(mut fb: [u32], c: Canvas) {
     let z = suit(WALNUT)
-    let cx = 1090.0
+    let cx = 1042.0
     let cy = 46.0
     let s = c.s
-    paint(mut fb, c, 936.0, 30.6, 1138.0, 92.0) { x, y =>
+    paint(mut fb, c, 912.0, 30.6, 1090.0, 92.0) { x, y =>
         let r = if y < cy { x - cx } else if x < cx { y - cy } else { length(x - cx, y - cy) }
         let at = (r - 9.0) / 8.4
         let i = std.num.clamp(at.to_i32(), 0, 3)
         let near = at - i.to_f32()
         let gap = cover((0.5 - (near - 0.5).abs()) * -8.4 + 0.9, s)
-        let start = 948.0 + i.to_f32() * 9.0
+        let start = 924.0 + i.to_f32() * 9.0
         let inside = if at < 0.0 || at >= 4.0 { 0.0 } else { gap }
-        (shade(z.tones[i.to_u64()], 0.05 + (x + y - 1060.0) * 0.0007, skin(WALNUT).dark), inside * cover(start - x, s))
+        (shade(z.tones[i.to_u64()], 0.05 + (x + y - 1012.0) * 0.0007, skin(WALNUT).dark), inside * cover(start - x, s))
     }
 }
 
@@ -102,7 +102,7 @@ fn walnut_case(mut fb: [u32], c: Canvas) {
         let cx = w.x + w.w * 0.5
         match w.kind {
             .Knob => text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + (if w.w > 50.0 { 15.0 } else { 12.6 }), 5.6, 1.2, if i >= W_TIME { z.light } else { u.board_ink }, 1.0)
-            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Step | .Grid => fill_box(mut fb, c, w.x - 1.6, w.y - 1.6, w.w + 3.2, w.h + 5.0, 6.4, rgb(8.0, 6.0, 5.0), 0.85)
+            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Step | .Grid | .Menu => fill_box(mut fb, c, w.x - 1.6, w.y - 1.6, w.w + 3.2, w.h + 5.0, 6.4, rgb(8.0, 6.0, 5.0), 0.85)
             .Play => fill_circle(mut fb, c, cx, w.y + w.h * 0.5 + 1.0, w.w * 0.5 + 1.0, rgb(8.0, 6.0, 5.0), 0.85)
             _ => {}
         }
@@ -211,6 +211,10 @@ fn walnut_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
         .Grid => {
             let y = walnut_key(mut fb, c, w, if on { u.tones[0] } else { cream }, k)
             grow_mark(mut fb, c, cx, cy + y, if on { WHITE } else { z.ink })
+        }
+        .Menu => {
+            let y = cy + walnut_key(mut fb, c, w, if on { u.tones[0] } else { cream }, k) - 0.2
+            menu_mark(mut fb, c, cx, y, if on { WHITE } else { z.ink }, if on { WHITE } else { u.tones[0] })
         }
         .Octave => {
             let y = cy + walnut_key(mut fb, c, w, cream, k) - 0.2

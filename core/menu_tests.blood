@@ -1,0 +1,41 @@
+namespace drip
+
+/// Clicks the middle of a box.
+fn click(mut p: Panel, x: f32, y: f32) {
+    p.pointer(1, x, y, 0.0, 0)
+    p.pointer(2, x, y, 0.0, 0)
+    wait_frames(mut p, 12)
+}
+
+/// Opens the menu with the button on the case, and picks a face there.
+fn pick_face(mut p: Panel, face: i32) {
+    click(mut p, 1118.0, 75.0)
+    assert p.open == MENU
+    click(mut p, face_x(face) + 200.0, FACE_Y + 40.0)
+    assert p.open == 0 && p.face() == face
+}
+
+fn menu_touch(mut p: Panel) {
+    for face in 0..3 {
+        pick_face(mut p, face.to_i32())
+        click(mut p, 1118.0, 75.0)
+        // every skin can be had, and the sheet stays to try another
+        for i in 0..SKIN_COUNT {
+            click(mut p, coat_x(i) + 90.0, COAT_Y + 50.0)
+            assert p.skin == i && p.open == MENU
+        }
+        // each button leads to its own sheet
+        for i in p.first_go()..3i32 {
+            if p.open != MENU { click(mut p, 1118.0, 75.0) }
+            let (x, w) = p.go_place(i)
+            click(mut p, x + w * 0.5, GO_Y + 20.0)
+            assert p.open == GO_TO[i.to_u64()]
+            p.shut_library()
+        }
+        click(mut p, 1118.0, 75.0)
+        click(mut p, 1125.0, 72.0)
+        assert p.open == 0
+    }
+}
+
+test "the menu leads to every face, skin and sheet" { provide { std.Unsafe } { provide { Room } { with_panel(28, 0u64) } } }

@@ -82,7 +82,7 @@ pub fn c_panel_size() -> u32 { std.mem.size_of<Panel>().to_u32() }
 pub fn c_panel_init(mut p: Panel) { p.init() }
 
 /// `kind` is 0 to move, 1 to press, 2 to let go, 3 to double-click and 4 to scroll by `delta`.
-/// The panel is 1200 units wide and 820 high.
+/// The panel is 1200 units wide and 760 high.
 @export("drip_panel_pointer")
 pub fn c_panel_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) { p.pointer(kind, x, y, delta, fine) }
 
