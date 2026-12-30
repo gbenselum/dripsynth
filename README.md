@@ -13,7 +13,7 @@ It has two engines and one big slider that morphs between them:
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
 
-Around them are a 16-step pattern, an arpeggiator, chords, echo and reverb.
+Around them are a sequencer, an arpeggiator, chords, echo and reverb. What you see first stays small and simple, and everything deeper is behind two buttons: **advanced** under the case, and the small arrows at the end of the pattern.
 
 ## Listen
 
@@ -58,6 +58,33 @@ Press **library** under the case, or click the name on the screen, to open it. C
 The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
 
 A sound keeps its place in the list for good, so songs you save keep working.
+
+## The sequencer
+
+<p align="center"><img src="media/sequencer.jpg" width="720" alt="The sequencer: a grid of notes with their loudness below"></p>
+
+Press the small arrows at the end of the pattern. Tap the grid to add a note, drag it to move it, and pull its end to make it longer. A pattern can have up to 64 steps.
+
+The strip below sets how loud each step is. Tap its name for the chance that a step plays, repeats, and slides. **drag midi** gives you the pattern as a MIDI file: drag it into your song from the plugin, or save it from the app.
+
+## The advanced panel
+
+Five pages, for when you want to go further.
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="media/operators.jpg" alt="The operators page"><br><b>operators</b><br>The whole FM voice: six operators, their envelopes and how they connect. <b>import</b> reads .syx files made for the DX7.</td>
+<td align="center" width="50%"><img src="media/motion.jpg" alt="The motion page"><br><b>motion</b><br>Knobs that move by themselves. Three waves, two shapes, two macros and your playing, sent to any of 39 places.</td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="media/effects.jpg" alt="The effects page"><br><b>effects</b><br>Drag the effects into any order. An eq, a compressor, and ducking that makes room for the beat. <b>quality</b> makes bright sounds cleaner and asks more of your computer.</td>
+<td align="center" width="50%"><img src="media/playing.jpg" alt="The playing page"><br><b>playing</b><br>Pick a scale and every key fits. One finger can play a chord, spread out, strummed, or with a bass note.</td>
+</tr>
+</table>
+
+The fifth page, **sounds**, is for keeping your own: save, name, search, and mark favourites, up to 256 of them. **export** and **import** share them as small `.drip` files.
+
+Everywhere in the panel, **undo** goes back a step, and **a** and **b** hold two versions of a sound to compare.
 
 ## MIDI
 
@@ -129,4 +156,4 @@ The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xatt
 
 `plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH.
 
-The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. drip is not connected to Yamaha, Roland, Akai or M-VAVE.
+The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Akai or M-VAVE.
