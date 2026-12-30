@@ -185,7 +185,7 @@ fn drum_paper(mut p: Panel) {
 
 fn drum_notes(mut p: Panel) {
     drum_mode(mut p)
-    let tele = [0.0f32; 448]
+    let tele = [0.0f32; 480]
     // hits before recording are only heard
     tele[441] = 1.0
     tele[442] = 14.0

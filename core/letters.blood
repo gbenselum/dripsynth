@@ -166,6 +166,13 @@ pub fn Label.add(mut l: Label, s: view str) {
     }
 }
 
+fn Label.letter(mut l: Label, c: u8) {
+    if l.n < 24 {
+        l.b[l.n] = c
+        l.n += 1
+    }
+}
+
 pub fn Label.number(mut l: Label, value: i32) {
     let v = value
     if v < 0 {

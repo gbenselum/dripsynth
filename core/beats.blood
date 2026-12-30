@@ -291,29 +291,34 @@ const LANE_SIGNS: str = "ksrphotcdbx"
 
 /// What a groove has at one step of one drum.
 fn groove_cell(groove: u64, bar: u64, lane: u64, step: u64) -> Cell {
-    let k = no_cell()
     let s: view str = GROOVES[groove].bars[bar]
     let signs = LANE_SIGNS
     let at = 0u64
     while at + 16 < s.len() {
         if s.byte(at) == signs.byte(lane) {
-            let c = s.byte(at + 1 + step).to_i32()
-            if c >= 49 && c <= 55 { k.level = c - 48 }
-            if c >= 97 && c <= 103 {
-                k.level = c - 96
-                k.again = 1
-            }
-            if c >= 65 && c <= 71 {
-                k.level = c - 64
-                k.again = 2
-            }
-            if c >= 112 && c <= 118 {
-                k.level = c - 111
-                k.luck = 2
-            }
-            return k
+            return sign_cell(s.byte(at + 1 + step).to_i32())
         }
         at += 18
+    }
+    no_cell()
+}
+
+/// How a cell is written: `1` to `7` for how hard, `a` to `g` for two hits, `A` to `G` for three, and
+/// `p` to `v` for one that comes half of the time.
+fn sign_cell(c: i32) -> Cell {
+    let k = no_cell()
+    if c >= 49 && c <= 55 { k.level = c - 48 }
+    if c >= 97 && c <= 103 {
+        k.level = c - 96
+        k.again = 1
+    }
+    if c >= 65 && c <= 71 {
+        k.level = c - 64
+        k.again = 2
+    }
+    if c >= 112 && c <= 118 {
+        k.level = c - 111
+        k.luck = 2
     }
     k
 }
@@ -362,13 +367,13 @@ pub struct Beats {
 /// How far ahead of the clock a step is looked at, in steps.
 const AHEAD: f64 = 0.45
 
-pub fn drumming(deep: [f32; 2208]) -> bool { deep[B_MODE] >= 0.5 }
+pub fn drumming(deep: [f32; 5384]) -> bool { deep[B_MODE] >= 0.5 }
 
-fn part_len(deep: [f32; 2208], part: i32) -> i32 { choice(deep[B_LEN + part.to_u64()], 16) + 1 }
+fn part_len(deep: [f32; 5384], part: i32) -> i32 { choice(deep[B_LEN + part.to_u64()], 16) + 1 }
 
 /// Where a step falls when the chain plays. It only depends on the step, so that a song in a host
 /// sounds the same wherever you start it.
-fn chain_spot(deep: [f32; 2208], step: i64) -> Spot {
+fn chain_spot(deep: [f32; 5384], step: i64) -> Spot {
     let n = choice(deep[B_CHAIN_LEN], CHAIN) + 1
     let total = 0i32
     for i in 0..n { total += part_len(deep, choice(deep[B_SLOT + i.to_u64()], PARTS)) }
@@ -409,7 +414,7 @@ fn Beats.jump(mut b: Beats, step: i64) {
 }
 
 /// Looks at a step, and puts its hits on their way.
-fn Beats.plan(mut b: Beats, deep: [f32; 2208], step: i64, swing: f32) {
+fn Beats.plan(mut b: Beats, deep: [f32; 5384], step: i64, swing: f32) {
     let spot = Spot { part: 0, step: 0, slot: -1 }
     if deep[B_CHAIN] >= 0.5 {
         spot = chain_spot(deep, step)
@@ -453,7 +458,7 @@ fn Beats.plan(mut b: Beats, deep: [f32; 2208], step: i64, swing: f32) {
 }
 
 /// Whether a drum is to be heard.
-fn lane_heard(deep: [f32; 2208], lane: u64) -> bool {
+fn lane_heard(deep: [f32; 5384], lane: u64) -> bool {
     if deep[lane_id(lane, L_MUTE)] >= 0.5 { return false }
     if deep[lane_id(lane, L_SOLO)] >= 0.5 { return true }
     for i in 0..11 { if deep[lane_id(i, L_SOLO)] >= 0.5 { return false } }
@@ -484,8 +489,14 @@ fn Engine.tap_drum(mut e: Engine, lane: u64, vel: f32) {
 /// Hits a drum of the machine.
 fn Engine.beat_drum(mut e: Engine, note: i32, vel: f32) {
     let lane = drum_of(note)
-    e.clock = e.clock.wrapping_add(1u32)
     if !lane_heard(e.deep, lane.to_u64()) { return }
+    e.hit_drum(note, vel, choice(e.deep[B_KIT], KIT_COUNT) + 1)
+}
+
+/// The same for any kit, whatever the mixer leaves out.
+fn Engine.hit_drum(mut e: Engine, note: i32, vel: f32, kit: i32) {
+    let lane = drum_of(note)
+    e.clock = e.clock.wrapping_add(1u32)
     e.hits = e.hits.wrapping_add(1u32)
     let hat = lane == OPEN_HAT || lane == CLOSED_HAT
     let pick = 0u64
@@ -500,7 +511,6 @@ fn Engine.beat_drum(mut e: Engine, note: i32, vel: f32) {
             pick = i
         }
     }
-    let kit = choice(e.deep[B_KIT], KIT_COUNT) + 1
     start_drum(mut e.beats.hits[pick], kit, note, vel, e.clock)
     e.beats.hits[pick].vel = vel * (0.4 + 0.6 * vel)
     e.beats.flash[lane.to_u64()] = 0.3 + 0.7 * vel
@@ -526,7 +536,7 @@ fn Engine.lift_drum(mut e: Engine, note: i32) {
 fn Engine.run_beats(mut e: Engine, n: u64) {
     let fade = std.f32.exp2(-n.to_f32() / e.sr / 0.07)
     for i in 0..11 { e.beats.flash[i] *= fade }
-    if !drumming(e.deep) { return }
+    if !drumming(e.deep) { return e.run_band(n) }
     let steps = n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
     if e.running == 1 { e.beats.free = e.beat } else { e.beats.free += steps }
     let rate = choice(e.deep[B_ROLL], 6).to_u64()

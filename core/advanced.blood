@@ -117,6 +117,7 @@ fn Panel.grip(mut p: Panel, d: Dial, on: bool) {
 
 fn Panel.open_advanced(mut p: Panel, which: i32) {
     p.stop_learning()
+    p.shut_riffs()
     p.open = which
     p.over = 0
     p.hand = 0

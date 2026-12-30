@@ -117,6 +117,8 @@ fn case_body(mut fb: [u32], c: Canvas) {
         WALNUT => walnut_case(mut fb, c)
         _ => drip_case(mut fb, c)
     }
+    draw_switch(mut fb, c)
+    if c.groove { draw_beds(mut fb, c) }
 }
 
 /// Turns the light picture of the dx screen into dark crystals on green glass.
@@ -147,15 +149,12 @@ fn octave_words(mut fb: [u32], c: Canvas, ink: Rgb) {
     text_mid(mut fb, c, "octave", 111.0, 646.0, 5.8, 1.2, ink, 1.0)
 }
 
-/// The name, and what it is.
-fn name_words(mut fb: [u32], c: Canvas, ink: Rgb, soft: Rgb) {
-    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, ink, 1.0)
-    text(mut fb, c, either(c, "glass + velvet", "mono 70"), 732.0, 75.0, 6.8, 1.35, ink, 1.0)
-    text(mut fb, c, either(c, "polyphonic synthesizer", "one fat voice + a whale"), 732.0, 92.0, 6.8, 1.35, soft, 1.0)
-}
+/// The name.
+fn name_words(mut fb: [u32], c: Canvas, ink: Rgb) { text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, ink, 1.0) }
 
 /// The numbers above the sixteen steps.
 fn step_words(mut fb: [u32], c: Canvas, col: Rgb) {
+    if c.groove { return }
     for i in 0..16 {
         let l = label()
         l.number(i.to_i32() + 1)

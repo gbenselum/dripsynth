@@ -14,7 +14,7 @@ pub struct Engine {
     now: [f32; 74],
     /// `now` with the movement of the motion page added, for this block.
     live: [f32; 74],
-    deep: [f32; 2208],
+    deep: [f32; 5384],
     /// Whether the operators have to be looked up again.
     new_patch: i32,
     motion: Motion,
@@ -63,6 +63,7 @@ pub struct Engine {
     voices: [Voice; 12],
     fx: Effects,
     beats: Beats,
+    band: Players,
 }
 
 /// Gets a zeroed engine ready to play.
@@ -73,6 +74,7 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
     e.live = e.now
     for i in 0..DEEP { e.deep[i] = deep_rest(i) }
     e.beats.init()
+    e.band.init()
     e.patch = PATCHES[0]
     e.find_patch()
     e.last_pitch = 60.0
@@ -113,6 +115,7 @@ fn Engine.find_patch(mut e: Engine) {
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     if note < 0 || note > 127 { return }
+    if source == LIVE { e.note_down(note, vel) }
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
     if kit > 0 {
         e.motion_key(note, vel, true)
@@ -202,6 +205,7 @@ fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
 }
 
 fn Engine.stop(mut e: Engine, note: i32, source: i32) {
+    if source == LIVE && note >= 0 && note < 128 { e.note_up(note) }
     for i in 0..VOICES {
         if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == source {
             release_voice(mut e.voices[i])
@@ -234,6 +238,7 @@ fn Engine.lift(mut e: Engine, note: i32) {
     if note < 0 || note > 127 { return }
     e.keys[note.to_u64()] = 0.0
     if choice(e.target[P_MONO], 3) > 0 && choice(e.target[P_ARP], 4) == 0 && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 {
+        e.note_up(note)
         // one voice: go back to the last key that is still down
         let back = e.first_key()
         if back >= 0 {
@@ -299,7 +304,7 @@ fn Engine.on_step(mut e: Engine, step: i64) {
     let accent = usual_loud(at)
     let drums = drumming(e.deep)
     e.beats.show(step)
-    if e.target[P_PLAY] >= 0.5 && (!drums || e.deep[B_ALONG] >= 0.5) { e.play_step(at, gate) }
+    if e.target[P_PLAY] >= 0.5 && !grooving(e.deep) && (!drums || e.deep[B_ALONG] >= 0.5) { e.play_step(at, gate) }
     let arp = if drums { 0 } else { choice(e.target[P_ARP], 4) }
     if arp > 0 {
         let note = e.arp_next(arp)
@@ -327,6 +332,7 @@ pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
             e.shift_tail(off)
             let step = e.next_step
             e.beats.jump(step)
+            e.band.jump(step)
         }
         e.beat = beat
     } else if e.host_playing == 1 {
@@ -487,6 +493,7 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
     let split = if parts.len() >= total * 2 * DRUM_OUTS { apart } else { 0u32 }
     if split != 0u32 { for i in 0..total * 2 * DRUM_OUTS { parts[i] = 0.0 } }
     let done = 0u64
+    e.band.frame = 0u32
     while done < total {
         let n = std.num.min(BLOCK, total - done)
         if e.new_patch == 1 {
@@ -532,7 +539,8 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
         let loud = volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
         e.play_block(b, slow, q, m, rack, Split { bits: split, total, done, loud, from: 1.0, to: 1.0 }, mut parts, mut l, mut r)
         run_effects(mut e.fx, rack, mut l, mut r, n)
-        e.mix_beats(e.play[2] * e.play[2] * volume * volume * 1.9, split, total, done, mut parts, mut l, mut r, n)
+        let beat = if grooving(e.deep) { e.beat_loud() } else { 1.0 }
+        e.mix_beats(e.play[2] * e.play[2] * volume * volume * 1.9 * beat, split, total, done, mut parts, mut l, mut r, n)
         for i in 0..n {
             left[done + i] = l[i]
             right[done + i] = r[i]
@@ -543,12 +551,13 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
             e.level += (a - e.level) * (if a > e.level { 0.02 } else { 0.0003 })
         }
         done += n
+        e.band.frame += n.to_u32()
     }
 }
 
 /// How many numbers `telemetry` fills: 8, then a flag for each note, then a waveform.
 /// Then the pattern's place from 392, motion from 400 and the effects from 424.
-pub const TELEMETRY: u64 = 448
+pub const TELEMETRY: u64 = 480
 
 /// Tells the panel what the engine is doing.
 pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
@@ -591,4 +600,5 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     e.beats_tell(mut out)
     if !drumming(e.deep) { e.mono_tell(mut out) }
     e.motion_tell(mut out)
+    e.band_tell(mut out)
 }

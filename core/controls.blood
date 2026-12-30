@@ -6,7 +6,7 @@ namespace drip
 pub struct Look { value: f32, press: f32, hover: f32, lit: f32, key: i32 }
 
 pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
-    let w = widget(i, full.skin, full.solo)
+    let w = full.thing(i, full.skin)
     let room = reach(w, full.skin)
     let c = full.clip(w.x - room, w.y - room, w.w + room * 2.0, w.h + room * 2.0 + 1.0)
     let cx = w.x + w.w * 0.5

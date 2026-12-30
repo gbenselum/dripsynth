@@ -51,6 +51,13 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         29 => keys_touch(mut p)
         30 => keys_shuffled(mut p, seed)
         31 => layers_touch(mut p)
+        32 => groove_touch(mut p)
+        33 => groove_keeps(mut p)
+        34 => groove_dirt(mut p, seed)
+        35 => groove_broken(mut p, seed)
+        36 => groove_shares(mut p)
+        37 => groove_records(mut p)
+        38 => groove_beat(mut p)
         _ => { assert false }
     }
 }
@@ -586,7 +593,8 @@ fn Panel.differs_from_book(p: Panel) -> bool {
 }
 
 fn every_page(mut p: Panel) {
-    for id in 0..DEEP {
+    // the band plays on whatever you take back
+    for id in 0..D_GROOVE {
         // which of the two machines you play is not part of a sound
         if id == B_MODE { continue }
         let was = p.deep[id]
@@ -630,11 +638,11 @@ fn answers_all(mut p: Panel) {
 }
 
 /// Which deep values a program change puts to rest.
-fn rested(program: i32) -> [bool; 2208] {
+fn rested(program: i32) -> [bool; 5384] {
     let m = plug()
     m.byte(0xc0, 0.0)
     m.byte(program, 0.0)
-    let seen: [bool; 2208] = [false; 2208]
+    let seen: [bool; 5384] = [false; 5384]
     loop {
         let e = m.poll()
         if e.kind == 0 { break }
@@ -724,7 +732,7 @@ fn without_a_panel(mut p: Panel) {
     let book = book_now(p)
     let ways: [i32; 9] = [768, 769, 770, 771, 772, 773, 30, 900, 31]
     for w in 0..9 {
-        let row: [f32; 2282] = [0.0; 2282]
+        let row: [f32; 5458] = [0.0; 5458]
         p.put(D_STUDIO + S_QUALITY, 0.5)
         p.put(D_LEN, 0.5)
         p.put(D_LOUD + 3, 0.5)

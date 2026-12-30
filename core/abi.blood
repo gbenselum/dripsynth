@@ -3,37 +3,37 @@
 namespace drip
 
 @export("drip_engine_size")
-pub fn c_engine_size() -> u32 { std.mem.size_of<Engine>().to_u32() }
+pub fn c_engine_size() -> u32 { std.mem.size_of<Crew>().to_u32() }
 
 @export("drip_engine_init")
-pub fn c_engine_init(mut e: Engine, sample_rate: f32) { e.init(sample_rate) }
+pub fn c_engine_init(mut e: Crew, sample_rate: f32) { e.init(sample_rate) }
 
 @export("drip_param")
-pub fn c_param(mut e: Engine, id: i32, value: f32) { e.set(id, value) }
+pub fn c_param(mut e: Crew, id: i32, value: f32) { e.lead.set(id, value) }
 
 @export("drip_note")
-pub fn c_note(mut e: Engine, note: i32, velocity: f32) {
-    if velocity > 0.0 { e.note_on(note, velocity) } else { e.note_off(note) }
+pub fn c_note(mut e: Crew, note: i32, velocity: f32) {
+    if velocity > 0.0 { e.lead.note_on(note, velocity) } else { e.lead.note_off(note) }
 }
 
 @export("drip_all_off")
-pub fn c_all_off(mut e: Engine) { e.all_off() }
+pub fn c_all_off(mut e: Crew) { e.lead.all_off() }
 
 /// Bends every note by up to a few semitones.
 @export("drip_bend")
-pub fn c_bend(mut e: Engine, semitones: f32) { e.bend = std.f32.clamp(semitones, -24.0, 24.0) }
+pub fn c_bend(mut e: Crew, semitones: f32) { e.lead.bend = std.f32.clamp(semitones, -24.0, 24.0) }
 
 @export("drip_transport")
-pub fn c_transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) { e.transport(bpm, playing, quarters) }
+pub fn c_transport(mut e: Crew, bpm: f32, playing: i32, quarters: f64) { e.lead.transport(bpm, playing, quarters) }
 
 @export("drip_render")
-pub fn c_render(mut e: Engine, mut left: [f32], mut right: [f32]) { e.render(mut left, mut right) }
+pub fn c_render(mut e: Crew, mut left: [f32], mut right: [f32]) { e.render(mut left, mut right) }
 
 @export("drip_telemetry_size")
 pub fn c_telemetry_size() -> u32 { TELEMETRY.to_u32() }
 
 @export("drip_telemetry")
-pub fn c_telemetry(e: Engine, mut out: [f32]) { e.telemetry(mut out) }
+pub fn c_telemetry(e: Crew, mut out: [f32]) { e.lead.telemetry(mut out) }
 
 @export("drip_param_count")
 pub fn c_param_count() -> u32 { P_COUNT.to_u32() }
@@ -165,17 +165,17 @@ fn copy_label(l: Label, mut out: [u8]) -> u32 {
 pub fn c_deep_count() -> u32 { DEEP.to_u32() }
 
 @export("drip_deep")
-pub fn c_deep(mut e: Engine, id: i32, value: f32) { e.go_deep(id, value) }
+pub fn c_deep(mut e: Crew, id: i32, value: f32) { e.lead.go_deep(id, value) }
 
 @export("drip_panel_deep")
 pub fn c_panel_deep(mut p: Panel, id: i32, value: f32) { p.dive(id, value) }
 
 /// The value that changes nothing.
 @export("drip_deep_rest")
-pub fn c_deep_rest(id: i32) -> f32 { if id < 0 || id >= 2208 { 0.0 } else { deep_rest(id.to_u64()) } }
+pub fn c_deep_rest(id: i32) -> f32 { if id < 0 || id >= 5384 { 0.0 } else { deep_rest(id.to_u64()) } }
 
 @export("drip_deep_choices")
-pub fn c_deep_choices(id: i32) -> i32 { if id < 0 || id >= 2208 { 0 } else { deep_choices(id.to_u64()) } }
+pub fn c_deep_choices(id: i32) -> i32 { if id < 0 || id >= 5384 { 0 } else { deep_choices(id.to_u64()) } }
 
 /// How many deep values belong to a sound, from 0. The rest belong to a song.
 @export("drip_deep_sound")
@@ -184,7 +184,7 @@ pub fn c_deep_sound() -> u32 { D_PATTERN.to_u32() }
 /// Its name for automation. One without a name isn't worth automating.
 @export("drip_deep_name")
 pub fn c_deep_name(id: i32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 2208 { return 0u32 }
+    if id < 0 || id >= 5384 { return 0u32 }
     let l = label()
     deep_name(id.to_u64(), mut l)
     copy_label(l, mut out)
@@ -192,7 +192,7 @@ pub fn c_deep_name(id: i32, mut out: [u8]) -> u32 {
 
 @export("drip_deep_text")
 pub fn c_deep_text(id: i32, value: f32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 2208 { return 0u32 }
+    if id < 0 || id >= 5384 { return 0u32 }
     let l = label()
     deep_text(id.to_u64(), value, mut l)
     copy_label(l, mut out)
@@ -200,7 +200,7 @@ pub fn c_deep_text(id: i32, value: f32, mut out: [u8]) -> u32 {
 
 /// Renders with a side input, and with some drums kept apart: see `Engine.render_all`.
 @export("drip_render_all")
-pub fn c_render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) { e.render_all(mut left, mut right, side, mut parts, apart) }
+pub fn c_render_all(mut e: Crew, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) { e.render_all(mut left, mut right, side, mut parts, apart) }
 
 /// How many kinds of drums can have an output of their own.
 @export("drip_drum_outs")
@@ -347,7 +347,7 @@ pub fn c_midi_poll(mut m: Midi, mut out: [f32]) -> i32 {
 }
 
 @export("drip_midi_apply")
-pub fn c_midi_apply(mut e: Engine, kind: i32, id: i32, value: f32) { e.midi(kind, id, value) }
+pub fn c_midi_apply(mut e: Crew, kind: i32, id: i32, value: f32) { e.lead.midi(kind, id, value) }
 
 /// The profile for a device's name, or 0.
 @export("drip_midi_profile")

@@ -18,7 +18,7 @@ fn dx_case(mut fb: [u32], c: Canvas) {
 
     fill_box(mut fb, c, SCREEN_X - 3.0, SCREEN_Y - 3.0, SCREEN_W + 6.0, SCREEN_H + 6.0, 7.0, rgb(18.0, 15.0, 14.0), 1.0)
     draw_glass(mut fb, c)
-    name_words(mut fb, c, z.light, z.deep)
+    name_words(mut fb, c, z.light)
 
     // four of the wirings
     let shown: [u64; 4] = [0, 4, 15, 17]
@@ -70,7 +70,7 @@ fn dx_case(mut fb: [u32], c: Canvas) {
 
     fill_box(mut fb, c, 171.0, 556.0, 970.0, 142.0, 3.0, rgb(9.0, 8.0, 8.0), 1.0)
     for i in 0..WIDGETS {
-        let w = widget(i, DX, c.solo)
+        let w = c.thing(i, DX)
         let cx = w.x + w.w * 0.5
         match w.kind {
             .Knob => text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + 13.0, 5.8, 1.2, z.light, 1.0)

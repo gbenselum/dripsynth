@@ -14,6 +14,11 @@ fn draw_drum_case(mut fb: [u32], c: Canvas) {
     draw_drum_body(mut fb, c)
 }
 
+const KEEP_X: f32 = 731.0
+const KEEP_Y: f32 = 80.0
+const KEEP_W: f32 = 132.0
+const KEEP_H: f32 = 21.0
+
 fn draw_drum_body(mut fb: [u32], c: Canvas) {
     let k = skin(c.skin)
     let z = suit(c.skin)
@@ -34,7 +39,14 @@ fn draw_drum_body(mut fb: [u32], c: Canvas) {
     // the name
     text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.ink, 1.0)
     text(mut fb, c, "drum machine", 732.0, 75.0, 6.8, 1.35, z.ink, 1.0)
-    text(mut fb, c, "eleven drums + a bunny", 732.0, 92.0, 6.8, 1.35, z.soft, 1.0)
+    if c.making == 0 { text(mut fb, c, "eleven drums + a bunny", 732.0, 92.0, 6.8, 1.35, z.soft, 1.0) } else {
+        // the way back to the band, with the beat
+        fill_box(mut fb, c, KEEP_X, KEEP_Y + 1.4, KEEP_W, KEEP_H, 8.0, dark, 0.3)
+        fill_box(mut fb, c, KEEP_X, KEEP_Y, KEEP_W, KEEP_H, 8.0, accent(c.skin), 1.0)
+        let l = words("done, on key ")
+        l.number(c.making)
+        l.draw(mut fb, c, KEEP_X + (KEEP_W - l.width(7.2)) * 0.5, KEEP_Y + 14.4, 7.2, 1.7, on_accent(c.skin), 1.0)
+    }
     // the holes of a speaker
     for i in 0..17 {
         for j in 0..4 {

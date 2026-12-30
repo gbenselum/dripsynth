@@ -12,8 +12,8 @@ fn phone_frames(mut p: Panel, tele: [f32], n: i32) {
 }
 
 fn phone_comes(mut p: Panel) {
-    let quiet: [f32; 448] = [0.0; 448]
-    let playing: [f32; 448] = [0.0; 448]
+    let quiet: [f32; 480] = [0.0; 480]
+    let playing: [f32; 480] = [0.0; 480]
     playing[4] = 1.0
     phone_frames(mut p, quiet, 40)
     assert p.phone.out == 0.0

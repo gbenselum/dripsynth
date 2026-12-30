@@ -1,0 +1,466 @@
+/// The band of groove mode. The instrument you play keeps the time and says what the others do: it
+/// writes notes on a sheet, and two more instruments play the bass and the chords from it.
+namespace drip
+
+const SHEET: u64 = 384
+const WAITERS: u64 = 48
+/// The parts of a sheet. The kick is there to push the others away.
+const Q_BASS: i32 = 0
+const Q_CHORDS: i32 = 1
+const Q_KICK: i32 = 2
+
+/// Something for the others to do, at a sample of this render: a note and how hard, 0 to let go, or
+/// a sound to load when `vel` is below 0.
+@repr(C)
+@derive(Copy)
+pub struct Cue { at: u32, who: i32, what: i32, vel: f32 }
+
+/// A note that is on its way (1) or sounds (2), in steps of the clock.
+@repr(C)
+@derive(Copy)
+pub struct Waiter { state: i32, who: i32, note: i32, vel: f32, on: f64, off: f64 }
+
+@repr(C)
+pub struct Players {
+    riffs: [Riff; 3],
+    /// The key each part plays, or 0, and the step it began at.
+    at: [i32; 3],
+    began: [i64; 3],
+    /// A bit for each key whose pattern changed.
+    stale: u32,
+    awake: i32,
+    kit: i32,
+    /// Where the bars start, and the next step to look at.
+    origin: i64,
+    next: i64,
+    seed: u32,
+    waiters: [Waiter; 48],
+    flash: [f32; 3],
+    /// The sound each of the others was told to load, plus one.
+    told: [i32; 2],
+    sheet: [Cue; 384],
+    cues: u64,
+    /// How far this render is.
+    frame: u32,
+    /// The notes you play, for the panel to write down: those that are down, and the last eight.
+    down: [i32; 128],
+    down_vel: [f32; 128],
+    played: [i32; 8],
+    count: i32,
+}
+
+pub fn Players.init(mut b: Players) {
+    b.seed = 90125u32
+    for i in 0..3 { b.riffs[i] = no_riff(i.to_i32()) }
+}
+
+fn Players.random(mut b: Players) -> f32 {
+    let x = b.seed | 1u32
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    b.seed = x
+    (x >> 8u32).to_f32() / 16777216.0
+}
+
+fn Players.cue(mut b: Players, who: i32, what: i32, vel: f32) {
+    if b.cues >= SHEET { return }
+    b.sheet[b.cues] = Cue { at: b.frame, who, what, vel }
+    b.cues += 1
+}
+
+/// Lets go of all notes of a part.
+fn Players.hush(mut b: Players, who: i32) {
+    for i in 0..WAITERS {
+        if b.waiters[i].state == 0 || b.waiters[i].who != who { continue }
+        if b.waiters[i].state == 2 { b.cue(who, b.waiters[i].note, 0.0) }
+        b.waiters[i].state = 0
+    }
+}
+
+/// The clock is somewhere else now.
+fn Players.jump(mut b: Players, step: i64) {
+    b.next = step
+    b.origin = 0
+    for i in 0..3 { b.began[i] = 0 }
+    for i in 0..2 { b.hush(i.to_i32()) }
+}
+
+fn Players.sleep(mut b: Players) {
+    if b.awake == 0 { return }
+    b.awake = 0
+    for i in 0..3 { b.at[i] = 0 }
+    for i in 0..2 { b.hush(i.to_i32()) }
+}
+
+/// The deep value of a key changed.
+fn Players.touch(mut b: Players, id: u64) {
+    if id >= G_OWN { b.stale = b.stale | 1u32 << block_of(id).to_u32() }
+    if id >= G_WHAT && id < G_WHAT + 12 { b.stale = b.stale | 1u32 << (id - G_WHAT).to_u32() }
+    if id >= G_VOICE && id < G_VOICE + 12 { b.stale = b.stale | 1u32 << (id - G_VOICE).to_u32() }
+}
+
+/// How late the odd steps are. The beat leads, and the others follow it.
+fn Players.swing(b: Players) -> f64 {
+    for i in 0..3 { if b.at[i] > 0 { return b.riffs[i].swing.to_f64() * 0.5 } }
+    0.0
+}
+
+/// Puts on what each part wants to play, at the start of a bar.
+fn Engine.seat_band(mut e: Engine, step: i64) {
+    let bar = (((step - e.band.origin) % 16) + 16) % 16 == 0
+    for i in 0..3 {
+        let want = choice(e.deep[G_ON + i], KEYS_EACH + 1)
+        let now = e.band.at[i]
+        // a pattern you record starts at once, in the middle of the bar, or what you play first is lost
+        let mine = want > 0 && choice(e.deep[G_REC], 13) == i.to_i32() * 4 + want
+        if want != now && (bar || mine) {
+            e.band.at[i] = want
+            // in a host, a pattern is where it would be had it played from the start of the song
+            e.band.began[i] = if e.host_playing == 1 { 0i64 } else { step - (((step - e.band.origin) % 16) + 16) % 16 }
+            if want > 0 { e.band.stale = e.band.stale | 1u32 << (i.to_i32() * 4 + want - 1).to_u32() }
+        }
+        if e.band.at[i] == 0 { continue }
+        let key = i.to_i32() * 4 + e.band.at[i] - 1
+        let bit = 1u32 << key.to_u32()
+        if e.band.stale & bit == 0u32 { continue }
+        e.band.stale = e.band.stale & (0xffffffffu32 ^ bit)
+        read_key(e.deep, key, mut e.band.riffs[i])
+        if i == 0 { continue }
+        let voice = e.band.riffs[i].voice + 1
+        if voice != e.band.told[i - 1] {
+            e.band.told[i - 1] = voice
+            e.band.cue(i.to_i32() - 1, voice - 1, -1.0)
+        }
+    }
+}
+
+fn Engine.band_code(e: Engine, step: i64) -> i32 {
+    if e.band.at[2] > 0 { return root_at(e.band.riffs[2], step - e.band.began[2]) }
+    if e.band.at[1] > 0 { return root_at(e.band.riffs[1], step - e.band.began[1]) }
+    0
+}
+
+fn Players.wait(mut b: Players, who: i32, note: i32, vel: f32, on: f64, off: f64) {
+    if note < 0 || note > 127 { return }
+    let pick = 0u64
+    for i in 0..WAITERS {
+        let w = b.waiters[i]
+        if w.state == 0 { pick = i }
+        // the bass plays one note at a time, and no string is struck while it is held
+        if w.state > 0 && w.who == who && (who == Q_BASS || w.note == note) && w.off > on - 0.04 { b.waiters[i].off = on - 0.04 }
+    }
+    if b.waiters[pick].state == 2 { b.cue(b.waiters[pick].who, b.waiters[pick].note, 0.0) }
+    b.waiters[pick] = Waiter { state: 1, who, note, vel, on, off }
+}
+
+/// Looks at a step, and sends its notes on their way.
+fn Engine.plan_band(mut e: Engine, step: i64) {
+    e.seat_band(step)
+    let odd = ((step % 2 + 2) % 2).to_u64()
+    let when = step.to_f64() + (if odd == 1 { e.band.swing() } else { 0.0 })
+    let tune = choice(e.deep[G_TUNE], 25) - 12
+    if e.band.at[0] > 0 {
+        let at = wrap_step(step - e.band.began[0], riff_steps(e.band.riffs[0])).to_u64()
+        let human = e.band.riffs[0].feel.to_f32() / 15.0
+        for lane in 0..11 {
+            let k = riff_cell(e.band.riffs[0], lane, at)
+            if k.level == 0 { continue }
+            if k.luck > 0 && e.band.random() * 4.0 < k.luck.to_f32() { continue }
+            let loose = (e.band.random() - 0.5) * human * 0.3
+            let soft_by = 1.0 - e.band.random() * human * 0.4
+            let times = k.again + 1
+            e.beats.due[lane * 2 + odd] = Due {
+                at: when + k.nudge.to_f64() * 0.125 + loose.to_f64(),
+                every: 1.0 / times.to_f64(),
+                left: times,
+                level: hit_strength(k.level) * soft_by,
+            }
+        }
+    } else if choice(e.deep[G_REC], 13) > 0 && step % 4 == 0 {
+        // something to play along with
+        e.beats.due[4 + odd] = Due { at: when, every: 1.0, left: 1, level: if step % 16 == 0 { 0.8 } else { 0.5 } }
+    }
+    if e.band.at[1] > 0 {
+        let at = wrap_step(step - e.band.began[1], riff_steps(e.band.riffs[1])).to_u64()
+        let n = riff_note(e.band.riffs[1].data[at])
+        if n.level > 0 {
+            let on = when + n.late.to_f64() * 0.2
+            let len = if n.len == 1 { 0.74 } else { n.len.to_f64() - 0.14 }
+            e.band.wait(Q_BASS, bass_note(n.pitch, e.band_code(step)) + tune, hit_strength(n.level), on, on + len)
+        }
+    }
+    if e.band.at[2] > 0 {
+        let at = wrap_step(step - e.band.began[2], riff_steps(e.band.riffs[2])).to_u64()
+        let feel = e.band.riffs[2].feel.to_f64()
+        for v in 0..CHORD_VOICES {
+            let n = riff_note(e.band.riffs[2].data[at * CHORD_VOICES + v])
+            if n.level == 0 { continue }
+            let on = when + n.late.to_f64() * 0.2 + v.to_f64() * feel * 0.018
+            let vel = hit_strength(n.level) * (1.0 - e.band.random() * 0.12)
+            e.band.wait(Q_CHORDS, n.pitch + tune, vel, on, when + n.len.to_f64() - 0.12)
+        }
+    }
+}
+
+fn Engine.banding(e: Engine) -> bool { grooving(e.deep) && e.running == 1 && e.target[P_PLAY] >= 0.5 }
+
+/// Moves the band on by `n` samples. The clock has not moved yet.
+fn Engine.run_band(mut e: Engine, n: u64) {
+    let fade = std.f32.exp2(-n.to_f32() / e.sr / 0.09)
+    for i in 0..3 { e.band.flash[i] *= fade }
+    if !e.banding() { return e.band.sleep() }
+    if e.band.awake == 0 {
+        e.band.awake = 1
+        let step = e.next_step
+        e.band.next = step
+        e.band.origin = if e.host_playing == 1 { 0i64 } else { step }
+        // in a host that is in the middle of a bar, the others come in at once
+        for i in 0..22 { e.beats.due[i].left = 0 }
+        let bar = wrap_step(step - e.band.origin, 16)
+        if bar > 0 { e.seat_now() }
+    }
+    let guard = 0i32
+    while e.band.next.to_f64() <= e.beat + AHEAD && guard < 2 {
+        let step = e.band.next
+        e.plan_band(step)
+        e.band.next = step + 1
+        guard += 1
+    }
+    for i in 0..22 {
+        let d = e.beats.due[i]
+        if d.left <= 0 || e.beat < d.at { continue }
+        d.left -= 1
+        d.at += d.every
+        e.beats.due[i] = d
+        let kit = std.num.clamp(e.band.riffs[0].voice, 1, KIT_COUNT)
+        e.hit_drum(LANE_NOTES[i / 2], d.level, kit)
+        e.band.kit = kit
+        if i < 2 { e.band.cue(Q_KICK, 0, d.level) }
+        if e.band.at[0] > 0 { e.band.flash[0] = std.f32.max(e.band.flash[0], d.level) }
+    }
+    // notes end before others start
+    for i in 0..WAITERS {
+        let w = e.band.waiters[i]
+        if w.state != 2 || e.beat < w.off { continue }
+        e.band.waiters[i].state = 0
+        e.band.cue(w.who, w.note, 0.0)
+    }
+    for i in 0..WAITERS {
+        let w = e.band.waiters[i]
+        if w.state != 1 || e.beat < w.on { continue }
+        e.band.waiters[i].state = 2
+        e.band.cue(w.who, w.note, w.vel)
+        let part = (w.who + 1).to_u64()
+        e.band.flash[part] = std.f32.max(e.band.flash[part], w.vel)
+    }
+}
+
+/// How loud the drums are in groove mode.
+fn Engine.beat_loud(e: Engine) -> f32 {
+    let v = e.deep[G_LOUD] / 0.7
+    v * v * KIT_TRIMS[std.num.clamp(e.band.kit - 1, 0, 11).to_u64()]
+}
+
+fn Engine.seat_now(mut e: Engine) {
+    let was = e.band.origin
+    let step = e.band.next
+    e.band.origin = step
+    e.seat_band(step)
+    e.band.origin = was
+}
+
+// ---- what you play
+
+fn Engine.note_down(mut e: Engine, note: i32, vel: f32) {
+    if !e.banding() { return }
+    let odd = std.f64.floor(e.beat + 0.5).to_i64() % 2 != 0
+    let at = std.f64.floor(e.beat - (if odd { e.band.swing() } else { 0.0 }) + 0.5).to_i64()
+    e.band.down[note.to_u64()] = (at & 0xffffffi64).to_i32() + 1
+    e.band.down_vel[note.to_u64()] = vel
+}
+
+fn Engine.note_up(mut e: Engine, note: i32) {
+    let from = e.band.down[note.to_u64()]
+    if from == 0 { return }
+    e.band.down[note.to_u64()] = 0
+    let rec = choice(e.deep[G_REC], 13)
+    if !e.banding() || rec <= 4 { return }
+    let part = ((rec - 1) / 4).to_u64()
+    if e.band.at[part] != (rec - 1) % 4 + 1 { return }
+    let to = std.f64.floor(e.beat + 0.5).to_i64()
+    let len = std.num.clamp(to.to_i32() - (from - 1), 1, 64)
+    let at = wrap_step((from - 1).to_i64() - e.band.began[part], riff_steps(e.band.riffs[part]))
+    let level = std.num.clamp((e.band.down_vel[note.to_u64()] * 7.0 + 0.5).to_i32(), 1, 7)
+    e.band.played[(e.band.count % 8).to_u64()] = ((at * 64 + len - 1) * 8 + level) * 128 + note
+    e.band.count = (e.band.count + 1) % 1000000
+}
+
+/// What the page shows of the band, from 448: whether it plays, the key of each part, the step each
+/// is at, a light for each, how far the bar is, the chord, and what you played.
+pub const T_BAND: u64 = 448
+
+fn Engine.band_tell(e: Engine, mut out: [f32]) {
+    let on = e.band.awake == 1
+    out[T_BAND] = if on { 1.0 } else { 0.0 }
+    let step = std.f64.floor(e.beat).to_i64()
+    for i in 0..3 {
+        out[T_BAND + 1 + i] = e.band.at[i].to_f32()
+        out[T_BAND + 4 + i] = if e.band.at[i] > 0 { wrap_step(step - e.band.began[i], riff_steps(e.band.riffs[i])).to_f32() } else { -1.0 }
+        out[T_BAND + 7 + i] = e.band.flash[i]
+    }
+    let bar = (e.beat - e.band.origin.to_f64()) / 16.0
+    out[T_BAND + 10] = if on { (bar - std.f64.floor(bar)).to_f32() } else { 0.0 }
+    out[T_BAND + 11] = if on { e.band_code(step).to_f32() } else { 0.0 }
+    out[T_BAND + 12] = e.band.count.to_f32()
+    for i in 0..8 { out[T_BAND + 13 + i] = e.band.played[i].to_f32() }
+}
+
+// ---- all of them together
+
+/// The instrument you play, and the two that play along.
+@repr(C)
+pub struct Crew {
+    lead: Engine,
+    bass: Engine,
+    chords: Engine,
+    /// How long each of the two has been silent, in samples.
+    still: [f32; 2],
+    /// How much the kick pushes the others away: now, and where that goes.
+    push: f32,
+    push_to: f32,
+    loud: [f32; 2],
+    trim: [f32; 2],
+}
+
+pub fn Crew.init(mut c: Crew, sr: f32) {
+    c.lead.init(sr)
+    c.bass.init(sr)
+    c.chords.init(sr)
+    c.still = [1.0e9; 2]
+    c.trim = [1.0; 2]
+    c.bass.dress_band(FIRST_VOICES[1])
+    c.chords.dress_band(FIRST_VOICES[2])
+}
+
+/// Loads a sound of the library, and nothing that would play by itself.
+fn Engine.dress_band(mut e: Engine, slot: i32) {
+    let n = if slot >= 0 && slot < PRESET_COUNT { slot } else { FIRST_VOICES[1] }
+    let row: [f32; 74] = [0.0; 74]
+    sound_row(n, e.target, mut row)
+    row[P_PLAY] = 0.0
+    row[P_ARP] = 0.0
+    row[P_CHORD] = 0.0
+    row[P_KIT] = 0.0
+    for i in 0..P_COUNT { e.set(i.to_i32(), row[i]) }
+    let deep: [f32; 384] = [0.0; 384]
+    sound_deeps(n, mut deep)
+    for i in 0..D_PATTERN { e.go_deep(i.to_i32(), deep[i]) }
+}
+
+/// Adds a stretch of this render, up to 256 samples from `from`, of one of the two. `cue` is how far
+/// it has read on the sheet.
+fn Crew.play_part(mut c: Crew, who: i32, from: u64, n: u64, mut cue: u64, mut left: [f32; 256], mut right: [f32; 256]) {
+    let k = who.to_u64()
+    let bpm = c.lead.bpm()
+    let master = c.lead.target[P_MASTER]
+    let cues = c.lead.band.cues
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let want = c.lead.deep[G_LOUD + 1 + k] / 0.7
+    want *= want * c.trim[k]
+    let peak = 0.0f32
+    let done = 0u64
+    while done < n {
+        let to = n
+        while cue < cues {
+            let q = c.lead.band.sheet[cue]
+            if q.who == who && q.at.to_u64() > from + done {
+                to = std.num.min(n, q.at.to_u64() - from)
+                break
+            }
+            cue += 1
+            if q.who != who { continue }
+            c.still[k] = 0.0
+            if q.vel < 0.0 {
+                c.trim[k] = band_trim(who, q.what)
+                want = c.lead.deep[G_LOUD + 1 + k] / 0.7
+                want *= want * c.trim[k]
+            }
+            if who == Q_BASS { c.bass.obey(q) } else { c.chords.obey(q) }
+        }
+        if c.still[k] > c.lead.sr * 4.0 {
+            done = to
+            continue
+        }
+        if who == Q_BASS {
+            c.bass.host_bpm = bpm
+            c.bass.set(P_MASTER.to_i32(), master)
+            c.bass.render(mut l[done..to], mut r[done..to])
+        } else {
+            c.chords.host_bpm = bpm
+            c.chords.set(P_MASTER.to_i32(), master)
+            c.chords.render(mut l[done..to], mut r[done..to])
+        }
+        done = to
+    }
+    for i in 0..n {
+        c.loud[k] += (want - c.loud[k]) * 0.002
+        left[i] += l[i] * c.loud[k]
+        right[i] += r[i] * c.loud[k]
+        peak = std.f32.max(peak, l[i].abs() + r[i].abs())
+    }
+    if peak > 0.0003 { c.still[k] = 0.0 } else { c.still[k] = std.f32.min(c.still[k] + n.to_f32(), 1.0e9) }
+}
+
+fn Engine.obey(mut e: Engine, q: Cue) {
+    if q.vel < 0.0 { e.dress_band(q.what) } else if q.vel > 0.0 { e.note_on(q.what, q.vel) } else { e.note_off(q.what) }
+}
+
+/// Keeps a sum of instruments below the top, without touching what is quiet.
+fn round_off(x: f32) -> f32 {
+    let a = x.abs()
+    if a <= 0.7 { return x }
+    let over = (a - 0.7) / 0.3
+    let y = 0.7 + 0.3 * over / (1.0 + over)
+    if x < 0.0 { -y } else { y }
+}
+
+pub fn Crew.render(mut c: Crew, mut left: [f32], mut right: [f32]) {
+    let quiet: [f32; 1] = [0.0; 1]
+    let none: [f32; 1] = [0.0; 1]
+    c.render_all(mut left, mut right, none, mut quiet, 0u32)
+}
+
+/// As `Engine.render_all`, with the band.
+pub fn Crew.render_all(mut c: Crew, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) {
+    c.lead.band.cues = 0
+    c.lead.render_all(mut left, mut right, side, mut parts, apart)
+    let total = std.num.min(left.len(), right.len())
+    let sr = c.lead.sr
+    if c.lead.band.cues == 0 && c.still[0] > sr * 4.0 && c.still[1] > sr * 4.0 { return }
+    let cue = [0u64; 3]
+    let pump = c.lead.deep[G_PUMP] * 0.75
+    let back = std.f32.exp2(-1.0 / sr / 0.055)
+    let from = 0u64
+    while from < total {
+        let n = std.num.min(256, total - from)
+        let l: [f32; 256] = [0.0; 256]
+        let r: [f32; 256] = [0.0; 256]
+        c.play_part(Q_BASS, from, n, mut cue[0], mut l, mut r)
+        c.play_part(Q_CHORDS, from, n, mut cue[1], mut l, mut r)
+        for i in 0..n {
+            while cue[2] < c.lead.band.cues && c.lead.band.sheet[cue[2]].at.to_u64() <= from + i {
+                let q = c.lead.band.sheet[cue[2]]
+                if q.who == Q_KICK { c.push_to = q.vel }
+                cue[2] += 1
+            }
+            c.push_to *= back
+            c.push += (c.push_to - c.push) * 0.02
+            let gain = 1.0 - pump * c.push
+            left[from + i] = round_off(left[from + i] + l[i] * gain)
+            right[from + i] = round_off(right[from + i] + r[i] * gain)
+        }
+        from += n
+    }
+}

@@ -25,6 +25,8 @@ pub struct Mood {
     /// How far the phone is out, and what it is set to.
     phone: f32,
     dialed: f32,
+    /// Asleep with one eye open.
+    peek: f32,
 }
 
 pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
@@ -156,7 +158,10 @@ fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
         }
     } else if m.sleepy > 0.5 {
         smile(mut fb, c, gx - ex, gy, 6.0, 3.2, false, dark, 1.0)
-        smile(mut fb, c, gx + ex, gy, 6.0, 3.2, false, dark, 1.0)
+        if m.peek > 0.5 {
+            // one eye is open a little: its turn is about to come
+            lowered_eye(mut fb, c, gx + ex, gy, m)
+        } else { smile(mut fb, c, gx + ex, gy, 6.0, 3.2, false, dark, 1.0) }
     } else if m.happy > 0.5 {
         smile(mut fb, c, gx - ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
         smile(mut fb, c, gx + ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)

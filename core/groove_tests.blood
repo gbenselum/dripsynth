@@ -1,0 +1,280 @@
+/// Tests for the groove box: its patterns, its keys, and what you make yourself.
+namespace drip
+
+test "a tap on a key plays it, and another one stops it" { provide { std.Unsafe } { provide { Room } { with_panel(32, 0u64) } } }
+test "a pattern of yours is kept, renamed, shared and comes back" { provide { std.Unsafe } { provide { Room } { with_panel(33, 0u64) } } }
+test "wild hands do the groove box no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(34, seed) } } }
+test "a broken pattern file does no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(35, seed) } } }
+test "two drips share their patterns and lose nothing" { provide { std.Unsafe } { provide { Room } { with_panel(36, 0u64) } } }
+test "what you play is written into the pattern" { provide { std.Unsafe } { provide { Room } { with_panel(37, 0u64) } } }
+test "a beat from the drum machine lands on its key" { provide { std.Unsafe } { provide { Room } { with_panel(38, 0u64) } } }
+
+test "every pattern of the factory is whole and has its own name" {
+    for part in 0i32..3 {
+        for n in 0i32..factory_count(part) {
+            let t = no_riff(part)
+            factory_riff(part, n, mut t)
+            assert t.part == part && !empty_riff(t) && t.name.n > 0 && t.name.n <= RIFF_NAME
+            assert t.bars == 1 || t.bars == 2 || t.bars == 4
+            for i in 0..352 { assert t.data[i] < BIG.to_u32() }
+            // the bass and the chords know the chord of each half bar
+            if part == CHORDS { for i in 0..t.bars.to_u64() * 2 { assert t.roots[i] > 0 && t.roots[i] <= 48 } }
+            for m in 0i32..n {
+                let o = no_riff(part)
+                factory_riff(part, m, mut o)
+                assert o.name.n != t.name.n || !holds(o.name, t.name, 0, t.name.n)
+            }
+        }
+    }
+}
+
+fn bass_line(name: str, pitch: i32) -> Riff {
+    let t = no_riff(BASS)
+    t.bars = 2
+    t.name = words(name)
+    for i in 0..8 { t.data[i * 4] = note_bits(Note { pitch: pitch + i.to_i32(), level: 5, len: 3, late: 1 }) }
+    t
+}
+
+fn spot_middle(s: Place) -> (f32, f32) { (s.x + s.w * 0.5, s.y + s.h * 0.5) }
+
+fn tap_case(mut p: Panel, i: i32) {
+    let (x, y) = spot_middle(case_spot(i))
+    p.pointer(DOWN, x, y, 0.0, 0)
+    p.pointer(UP, x, y, 0.0, 0)
+}
+
+fn tap_sheet(mut p: Panel, i: i32) {
+    let (x, y) = spot_middle(p.sheet_spot(i))
+    p.pointer(DOWN, x, y, 0.0, 0)
+    p.pointer(UP, x, y, 0.0, 0)
+}
+
+fn groove_touch(mut p: Panel) {
+    assert !grooving(p.deep)
+    // in solo mode there are no such keys
+    tap_case(mut p, GP_KEY)
+    assert p.wants(BEAT) == 0
+    tap_case(mut p, GP_GROOVE)
+    assert grooving(p.deep) && p.params[P_PLAY] < 0.5
+    for key in 0i32..12 {
+        tap_case(mut p, GP_KEY + key)
+        assert p.wants(key / 4) == key % 4 + 1 && p.params[P_PLAY] >= 0.5
+    }
+    // the parts are free of each other, and the last one that stops ends the song
+    tap_case(mut p, GP_KEY + 3)
+    assert p.wants(BEAT) == 0 && p.wants(BASS) == 4 && p.params[P_PLAY] >= 0.5
+    tap_case(mut p, GP_KEY + 7)
+    tap_case(mut p, GP_KEY + 11)
+    assert p.wants(CHORDS) == 0 && p.params[P_PLAY] < 0.5
+    // a list opens over the case, and what you tap goes on the key
+    tap_case(mut p, GP_GROW + BASS)
+    assert p.band.sheet == BASS + 1
+    tap_sheet(mut p, GI_ITEM + 9)
+    assert choice(p.deep[G_WHAT + p.band.key.to_u64()], WHATS) == 10 && p.wants(BASS) > 0
+    tap_sheet(mut p, GI_CLOSE)
+    assert p.band.sheet == 0
+    // and it makes room for the big panels
+    p.open_riffs(BASS)
+    p.open_advanced(ADVANCED)
+    assert p.band.sheet == 0
+    p.shut_library()
+    tap_case(mut p, GP_SOLO)
+    assert !grooving(p.deep)
+}
+
+fn groove_keeps(mut p: Panel) {
+    p.groove_mode(true)
+    let t = bass_line("rubber", 60)
+    assert p.keep_riff(t) == 0 && p.keep_riff(bass_line("rubber", 50)) == 0 && p.band.count == 1
+    p.keep_riff(t)
+    p.write_key(5, t)
+    let back = no_riff(BASS)
+    read_key(p.deep, 5, mut back)
+    assert same_riff(back, t) && back.voice == t.voice
+    p.open_riffs(BASS)
+    p.band.key = 5
+    p.look_where()
+    assert p.chosen_own() == 0
+    // a new name goes to the key as well
+    tap_sheet(mut p, GI_NAME)
+    assert p.book.typing == 3
+    for i in 0..6 { p.sounds_type(8) }
+    for c in std.bytes.of_str("fig 2") { p.sounds_type(c.to_i32()) }
+    p.sounds_type(13)
+    assert p.own_on(5) == 0 && p.band.own[0].name.n == 5 && p.book.typing == 0
+    // to a friend and back
+    count_events(mut p, 0)
+    tap_sheet(mut p, GI_SHARE)
+    assert count_events(mut p, EV_SAVE) == 1
+    let file = kind_file(p, F_RIFF)
+    let book = book_now(p)
+    assert whole_file(file) && p.take_sounds(file) == 1 && p.band.count == 1
+    p.drop_riff(0)
+    assert p.band.count == 0
+    p.write_key(5, bass_line("other", 40))
+    assert p.take_sounds(file) == 1 && p.band.count == 1 && p.own_on(p.band.key) == 0
+    // one that only has the same name gets another
+    p.band.own[0].data[0] = 0u32
+    assert p.take_sounds(file) == 1 && p.band.count == 2 && !holds(p.band.own[1].name, words("fig 2"), 0, 5)
+    // the book has them too, next to your sounds
+    assert p.restore_book(book) == 0 && p.band.count == 1 && p.band.own[0].name.n == 5
+    // a sound leaves the band alone
+    let what = p.deep
+    p.set(P_PRESET, choice_value(40, SOUND_SLOTS))
+    wait_frames(mut p, 3)
+    for i in D_GROOVE..DEEP { assert p.deep[i] == what[i] }
+    // a full book says so
+    for i in 1i32..OWN_RIFFS {
+        let o = bass_line("n", 30 + i % 40)
+        o.name.number(i)
+        assert p.keep_riff(o) == i
+    }
+    assert p.keep_riff(bass_line("no room", 70)) == -1 && p.band.count == OWN_RIFFS
+    let full = book_now(p)
+    assert p.restore_book(full) == 0 && p.band.count == OWN_RIFFS
+}
+
+fn riffs_hold(p: Panel) {
+    for i in D_GROOVE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+    assert p.band.count >= 0 && p.band.count <= OWN_RIFFS
+    for i in 0..p.band.count.to_u64() {
+        let t = p.band.own[i]
+        assert t.part >= 0 && t.part < 3 && (t.bars == 1 || t.bars == 2 || t.bars == 4) && t.name.n <= RIFF_NAME
+        assert t.voice >= 0 && t.voice < 1024 && t.swing >= 0.0 && t.swing <= 1.0
+        for k in 0..352 { assert t.data[k] < BIG.to_u32() }
+    }
+}
+
+fn groove_dirt(mut p: Panel, seed: u64) {
+    p.groove_mode(true)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let tele = [0.0f32; 480]
+    for i in 0..400 {
+        // mostly on the trays and the sheet, sometimes anywhere
+        let low = next(mut s) % 3 == 0
+        let x = 40.0 + (next(mut s) % 1120).to_f32()
+        let y = if low { 488.0 + (next(mut s) % 61).to_f32() } else { 293.0 + (next(mut s) % 182).to_f32() }
+        if i % 11 == 0 { p.pointer(MOVE, x, next(mut s).to_f32() % 900.0, 0.0, 0) }
+        p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, 0)
+        if i % 5 == 0 { p.key((next(mut s) % 128).to_i32(), (next(mut s) % 2).to_i32()) }
+        if i % 9 == 0 { p.sounds_type((next(mut s) % 300).to_i32()) }
+        for k in T_BAND..480 { tele[k] = (next(mut s) % 200).to_f32() - 20.0 }
+        for k in 1..4 { tele[T_BAND + k] = (next(mut s) % 5).to_f32() }
+        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 4194304).to_f32() }
+        if p.groove_rec() > 0 { p.follow_take(tele) }
+        if i % 50 == 0 { p.blur() }
+        if drumming(p.deep) && i % 3 == 0 { p.keep_beat() }
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+    }
+    riffs_hold(p)
+}
+
+fn groove_broken(mut p: Panel, seed: u64) {
+    p.groove_mode(true)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    p.write_key(4, bass_line("one", 60))
+    p.band.key = 4
+    let good = kind_file(p, F_RIFF)
+    for n in 0..good.len() { assert !whole_file(good[0..n]) || n == 6 }
+    for turn in 0..300 {
+        let bad = good.clone()
+        for k in 0..1 + next(mut s) % 5 { bad[next(mut s) % good.len()] = (next(mut s) % 256).to_u8() }
+        let to = if turn % 3 == 0 { next(mut s) % good.len() } else { good.len() }
+        if turn % 2 == 0 { p.take_sounds(bad[0..to]) } else { p.restore_book(bad[0..to]) }
+        wait_frames(mut p, 1)
+    }
+    riffs_hold(p)
+}
+
+fn groove_shares(mut p: Panel) {
+    p.keep_riff(bass_line("a", 60))
+    p.keep_riff(bass_line("b", 61))
+    p.keep_riff(bass_line("c", 62))
+    let base = book_now(p)
+    // the other one drops b, changes c and adds d
+    p.drop_riff(1)
+    p.keep_riff(bass_line("c", 70))
+    p.keep_riff(bass_line("d", 63))
+    let theirs = book_now(p)
+    // and we add e
+    p.restore_book(base)
+    p.keep_riff(bass_line("e", 64))
+    assert p.band.count == 4
+    p.merge_book(base, theirs)
+    assert p.band.count == 4
+    assert riff_in(book_now(p), bass_line("a", 60)) && riff_in(book_now(p), bass_line("c", 70))
+    assert riff_in(book_now(p), bass_line("d", 63)) && riff_in(book_now(p), bass_line("e", 64))
+    let all = book_now(p)
+    p.merge_book(theirs, theirs)
+    assert same_bytes(all, book_now(p))
+}
+
+fn groove_records(mut p: Panel) {
+    p.groove_mode(true)
+    p.open_riffs(CHORDS)
+    let before = p.deep[G_WHAT + 8]
+    // nothing played leaves the key as the factory had it
+    tap_sheet(mut p, GI_MAKE)
+    assert p.groove_rec() == 9 && p.params[P_PLAY] >= 0.5
+    tap_sheet(mut p, GI_MAKE)
+    assert p.groove_rec() == 0 && p.deep[G_WHAT + 8] == before && p.band.count == 0
+    // one bar becomes two, and what is in it plays in both
+    tap_sheet(mut p, GI_MAKE)
+    let t = no_riff(CHORDS)
+    read_key(p.deep, 8, mut t)
+    for note in [48i32, 52, 55] { write_note(mut t, 4, Note { pitch: note, level: 5, len: 4, late: 0 }) }
+    p.write_key(8, t)
+    let was = t.bars
+    p.longer_take()
+    read_key(p.deep, 8, mut t)
+    assert t.bars == was * 2 && t.data[4 * CHORD_VOICES] == t.data[(4 + was.to_u64() * 16) * CHORD_VOICES] && t.data[4 * CHORD_VOICES] != 0u32
+    // the bass will know that this is c major
+    assert t.roots[0] == root_code(0, true, false)
+    tap_sheet(mut p, GI_MAKE)
+    assert p.band.count == 1 && p.own_on(8) == 0 && p.groove_rec() == 0
+}
+
+fn groove_beat(mut p: Panel) {
+    p.groove_mode(true)
+    p.open_riffs(BEAT)
+    p.band.key = 2
+    tap_sheet(mut p, GI_MAKE)
+    assert drumming(p.deep) && p.band.making == 3
+    p.put(cell_id(p.part().to_u64(), 7, 5), Cell { level: 7, again: 1, luck: 0, nudge: 1 }.value())
+    p.pointer(DOWN, KEEP_X + 20.0, KEEP_Y + 10.0, 0.0, 0)
+    p.pointer(UP, KEEP_X + 20.0, KEEP_Y + 10.0, 0.0, 0)
+    assert grooving(p.deep) && p.band.making == 0 && p.band.count == 1 && p.own_on(2) == 0
+    let k = riff_cell(p.band.own[0], 7, 5)
+    assert k.level == 7 && k.again == 1
+}
+
+fn kind_file(p: Panel, kind: i32) -> Vec<u8> {
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(kind, mut none).to_u64())
+    p.sounds_file(kind, mut file)
+    file
+}
+
+test "what you play right after pressing record is kept, also in the middle of a bar" { provide { std.Unsafe } { provide { Hall } { with_engine(2) } } }
+
+fn take_from_the_start(mut e: Engine) {
+    e.go_deep(G_MODE.to_i32(), 1.0)
+    e.go_deep(G_ON.to_i32(), 1.0 / 4.0)
+    e.set(P_PLAY.to_i32(), 1.0)
+    // about three beats at the tempo it starts with
+    let guard = 0i32
+    while e.beat < 5.5 && guard < 2000 { loudest(mut e, 1); guard += 1 }
+    assert e.band.at[0] == 1 && e.band.at[1] == 0
+    e.go_deep(G_ON.to_i32() + 1, 1.0 / 4.0)
+    e.go_deep(G_REC.to_i32(), 5.0 / 12.0)
+    while e.beat < 7.9 && guard < 4000 { loudest(mut e, 1); guard += 1 }
+    assert e.band.at[1] == 1 && e.band.count == 0
+    e.note_on(48, 0.8)
+    while e.beat < 10.0 && guard < 6000 { loudest(mut e, 1); guard += 1 }
+    e.note_off(48)
+    assert e.band.count == 1 && e.band.played[0] % 128 == 48
+    // it stands where it was played, counted from the start of that bar
+    assert e.band.played[0] / 128 / 8 / 64 == 8
+}

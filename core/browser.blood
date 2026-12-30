@@ -80,6 +80,7 @@ fn Panel.find(mut p: Panel) {
 
 fn Panel.open_library(mut p: Panel) {
     p.stop_learning()
+    p.shut_riffs()
     p.open = 1
     p.over = 0
     p.hand = 0

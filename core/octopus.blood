@@ -1,0 +1,128 @@
+/// The fourth one of the band: an octopus, who has an arm for every note of a chord.
+namespace drip
+
+@derive(Copy)
+struct Skinny { light: Rgb, dark: Rgb, pale: Rgb }
+
+const TENTACLES: [Skinny; 5] = [
+    Skinny { light: Rgb { r: 255.0, g: 150.0, b: 176.0 }, dark: Rgb { r: 176.0, g: 48.0, b: 104.0 }, pale: Rgb { r: 255.0, g: 222.0, b: 226.0 } },
+    Skinny { light: Rgb { r: 66.0, g: 66.0, b: 66.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, pale: Rgb { r: 12.0, g: 12.0, b: 12.0 } },
+    Skinny { light: Rgb { r: 226.0, g: 138.0, b: 160.0 }, dark: Rgb { r: 122.0, g: 42.0, b: 84.0 }, pale: Rgb { r: 246.0, g: 216.0, b: 214.0 } },
+    Skinny { light: Rgb { r: 214.0, g: 172.0, b: 250.0 }, dark: Rgb { r: 104.0, g: 58.0, b: 156.0 }, pale: Rgb { r: 246.0, g: 230.0, b: 255.0 } },
+    Skinny { light: Rgb { r: 224.0, g: 146.0, b: 122.0 }, dark: Rgb { r: 122.0, g: 50.0, b: 52.0 }, pale: Rgb { r: 250.0, g: 226.0, b: 204.0 } },
+]
+
+/// One arm: from the skirt out to a knee, and up to a tip that curls. It gets thinner on its way.
+fn arm_distance(px: f32, py: f32, a: [f32; 8], thick: f32) -> f32 {
+    let one = tapered(px, py, a[0], a[1], a[2], a[3], thick, thick * 0.8)
+    let two = tapered(px, py, a[2], a[3], a[4], a[5], thick * 0.8, thick * 0.6)
+    let tip = tapered(px, py, a[4], a[5], a[6], a[7], thick * 0.6, thick * 0.4)
+    melt(melt(one, two, 6.0), tip, 4.0)
+}
+
+fn tapered(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    let t = unit(((px - ax) * dx + (py - ay) * dy) / std.f32.max(dx * dx + dy * dy, 0.01))
+    length(px - ax - dx * t, py - ay - dy * t) - (ra + (rb - ra) * t)
+}
+
+/// `arms` is how far each of the four upper arms is up: left outer, left inner, right inner, right
+/// outer.
+pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let hide = TENTACLES[std.num.clamp(c.skin, 0, 4).to_u64()]
+    let s = c.s
+    let x = MASCOT_X
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 40.0 * (1.0 - sy) - 8.0
+    let sway = m.lean * 0.25
+
+    ellipse(mut fb, c, x, floor + 3.0, 60.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.5), 0.18 + m.mouth * 0.24)
+
+    // the arms behind: these play. Each lifts a light for the note it holds
+    for i in 0..4 {
+        let way = if i < 2 { -1.0 } else { 1.0 }
+        let outer = i == 0 || i == 3
+        let up = arms[i]
+        let wave = sin_turn(m.time * 0.33 + i.to_f32() * 0.27) * 2.6
+        let reach = if outer { 64.0 } else { 54.0 }
+        let kx = x + way * (reach - up * 4.0) * sx
+        let ky = cy + (if outer { 40.0 } else { 22.0 }) - up * 14.0 + wave
+        let ex = x + way * (reach + 12.0 + up * 3.0) * sx + sway
+        let ey = ky - (if outer { 4.0 } else { 10.0 }) - up * (if outer { 24.0 } else { 34.0 }) + wave
+        let a = [x + way * 28.0 * sx, cy + 26.0, kx, ky, ex, ey, ex - way * (8.0 - up * 3.0), ey - 8.0 - up * 3.0]
+        paint(mut fb, c, x + (if way < 0.0 { -96.0 } else { 6.0 }), cy - 62.0, x + (if way < 0.0 { -6.0 } else { 96.0 }), floor + 4.0) { px, py =>
+            let d = arm_distance(px, py, a, 9.4)
+            if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 11.0 + 0.16 - (py - cy) * 0.004)), cover(d, s)) }
+        }
+        if up > 0.04 {
+            let col = if i % 2 == 0 { z.warm } else { z.cool }
+            glow(mut fb, c, a[6], a[7] - 8.0, 22.0, col, 0.7 * up)
+            fill_circle(mut fb, c, a[6], a[7] - 8.0, 2.0 + up * 3.6, mix(col, z.light, 0.45), unit(up * 2.0))
+        }
+    }
+
+    // one big soft head that runs out into a skirt
+    paint(mut fb, c, x - 74.0, cy - 66.0, x + 74.0, cy + 64.0) { px, py =>
+        let lx = (px - x) / sx
+        let ly = (py - cy) / sy
+        let lean = m.lean * unit(-ly / 60.0) * 0.3
+        let head = (length((lx - lean) / 50.0, (ly + 9.0) / 48.0) - 1.0) * 48.0
+        let skirt = (length(lx / 44.0, (ly - 30.0) / 22.0) - 1.0) * 22.0
+        let d = melt(head, skirt, 14.0)
+        if d > 2.0 { (hide.light, 0.0) } else {
+            let deep = unit(-d / 26.0)
+            let light = unit(0.58 - lx * 0.0055 - ly * 0.0085)
+            let o = mix(hide.dark, hide.light, unit(deep * 0.66 + light * 0.62))
+            let shine = unit(1.0 - length((lx - lean + 20.0) / 17.0, (ly + 40.0) / 8.0))
+            o = mix(o, rgb(255.0, 255.0, 255.0), shine * 0.36)
+            // three freckles on the brow
+            let f = std.f32.min(length(lx - lean - 24.0, ly + 38.0) - 4.4, std.f32.min(length(lx - lean - 33.0, ly + 28.0) - 2.8, length(lx - lean - 15.0, ly + 45.0) - 2.4))
+            o = mix(o, hide.dark, cover(f, s) * 0.34)
+            (o, cover(d, s))
+        }
+    }
+
+    // the arms in front lie on the floor, with a row of pale cups
+    for i in 0..4 {
+        let k = i.to_f32() - 1.5
+        let way = if k < 0.0 { -1.0 } else { 1.0 }
+        let far = k.abs() > 1.0
+        let curl = sin_turn(m.time * 0.21 + i.to_f32() * 0.19) * 1.6 + m.tap * 3.0
+        let bx = x + k * 19.0 * sx
+        let by = cy + 36.0
+        let kx = x + way * (if far { 45.0 } else { 15.0 }) * sx
+        let ky = floor - 6.0
+        let ex = x + way * (if far { 63.0 } else { 28.0 }) * sx
+        let ey = floor - 7.0 - curl
+        let a = [bx, by, kx, ky, ex, ey, ex + way * 1.0, ey - 9.0]
+        paint(mut fb, c, x - 90.0, by - 14.0, x + 90.0, floor + 5.0) { px, py =>
+            let d = arm_distance(px, py, a, 11.0)
+            if d > 2.0 { (hide.light, 0.0) } else {
+                let o = mix(hide.dark, hide.light, unit(-d / 11.0 + 0.3 - (py - by) * 0.006))
+                (o, cover(d, s) * unit((py - by + 14.0) / 12.0))
+            }
+        }
+        if far { for j in 0..3 {
+            let t = j.to_f32() / 2.6
+            fill_circle(mut fb, c, kx + (ex - kx) * t - way * 3.0, ky + (ey - ky) * t + 2.4, 2.5 - t * 0.8, hide.pale, 0.85)
+        } }
+    }
+
+    draw_headphones(mut fb, c, x, cy - 10.0, sx * 0.96, sy * 0.95, m)
+    draw_face(mut fb, c, x, cy - 6.0, sx * 1.18, m)
+    draw_phone(mut fb, c, x - 36.0, cy + 36.0, m, hide.light, hide.dark)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 32.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 54.0 - k * 42.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}

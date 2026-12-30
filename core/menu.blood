@@ -121,7 +121,7 @@ fn Panel.draw_menu(p: Panel, mut fb: [u32], c: Canvas) {
 
 /// The mood of a character that stands in a picture.
 fn Panel.still(p: Panel, awake: bool) -> Mood {
-    Mood { morph: p.params[P_MORPH], lean: 0.0, squash: 0.0, hop: 0.0, look_x: 0.0, look_y: 0.0, eyes: 1.0, mouth: 0.0, poked: 0.0, happy: if awake { 1.0 } else { 0.0 }, sleepy: 0.0, time: 0.0, tap: 0.0, phone: 0.0, dialed: 0.0 }
+    Mood { morph: p.params[P_MORPH], lean: 0.0, squash: 0.0, hop: 0.0, look_x: 0.0, look_y: 0.0, eyes: 1.0, mouth: 0.0, poked: 0.0, happy: if awake { 1.0 } else { 0.0 }, sleepy: 0.0, time: 0.0, tap: 0.0, phone: 0.0, dialed: 0.0, peek: 0.0 }
 }
 
 /// The skins, each as a small picture of the panel you have now. They come after the crystals of the
@@ -129,7 +129,7 @@ fn Panel.still(p: Panel, awake: bool) -> Mood {
 fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
     let z = if c.skin == DX { skin(DX).panel } else { skin(c.skin).screen }
     let here = p.face()
-    let quiet: [f32; 448] = [0.0; 448]
+    let quiet: [f32; 480] = [0.0; 480]
     for i in 0i32..SKIN_COUNT {
         let x = coat_x(i)
         let on = i == p.skin
@@ -141,6 +141,7 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
         if to.x0 >= to.x1 || to.y0 >= to.y1 { continue }
         to.skin = i
         to.solo = here == FACE_MONO
+        to.groove = c.groove && here != FACE_DRUMS
         if here == FACE_DRUMS {
             draw_drum_body(mut fb, to)
             for n in 0..PI_TITLE {

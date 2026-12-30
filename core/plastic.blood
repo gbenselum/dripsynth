@@ -14,7 +14,7 @@ fn plastic_case(mut fb: [u32], c: Canvas) {
     fill_box(mut fb, c, SCREEN_X - 1.5, SCREEN_Y - 1.0, SCREEN_W + 3.0, SCREEN_H + 4.0, 15.5, rgb(255.0, 255.0, 255.0), 1.0)
     fill_box(mut fb, c, SCREEN_X - 1.5, SCREEN_Y - 2.0, SCREEN_W + 3.0, SCREEN_H + 3.0, 15.5, rgb(176.0, 181.0, 182.0), 1.0)
     draw_glass(mut fb, c)
-    name_words(mut fb, c, z.ink, z.deep)
+    name_words(mut fb, c, z.ink)
 
     // the speaker: a round one, so the rows are shorter at the ends
     for gy in 0..6 {
@@ -48,12 +48,12 @@ fn plastic_case(mut fb: [u32], c: Canvas) {
     cutoff_word(mut fb, c, 125.0, z.ink)
 
     // the keys lie in two shallow trays
-    fill_box(mut fb, c, 367.0, 481.0, 774.0, 73.0, 13.0, bed, 1.0)
+    if !c.groove { fill_box(mut fb, c, 367.0, 481.0, 774.0, 73.0, 13.0, bed, 1.0) }
     fill_box(mut fb, c, 171.0, 557.0, 970.0, 141.0, 13.0, bed, 1.0)
     line(mut fb, c, 64.0, 557.0, 158.0, 557.0, 1.0, line_col, 1.0)
 
     for i in 0..WIDGETS {
-        let w = widget(i, PLASTIC, c.solo)
+        let w = c.thing(i, PLASTIC)
         let cx = w.x + w.w * 0.5
         let cy = w.y + w.h * 0.5
         match w.kind {

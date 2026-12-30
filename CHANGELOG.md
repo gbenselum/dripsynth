@@ -1,5 +1,11 @@
 # What changed
 
+## 1.4.0
+
+- A groove box: press **groove** on the case. Twelve keys start and stop beats, bass lines and chords while you play on top, and the bunny, the whale, the drop and a new octopus all play on the screen
+- 108 patterns, 36 for each player, and the bass follows the chords
+- Record your own bass lines and chords, or make a beat in the drum machine. They are kept with your sounds, and you can share each one as a file
+
 ## 1.3.0
 
 - A new bank, **wave 88**: 100 sounds made of layered waves, from house piano and club organ to glassy pads and choirs. That makes 754. The first four sliders of **velvet** set the layers

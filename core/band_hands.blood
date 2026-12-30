@@ -1,0 +1,756 @@
+/// Hands on the groove box: the switch on the case, the twelve pattern keys, and the panel with
+/// everything that can lie on one.
+namespace drip
+
+/// How many patterns of your own the book holds.
+pub const OWN_RIFFS: i32 = 64
+
+/// All that the panel keeps for the groove box.
+@repr(C)
+pub struct BandPage {
+    /// The piece of the case that the pointer is over, and the one it holds.
+    hot: i32,
+    held: i32,
+    press: [f32; 17],
+    hover: [f32; 17],
+    seen: [u32; 17],
+    /// The keys that play again after a stop.
+    resume: [i32; 3],
+    /// The part whose panel is open, counting from 1, and the key it fills, from 0.
+    sheet: i32,
+    key: i32,
+    /// 1 while the panel shows your own patterns, and the first row of them in sight.
+    yours: i32,
+    first: i32,
+    over: i32,
+    hand: i32,
+    from_x: f32,
+    from_value: f32,
+    stale: i32,
+    /// The step the panel shows, and the notes it wrote down so far.
+    step: i32,
+    heard: i32,
+    /// When a press on remove stops counting, and how long a word about what happened stays.
+    sure_until: f32,
+    note: i32,
+    note_until: f32,
+    /// The key that the drum machine makes a beat for, counting from 1.
+    making: i32,
+    /// Your own patterns.
+    own: [Riff; 64],
+    count: i32,
+    name: Label,
+    name_of: i32,
+    // the four on the screen
+    crew: [Player; 4],
+}
+
+/// How one of the four stands.
+@repr(C)
+@derive(Copy)
+pub struct Player {
+    squash: f32,
+    squash_v: f32,
+    lean: f32,
+    lean_v: f32,
+    /// How wide awake it is.
+    awake: f32,
+    /// What moves with its beat: the sticks, the tail, the arms.
+    limbs: [f32; 4],
+    hand: u64,
+    was: f32,
+    /// How far its phone is out.
+    phone: f32,
+}
+
+// ---- where things are
+
+@derive(Copy)
+struct Place { x: f32, y: f32, w: f32, h: f32 }
+
+const NO_SPOT: Place = Place { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+fn Place.has(s: Place, x: f32, y: f32) -> bool { s.w > 0.0 && x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h }
+
+fn at_spot(x: f32, y: f32, w: f32, h: f32) -> Place { Place { x, y, w, h } }
+
+// the pieces on the case: the two sides of the switch, twelve keys, and what opens each panel
+const GP_SOLO: i32 = 0
+const GP_GROOVE: i32 = 1
+const GP_KEY: i32 = 2
+const GP_GROW: i32 = 14
+const GP_COUNT: i32 = 17
+
+const TRAY_X: f32 = 204.0
+const TRAY_Y: f32 = 488.0
+const TRAY_W: f32 = 304.0
+const TRAY_H: f32 = 61.0
+const TRAY_STEP: f32 = 314.0
+
+fn tray_x(part: i32) -> f32 { TRAY_X + part.to_f32() * TRAY_STEP }
+
+fn case_spot(i: i32) -> Place {
+    if i < GP_KEY { return at_spot(734.0 + i.to_f32() * 84.0, 68.0, 84.0, 26.0) }
+    if i < GP_GROW {
+        let k = i - GP_KEY
+        return at_spot(tray_x(k / 4) + 5.0 + (k % 4).to_f32() * 66.0, TRAY_Y + 5.0, 62.0, TRAY_H - 11.0)
+    }
+    at_spot(tray_x(i - GP_GROW) + 269.0, TRAY_Y + 5.0, 30.0, TRAY_H - 11.0)
+}
+
+fn case_spot_at(x: f32, y: f32, on: bool) -> i32 {
+    for i in 0i32..(if on { GP_COUNT } else { GP_KEY }) { if case_spot(i).has(x, y) { return i } }
+    -1
+}
+
+// the panel over the middle of the case
+const GS_X: f32 = 48.0
+const GS_Y: f32 = 293.0
+const GS_W: f32 = 1104.0
+const GS_H: f32 = 182.0
+const GI_COLUMNS: i32 = 8
+const GI_ROWS: i32 = 5
+
+const GI_CLOSE: i32 = 1
+const GI_LESS: i32 = 2
+const GI_MORE: i32 = 3
+const GI_LOUD: i32 = 4
+const GI_DOWN: i32 = 5
+const GI_UP: i32 = 6
+const GI_BUILT: i32 = 7
+const GI_YOURS: i32 = 8
+const GI_MAKE: i32 = 9
+const GI_NAME: i32 = 10
+const GI_SHARE: i32 = 11
+const GI_DROP: i32 = 12
+const GI_OPEN: i32 = 13
+const GI_BARS: i32 = 14
+const GI_WIPE: i32 = 15
+const GI_ITEM: i32 = 20
+const GI_COUNT: i32 = 60
+
+fn Panel.groove_rec(p: Panel) -> i32 { choice(p.deep[G_REC], 13) }
+
+fn Panel.list_rows(p: Panel) -> i32 { if p.band.yours == 1 { GI_ROWS - 1 } else { GI_ROWS } }
+
+/// Your own patterns for one part, by place in its list, or -1.
+fn Panel.own_at(p: Panel, part: i32, n: i32) -> i32 {
+    let k = 0i32
+    for i in 0i32..p.band.count {
+        if p.band.own[i.to_u64()].part != part { continue }
+        if k == n { return i }
+        k += 1
+    }
+    -1
+}
+
+fn Panel.own_count(p: Panel, part: i32) -> i32 {
+    let k = 0i32
+    for i in 0..p.band.count.to_u64() { if p.band.own[i].part == part { k += 1 } }
+    k
+}
+
+/// What a place in the list stands for: a pattern of the factory, or one of your own. -1 is none.
+fn Panel.item(p: Panel, i: i32) -> i32 {
+    let part = p.band.sheet - 1
+    let n = i + p.band.first * GI_COLUMNS
+    if i >= p.list_rows() * GI_COLUMNS { return -1 }
+    if p.band.yours == 1 { p.own_at(part, n) } else if n < factory_count(part) { n } else { -1 }
+}
+
+fn Panel.sheet_spot(p: Panel, i: i32) -> Place {
+    let part = p.band.sheet - 1
+    let rec = p.groove_rec() > 0
+    let y = GS_Y + 9.0
+    let foot = GS_Y + 151.0
+    match i {
+        GI_CLOSE => return if rec { NO_SPOT } else { at_spot(1108.0, y - 2.0, 34.0, 28.0) }
+        GI_MAKE => return if rec { at_spot(1038.0, y, 98.0, 24.0) } else { at_spot(990.0, y, 112.0, 24.0) }
+        GI_BARS => return if rec { at_spot(836.0, y, 94.0, 24.0) } else { NO_SPOT }
+        GI_WIPE => return if rec { at_spot(938.0, y, 92.0, 24.0) } else { NO_SPOT }
+        _ => {}
+    }
+    if rec { return NO_SPOT }
+    if i >= GI_ITEM {
+        let k = i - GI_ITEM
+        if k >= GI_COLUMNS * GI_ROWS || p.item(k) < 0 { return NO_SPOT }
+        return at_spot(62.0 + (k % GI_COLUMNS).to_f32() * 134.9, GS_Y + 39.0 + (k / GI_COLUMNS).to_f32() * 27.8, 130.0, 24.4)
+    }
+    let own = p.chosen_own() >= 0 && p.band.yours == 1
+    match i {
+        GI_LESS => at_spot(250.0, y, 24.0, 24.0)
+        GI_MORE => at_spot(418.0, y, 24.0, 24.0)
+        GI_LOUD => at_spot(486.0, y, 112.0, 24.0)
+        GI_DOWN => if part == BEAT { NO_SPOT } else { at_spot(622.0, y, 24.0, 24.0) }
+        GI_UP => if part == BEAT { NO_SPOT } else { at_spot(714.0, y, 24.0, 24.0) }
+        GI_BUILT => at_spot(790.0, y, 84.0, 24.0)
+        GI_YOURS => at_spot(876.0, y, 84.0, 24.0)
+        GI_NAME => if own { at_spot(62.0, foot, 264.8, 24.0) } else { NO_SPOT }
+        GI_SHARE => if own { at_spot(331.8, foot, 130.0, 24.0) } else { NO_SPOT }
+        GI_DROP => if own { at_spot(466.7, foot, 130.0, 24.0) } else { NO_SPOT }
+        GI_OPEN => if p.band.yours == 1 { at_spot(1006.3, foot, 130.0, 24.0) } else { NO_SPOT }
+        _ => NO_SPOT
+    }
+}
+
+fn Panel.sheet_at(p: Panel, x: f32, y: f32) -> i32 {
+    for i in 1i32..GI_COUNT { if p.sheet_spot(i).has(x, y) { return i } }
+    0
+}
+
+// ---- the keys
+
+/// The key of a part that should play, from 1, or 0.
+fn Panel.wants(p: Panel, part: i32) -> i32 { choice(p.deep[G_ON + part.to_u64()], 5) }
+
+/// Moves something you play with. There is no use in undoing that.
+fn Panel.play_put(mut p: Panel, id: u64, value: f32) {
+    let v = std.f32.clamp(value, 0.0, 1.0)
+    if p.deep[id] == v { return }
+    p.follow(74 + id, v)
+    p.deep[id] = v
+    p.band.stale = 1
+    p.send(EV_DEEP, id.to_i32(), v)
+}
+
+fn Panel.run_clock(mut p: Panel, on: bool) {
+    let v = if on { 1.0 } else { 0.0 }
+    if p.params[P_PLAY] == v { return }
+    p.set(P_PLAY, v)
+    p.focus = -1
+}
+
+/// Starts a key, switches to it, or stops it when it plays.
+fn Panel.tap_riff(mut p: Panel, key: i32) {
+    let part = key / 4
+    let n = key % 4 + 1
+    p.start_riff(key, p.wants(part) != n)
+}
+
+fn Panel.start_riff(mut p: Panel, key: i32, on: bool) {
+    let part = key / 4
+    p.awake_at = p.time
+    p.play_put(G_ON + part.to_u64(), if on { choice_value(key % 4 + 1, 5) } else { 0.0 })
+    let any = false
+    for i in 0i32..3 { if p.wants(i) > 0 { any = true } }
+    if !any { p.band.resume = [0; 3] }
+    if !any { p.band.resume[part.to_u64()] = key % 4 + 1 }
+    p.run_clock(any)
+}
+
+/// The play button of the groove box: everything stops, or goes on with what played last.
+fn Panel.groove_play(mut p: Panel) {
+    let any = false
+    for i in 0i32..3 { if p.wants(i) > 0 { any = true } }
+    if any && p.params[P_PLAY] >= 0.5 {
+        if p.groove_rec() > 0 { p.end_take() }
+        for i in 0i32..3 {
+            p.band.resume[i.to_u64()] = p.wants(i)
+            p.play_put(G_ON + i.to_u64(), 0.0)
+        }
+        p.run_clock(false)
+        return
+    }
+    if !any {
+        let last = p.band.resume
+        if last[0] + last[1] + last[2] == 0 { last = [1; 3] }
+        for i in 0..3 { p.play_put(G_ON + i, choice_value(last[i], 5)) }
+    }
+    p.awake_at = p.time
+    p.run_clock(true)
+}
+
+/// From the synthesizer to the groove box, or back.
+fn Panel.groove_mode(mut p: Panel, on: bool) {
+    if grooving(p.deep) == on { return }
+    if p.groove_rec() > 0 { p.end_take() }
+    p.run_clock(false)
+    for i in 0i32..3 {
+        if !on && p.wants(i) > 0 { p.band.resume[i.to_u64()] = p.wants(i) }
+        p.play_put(G_ON + i.to_u64(), 0.0)
+    }
+    p.play_put(G_MODE, if on { 1.0 } else { 0.0 })
+    p.regroup()
+}
+
+/// The case looks different now.
+fn Panel.regroup(mut p: Panel) {
+    p.change_face()
+    p.band.sheet = 0
+    p.band.hot = -1
+    p.band.held = -1
+    p.worn = 0
+}
+
+// ---- the panel
+
+fn Panel.open_riffs(mut p: Panel, part: i32) {
+    if p.open > 0 { p.shut_library() }
+    let on = p.wants(part)
+    if p.band.sheet == 0 { p.worn = 0 }
+    p.band.sheet = part + 1
+    p.band.key = part * 4 + std.num.max(on - 1, 0)
+    p.look_where()
+}
+
+fn Panel.shut_riffs(mut p: Panel) {
+    if p.band.sheet == 0 { return }
+    if p.groove_rec() > 0 { p.end_take() }
+    p.stop_typing()
+    p.band.sheet = 0
+    p.band.over = 0
+    p.band.hand = 0
+    p.worn = 0
+}
+
+/// Shows the side of the list that what lies on the key comes from.
+fn Panel.look_where(mut p: Panel) {
+    p.band.stale = 1
+    p.band.first = 0
+    p.band.sure_until = 0.0
+    p.stop_typing()
+    let mine = p.chosen_own()
+    p.band.yours = if mine >= 0 { 1 } else { 0 }
+    if mine < 0 { return }
+    let t = p.band.own[mine.to_u64()]
+    p.band.name = t.name
+    p.band.name_of = mine + 1
+    let place = 0i32
+    for i in 0i32..mine { if p.band.own[i.to_u64()].part == t.part { place += 1 } }
+    p.band.first = std.num.max(place / GI_COLUMNS - (GI_ROWS - 2), 0)
+}
+
+pub fn same_riff(a: Riff, b: Riff) -> bool {
+    if a.part != b.part || a.bars != b.bars || a.name.n != b.name.n || !holds(a.name, b.name, 0, b.name.n) { return false }
+    for i in 0..352 { if a.data[i] != b.data[i] { return false } }
+    true
+}
+
+/// Which of your own patterns lies on a key, or -1.
+fn Panel.own_on(p: Panel, key: i32) -> i32 {
+    if choice(p.deep[G_WHAT + key.to_u64()], WHATS) > 0 { return -1 }
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    for i in 0..p.band.count.to_u64() { if same_riff(p.band.own[i], t) { return i.to_i32() } }
+    -1
+}
+
+fn Panel.chosen_own(p: Panel) -> i32 { p.own_on(p.band.key) }
+
+/// Puts something from the list on the key, and plays it.
+fn Panel.fill_key(mut p: Panel, n: i32) {
+    let key = p.band.key
+    if p.band.yours == 1 {
+        let t = p.band.own[n.to_u64()]
+        p.write_key(key, t)
+        p.band.name = t.name
+        p.band.name_of = n + 1
+    } else { p.put(G_WHAT + key.to_u64(), choice_value(n + 1, WHATS)) }
+    p.put(G_VOICE + key.to_u64(), 0.0)
+    p.start_riff(key, true)
+    p.band.stale = 1
+}
+
+/// The sounds that suit a part, by family.
+const PART_FAMILIES: [str; 3] = ["", "a", "cdefgi"]
+
+/// Another kit, or another sound of the kind that suits the part.
+fn Panel.next_voice(mut p: Panel, by: i32) {
+    let key = p.band.key
+    let part = key / 4
+    let t = no_riff(part)
+    read_key(p.deep, key, mut t)
+    let to = t.voice
+    if part == BEAT { to = (std.num.clamp(t.voice, 1, KIT_COUNT) - 1 + by + KIT_COUNT) % KIT_COUNT + 1 } else {
+        for i in 0..PRESET_COUNT {
+            to = (to + by + PRESET_COUNT) % PRESET_COUNT
+            let f = PART_FAMILIES[part.to_u64()]
+            let suits = false
+            for j in 0..f.len() { if sound_family(to) == f.byte(j).to_i32() - 97 { suits = true } }
+            if suits { break }
+        }
+    }
+    p.put(G_VOICE + key.to_u64(), choice_value(to + 1, 1025))
+    p.band.stale = 1
+}
+
+/// 1 once something was used up here.
+fn Panel.groove_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) -> bool {
+    if p.held >= 0 { return false }
+    let on = grooving(p.deep)
+    let b = p.band.held
+    if on && p.band.sheet > 0 && b < 0 && (p.band.hand > 0 || within(x, y, GS_X, GS_Y, GS_W, GS_H)) {
+        p.hot = -1
+        p.band.hot = -1
+        p.sheet_pointer(kind, x, y, delta)
+        return true
+    }
+    if p.band.over != 0 {
+        p.band.over = 0
+        p.band.stale = 1
+    }
+    if on && p.open == 0 && b < 0 && (kind == DOWN || kind == DOUBLE) {
+        let who = crew_at(x, y)
+        if who >= 0 && who < 3 {
+            p.band.held = GP_COUNT
+            p.tap_crew(who)
+            return true
+        }
+    }
+    let at = case_spot_at(x, y, on)
+    if b < 0 { p.band.hot = at }
+    if (kind == DOWN || kind == DOUBLE) && at >= 0 {
+        p.band.held = at
+        if at < GP_KEY { p.groove_mode(at == GP_GROOVE) } else if at >= GP_GROW {
+            if p.band.sheet == at - GP_GROW + 1 { p.shut_riffs() } else if p.groove_rec() == 0 { p.open_riffs(at - GP_GROW) }
+        } else { p.press_riff(at - GP_KEY) }
+        if at < GP_KEY { p.band.held = at }
+    } else if kind == UP { p.band.held = -1 }
+    if at >= 0 || b >= 0 {
+        p.hot = -1
+        return true
+    }
+    false
+}
+
+/// A key does the same whether you tap it on the case or on the computer.
+fn Panel.press_riff(mut p: Panel, key: i32) {
+    if p.groove_rec() > 0 && (p.groove_rec() - 1) / 4 == key / 4 { return }
+    if p.band.sheet == 0 || p.groove_rec() > 0 { return p.tap_riff(key) }
+    // with the panel open you pick the key to fill, and hear it
+    if p.band.key == key && p.wants(key / 4) == key % 4 + 1 { return p.tap_riff(key) }
+    p.band.sheet = key / 4 + 1
+    p.band.key = key
+    p.look_where()
+    p.start_riff(key, true)
+}
+
+fn Panel.sheet_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
+    if p.band.hand == GI_LOUD && kind == MOVE {
+        return p.play_put(G_LOUD + (p.band.sheet - 1).to_u64(), p.band.from_value + (x - p.band.from_x) / 92.0)
+    }
+    let at = p.sheet_at(x, y)
+    if at != p.band.over {
+        p.band.over = at
+        p.band.stale = 1
+    }
+    if kind == UP {
+        if p.band.hand == GI_LOUD { p.send(EV_DEEP_END, G_LOUD.to_i32() + p.band.sheet - 1, 0.0) }
+        p.band.hand = 0
+        return
+    }
+    if kind == WHEEL {
+        if p.band.yours == 1 && p.groove_rec() == 0 && delta != 0.0 {
+            let rows = (p.own_count(p.band.sheet - 1) + GI_COLUMNS - 1) / GI_COLUMNS
+            p.band.first = std.num.clamp(p.band.first + (if delta > 0.0 { -1 } else { 1 }), 0, std.num.max(rows - GI_ROWS + 1, 0))
+            p.band.stale = 1
+        }
+        return
+    }
+    if kind != DOWN && kind != DOUBLE { return }
+    p.band.hand = std.num.max(at, 1)
+    p.band.stale = 1
+    if at != GI_NAME { p.stop_typing() }
+    let part = p.band.sheet - 1
+    let tune = choice(p.deep[G_TUNE], 25)
+    match at {
+        GI_CLOSE => p.shut_riffs()
+        GI_LESS => p.next_voice(-1)
+        GI_MORE => p.next_voice(1)
+        GI_LOUD => {
+            let s = p.sheet_spot(GI_LOUD)
+            p.send(EV_DEEP_BEGIN, G_LOUD.to_i32() + part, 0.0)
+            p.play_put(G_LOUD + part.to_u64(), if kind == DOUBLE { 0.7 } else { (x - s.x - 10.0) / 92.0 })
+            p.band.from_x = x
+            p.band.from_value = p.deep[G_LOUD + part.to_u64()]
+        }
+        GI_DOWN => p.play_put(G_TUNE, choice_value(std.num.max(tune - 1, 0), 25))
+        GI_UP => p.play_put(G_TUNE, choice_value(std.num.min(tune + 1, 24), 25))
+        GI_BUILT => {
+            p.band.yours = 0
+            p.band.first = 0
+        }
+        GI_YOURS => {
+            p.band.yours = 1
+            p.band.first = 0
+        }
+        GI_MAKE => { if p.groove_rec() > 0 { p.end_take() } else if part == BEAT { p.make_beat() } else { p.begin_take() } }
+        GI_BARS => p.longer_take()
+        GI_WIPE => p.wipe_take()
+        GI_NAME => {
+            p.band.name_of = p.chosen_own() + 1
+            p.band.name = p.band.own[(p.band.name_of - 1).to_u64()].name
+            p.book.typing = 3
+        }
+        GI_SHARE => p.send(EV_SAVE, F_RIFF, 0.0)
+        GI_DROP => {
+            if p.time < p.band.sure_until { p.drop_riff(p.chosen_own()) } else { p.band.sure_until = p.time + 2.5 }
+        }
+        GI_OPEN => p.send(EV_OPEN, 0, 0.0)
+        _ => { if at >= GI_ITEM { p.fill_key(p.item(at - GI_ITEM)) } }
+    }
+}
+
+// ---- your own patterns
+
+/// Keeps a pattern, and says where: one with the same name for the same part gives way. -1 is full.
+fn Panel.keep_riff(mut p: Panel, t: Riff) -> i32 {
+    let at = p.band.count
+    for i in 0i32..p.band.count {
+        let o = p.band.own[i.to_u64()]
+        if o.part == t.part && o.name.n == t.name.n && holds(o.name, t.name, 0, t.name.n) { at = i }
+    }
+    if at >= OWN_RIFFS { return -1 }
+    p.band.own[at.to_u64()] = t.clone()
+    if at == p.band.count { p.band.count += 1 }
+    p.band.stale = 1
+    p.changed()
+    at
+}
+
+fn Panel.drop_riff(mut p: Panel, n: i32) {
+    if n < 0 || n >= p.band.count { return }
+    for i in n..p.band.count - 1 { p.band.own[i.to_u64()] = p.band.own[(i + 1).to_u64()] }
+    p.band.count -= 1
+    p.band.sure_until = 0.0
+    p.band.stale = 1
+    p.changed()
+}
+
+/// A name nothing of yours has yet: my bass 3.
+fn Panel.fresh_name(p: Panel, part: i32) -> Label {
+    for n in 1i32..100 {
+        let l = words("my ")
+        l.add(CREW_NAMES[part.to_u64()])
+        l.add(" ")
+        l.number(n)
+        let free = true
+        for i in 0..p.band.count.to_u64() {
+            let o = p.band.own[i]
+            if o.part == part && o.name.n == l.n && holds(o.name, l, 0, l.n) { free = false }
+        }
+        if free { return l }
+    }
+    words("mine")
+}
+
+/// A letter was typed into the name of a pattern.
+fn Panel.type_riff(mut p: Panel, code: i32) {
+    p.band.stale = 1
+    let n = p.band.name_of - 1
+    if code == 27 || code == 13 {
+        p.stop_typing()
+        if n < 0 || n >= p.band.count { return }
+        let old = p.band.own[n.to_u64()]
+        if code == 27 || p.band.name.n == 0 {
+            p.band.name = old.name
+            return
+        }
+        // the keys that hold it follow
+        let t = old
+        t.name = p.band.name
+        for key in 0i32..12 { if p.own_on(key) == n { p.write_key(key, t) } }
+        p.band.own[n.to_u64()] = t
+        p.changed()
+        return
+    }
+    if code == 8 {
+        if p.band.name.n > 0 { p.band.name.n -= 1 }
+        return
+    }
+    let b = riff_letter(code)
+    if b == 0u8 || p.band.name.n >= RIFF_NAME { return }
+    p.band.name.b[p.band.name.n] = b
+    p.band.name.n += 1
+}
+
+/// The letter a pattern's name can have for a code, or 0.
+fn riff_letter(code: i32) -> u8 {
+    let c = if code >= 65 && code <= 90 { code + 32 } else { code }
+    let signs = NAME_SIGNS
+    for i in 0..signs.len() { if signs.byte(i).to_i32() == c { return signs.byte(i) } }
+    0u8
+}
+
+// ---- playing one in
+
+/// Clears the key, and writes down what you play from now on.
+fn Panel.begin_take(mut p: Panel) {
+    let key = p.band.key
+    let was = no_riff(key / 4)
+    read_key(p.deep, key, mut was)
+    let t = no_riff(key / 4)
+    t.bars = 2
+    t.voice = was.voice
+    t.name = p.fresh_name(key / 4)
+    p.write_key(key, t)
+    p.put(G_VOICE + key.to_u64(), 0.0)
+    p.play_put(G_REC, choice_value(key + 1, 13))
+    p.start_riff(key, true)
+    p.band.heard = -1
+}
+
+fn Panel.wipe_take(mut p: Panel) {
+    let key = p.groove_rec() - 1
+    if key < 0 { return }
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    t.data = [0u32; 352]
+    t.roots = [0; 8]
+    p.write_key(key, t)
+    p.band.stale = 1
+}
+
+/// One bar, two, or four. What you played stays, and fills the new bars too.
+fn Panel.longer_take(mut p: Panel) {
+    let key = p.groove_rec() - 1
+    if key < 0 { return }
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    let was = t.bars
+    t.bars = if was >= 4 { 1 } else { was * 2 }
+    let each: u64 = if t.part == CHORDS { CHORD_VOICES } else { 1 }
+    let old = was.to_u64() * 16 * each
+    let new = t.bars.to_u64() * 16 * each
+    for i in 0..320 { if i >= new { t.data[i] = 0u32 } else if i >= old { t.data[i] = t.data[i - old] } }
+    if t.part == CHORDS { find_roots(mut t) }
+    p.write_key(key, t)
+    p.band.stale = 1
+}
+
+/// Stops writing down, and keeps what there is.
+fn Panel.end_take(mut p: Panel) {
+    let key = p.groove_rec() - 1
+    p.play_put(G_REC, 0.0)
+    if key < 0 { return }
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    if empty_riff(t) {
+        // nothing was played, so the key gets back what the factory put there
+        p.put(G_WHAT + key.to_u64(), groove_rest(G_WHAT + key.to_u64()))
+        p.look_where()
+        return
+    }
+    p.say_riff(if p.keep_riff(t) >= 0 { N_KEPT } else { N_FULL })
+    p.look_where()
+}
+
+fn Panel.riff_title(p: Panel, mut l: Label) {
+    let t = no_riff(p.band.key / 4)
+    read_key(p.deep, p.band.key, mut t)
+    l = t.name
+}
+
+fn Panel.say_riff(mut p: Panel, note: i32) {
+    p.band.note = note
+    p.band.note_until = p.time + 3.0
+    p.band.stale = 1
+}
+
+/// Writes what you played on the keys into the pattern that is being recorded.
+fn Panel.follow_take(mut p: Panel, tele: [f32]) {
+    let key = p.groove_rec() - 1
+    let count = tele[T_BAND + 12].to_i32()
+    if key < 4 || p.band.heard < 0 {
+        p.band.heard = count
+        return
+    }
+    let new = count - p.band.heard
+    if new == 0 { return }
+    p.band.heard = count
+    if new < 0 { return }
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    let tune = choice(p.deep[G_TUNE], 25) - 12
+    // a bass goes with the chords that played
+    let on = tele[T_BAND + 3].to_i32()
+    let chords = no_riff(CHORDS)
+    if t.part == BASS && on > 0 { read_key(p.deep, 7 + on, mut chords) }
+    for i in std.num.max(count - 8, count - new)..count {
+        let v = tele[T_BAND + 13 + (i % 8).to_u64()].to_i32()
+        let step = v / 65536
+        let n = Note { pitch: std.num.clamp(v % 128 - tune, 0, 127), level: v / 128 % 8, len: v / 1024 % 64 + 1, late: 0 }
+        if t.part == BASS {
+            let code = if on > 0 { root_at(chords, (tele[T_BAND + 6].to_i32() - tele[T_BAND + 5].to_i32() + step).to_i64()) } else { t.roots[(step / 8 % 8).to_u64()] }
+            n.pitch = bass_pitch(n.pitch, code)
+            if on > 0 { for half in 0..8 { t.roots[half] = root_at(chords, (tele[T_BAND + 6].to_i32() - tele[T_BAND + 5].to_i32()).to_i64() + half.to_i64() * 8) } }
+        }
+        write_note(mut t, step, n)
+    }
+    if t.part == CHORDS { find_roots(mut t) }
+    p.write_key(key, t)
+    p.band.stale = 1
+}
+
+/// Adds a note to a bass or to chords. A bass has one at a time.
+pub fn write_note(mut t: Riff, step: i32, note: Note) {
+    let steps = riff_steps(t)
+    let at = (step % steps).to_u64()
+    let n = note
+    n.len = std.num.min(n.len, steps)
+    if t.part == BASS {
+        t.data[at] = note_bits(n)
+        return
+    }
+    let free = CHORD_VOICES
+    for v in 0..CHORD_VOICES {
+        let here = riff_note(t.data[at * CHORD_VOICES + v])
+        if here.level == 0 && free == CHORD_VOICES { free = v }
+        if here.level > 0 && here.pitch == n.pitch { free = v }
+    }
+    if free < CHORD_VOICES { t.data[at * CHORD_VOICES + free] = note_bits(n) }
+}
+
+// ---- a beat from the drum machine
+
+fn Panel.make_beat(mut p: Panel) {
+    p.band.making = p.band.key + 1
+    p.shut_riffs()
+    p.groove_play_stop()
+    p.put(B_MODE, 1.0)
+}
+
+fn Panel.groove_play_stop(mut p: Panel) { if p.params[P_PLAY] >= 0.5 { p.groove_play() } }
+
+/// Takes the beat in the drum machine back to its key.
+fn Panel.keep_beat(mut p: Panel) {
+    let key = p.band.making - 1
+    if key < 0 { return }
+    let t = no_riff(BEAT)
+    p.beat_now(mut t)
+    t.name = p.fresh_name(BEAT)
+    p.band.making = 0
+    p.run_clock(false)
+    p.put(B_MODE, 0.0)
+    if !empty_riff(t) {
+        p.write_key(key, t)
+        p.put(G_VOICE + key.to_u64(), 0.0)
+        p.say_riff(if p.keep_riff(t) >= 0 { N_KEPT } else { N_FULL })
+        p.start_riff(key, true)
+    }
+    p.band.key = key
+    p.open_riffs(BEAT)
+}
+
+/// The first two bars of what the drum machine plays.
+fn Panel.beat_now(p: Panel, mut t: Riff) {
+    t = no_riff(BEAT)
+    t.voice = choice(p.deep[B_KIT], KIT_COUNT) + 1
+    t.swing = p.params[P_SWING]
+    let chain = p.deep[B_CHAIN] >= 0.5
+    let n = if chain { choice(p.deep[B_CHAIN_LEN], CHAIN) + 1 } else { 1 }
+    let slot = 0i32
+    let step = 0i32
+    let first = if chain { choice(p.deep[B_SLOT], PARTS) } else { p.part() }
+    t.bars = if chain && n > 1 { 2 } else { 1 }
+    let part = first
+    for i in 0..(t.bars * 16).to_u64() {
+        if step >= part_len(p.deep, part) {
+            step = 0
+            slot = (slot + 1) % n
+            if chain { part = choice(p.deep[B_SLOT + slot.to_u64()], PARTS) }
+        }
+        for lane in 0..11 { set_cell(mut t, lane, i, cell_of(p.deep[cell_id(part.to_u64(), lane, step.to_u64())])) }
+        step += 1
+    }
+}

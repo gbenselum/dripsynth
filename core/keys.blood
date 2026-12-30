@@ -46,6 +46,9 @@ fn key_slot(rules: [i32; 198], code: i32, side: i32) -> i32 {
     -1
 }
 
+/// The keys of a computer that play the twelve patterns.
+const KEY_ROW: str = "1234567890-="
+
 fn Panel.key_side(p: Panel) -> i32 { if drumming(p.deep) { 2 } else { 1 } }
 
 /// A computer key. `code` is what `KEY_CHARS` and the slots call it. Returns 1 when drip used it.
@@ -60,7 +63,17 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
         p.keys[at] = 0
         return if was || slot >= 0 { 1 } else { 0 }
     }
-    if slot < 0 { return 0 }
+    if slot < 0 {
+        // the row of numbers has the twelve patterns
+        if !grooving(p.deep) || drumming(p.deep) { return 0 }
+        for i in 0..KEY_ROW.len() {
+            if KEY_ROW.byte(i).to_i32() != code { continue }
+            if p.keys[at] == 0 { p.press_riff(i.to_i32()) }
+            p.keys[at] = -2
+            return 1
+        }
+        return 0
+    }
     let i = slot.to_u64()
     if i < K_DOWN {
         p.awake_at = p.time
@@ -88,7 +101,7 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
     match i {
         K_DOWN => p.set(P_OCT, choice_value(std.num.max(oct - 1, 0), 5))
         K_UP => p.set(P_OCT, choice_value(std.num.min(oct + 1, 4), 5))
-        K_PLAY => p.cycle(P_PLAY, 1)
+        K_PLAY => { if grooving(p.deep) && !drumming(p.deep) { p.groove_play() } else { p.cycle(P_PLAY, 1) } }
         _ => {
             let by = if i == K_BACK { -1 } else { 1 }
             if drumming(p.deep) { p.next_kit(by) } else { p.load(p.beside(choice(p.params[P_PRESET], SOUND_SLOTS), by)) }

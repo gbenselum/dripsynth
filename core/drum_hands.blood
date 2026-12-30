@@ -51,11 +51,13 @@ pub struct DrumPage {
 
 const FROM_PARAM: i32 = 4000
 
-fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else if soloing(p) { 16 } else if layering(p) { 32 } else { 0 }) }
+fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else if soloing(p) { 16 } else if layering(p) { 32 } else { 0 }) + (if grooving(p.deep) { 64 } else { 0 }) }
 
 /// The synthesizer has become a drum machine, or the other way round.
 fn Panel.turn_over(mut p: Panel) {
     p.blur()
+    p.shut_riffs()
+    if !drumming(p.deep) { p.band.making = 0 }
     if p.open > 0 { p.shut_library() }
     p.hot = -1
     p.pads.hot = -1
@@ -99,6 +101,7 @@ fn Panel.drum_pointer(mut p: Panel, kind: i32, delta: f32, fine: bool) {
     if p.pads.held < 0 || kind == DOWN || kind == DOUBLE { p.pads.hot = piece_at(p.x, p.y) }
     if kind == DOWN || kind == DOUBLE {
         p.drum_let_go()
+        if p.band.making > 0 && within(p.x, p.y, KEEP_X, KEEP_Y, KEEP_W, KEEP_H) { return p.keep_beat() }
         if p.pads.hot >= 0 {
             p.pads.held = p.pads.hot
             p.pads.moved = 0

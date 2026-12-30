@@ -367,6 +367,12 @@ fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
         ink_sound(mut out, mut at, name, std.num.max(p.kind_of(p.playing()), 0), 0, false, row, deep)
         return at
     }
+    if kind == F_RIFF {
+        let t = no_riff(p.band.key / 4)
+        read_key(p.deep, p.band.key, mut t)
+        ink_riff(mut out, mut at, t)
+        return at
+    }
     for k in 0..256 {
         if p.book.kinds[k] == 0 { continue }
         let n = OWN_FIRST + k.to_i32()
@@ -376,10 +382,12 @@ fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
     for n in 0..PRESET_COUNT { if p.likes(n) { count += 1 } }
     ink_field(mut out, mut at, A_LIKED, count * 2)
     for n in 0..PRESET_COUNT { if p.likes(n) { ink2(mut out, mut at, n.to_u32()) } }
+    for i in 0..p.band.count.to_u64() { ink_riff(mut out, mut at, p.band.own[i]) }
     at
 }
 
-/// Writes a file: the sound that plays (`F_SOUND`), or all of yours (`F_BOOK`). Returns its
+/// Writes a file: the sound that plays (`F_SOUND`), the pattern on the key you
+/// are at (`F_RIFF`), or all of yours (`F_BOOK`). Returns its
 /// length, and writes nothing where it doesn't fit.
 fn Panel.sounds_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
     let scrap: [u8; 1] = [0u8; 1]
@@ -449,12 +457,14 @@ fn whole_file(b: [u8]) -> bool {
     if b.len() < 6 || b.len() > FILE_LIMIT { return false }
     let magic = "drip"
     for i in 0..4 { if b[i] != magic.byte(i) { return false } }
-    if b[4] == 0u8 || (b[5].to_i32() != F_SOUND && b[5].to_i32() != F_BOOK) { return false }
+    let kind = b[5].to_i32()
+    if b[4] == 0u8 || (kind != F_SOUND && kind != F_BOOK && kind != F_RIFF) { return false }
     let at = 6u64
     while at < b.len() {
         let (tag, from, to) = read_field(b, at)
         if tag < 0 || (tag == A_LIKED && (to - from) % 2 != 0) { return false }
         if tag == A_SOUND && !read_sound(b[from..to]).ok { return false }
+        if tag == A_RIFF && kind == F_RIFF && !read_riff(b[from..to]).1 { return false }
         at = to
     }
     true
@@ -495,7 +505,14 @@ fn Panel.read_sounds(mut p: Panel, b: [u8], home: bool) -> (i32, i32) {
 fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 {
     if !whole_file(bytes) {
         p.say(N_STRANGE, 0)
+        p.say_riff(N_STRANGE)
         return 0
+    }
+    let (riffs, riff) = p.read_riffs(bytes)
+    if riffs > 0 { p.riffs_came(riffs, riff) }
+    if bytes[5].to_i32() == F_RIFF {
+        p.say(if riff < 0 { N_FULL } else { N_CAME }, riffs)
+        return riffs
     }
     let (count, last) = p.read_sounds(bytes, false)
     if last < 0 && count > 0 { p.say(N_FULL, 0) } else { p.say(N_CAME, count) }
@@ -510,6 +527,8 @@ pub fn Panel.restore_book(mut p: Panel, bytes: [u8]) -> i32 {
     if !whole_file(bytes) || bytes[5].to_i32() != F_BOOK { return -1 }
     for k in 0..256 { p.book.kinds[k] = 0 }
     for i in 0..32 { p.book.liked[i] = 0u32 }
+    p.band.count = 0
+    p.read_riffs(bytes)
     let (count, last) = p.read_sounds(bytes, true)
     p.changed()
     p.book.told = 0
@@ -596,6 +615,7 @@ pub fn Panel.merge_book(mut p: Panel, base: [u8], theirs: [u8]) -> i32 {
         let now = liked_in(theirs, n)
         if now != liked_in(base, n) { p.like(n, now) }
     }
+    p.merge_riffs(base, theirs)
     p.changed()
     p.book.told = told
     p.book.name_of = 0
@@ -654,6 +674,10 @@ fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 {
     if box == 0 { return 0 }
     if code == 0 { return 1 }
     p.stale = 1
+    if box == 3 {
+        p.type_riff(code)
+        return 1
+    }
     if code == 27 {
         if box == 1 {
             p.book.query = label()
@@ -866,9 +890,9 @@ pub struct Past {
 
 fn Panel.value_at(p: Panel, i: u64) -> f32 { if i < 74 { p.params[i] } else { p.deep[i - 74] } }
 
-/// A hand is about to move something. The play button is not worth a step, and nor is the switch to the drums.
+/// A hand is about to move something. The play button is not worth a step, and nor is the switch to the drums or anything the groove box does.
 fn Panel.touch(mut p: Panel, i: u64) {
-    if i == P_PLAY || i == 74 + B_MODE { return }
+    if i == P_PLAY || i == 74 + B_MODE || i >= ALL { return }
     p.past.mine[i] = 1u8
     p.past.moved_at = p.time
     if p.past.dirty == 0 && p.open >= ADVANCED { p.stale = 1 }
@@ -876,7 +900,7 @@ fn Panel.touch(mut p: Panel, i: u64) {
 }
 
 /// The host moved something. That makes no step.
-fn Panel.follow(mut p: Panel, i: u64, v: f32) { if p.past.mine[i] == 0u8 { p.past.base[i] = v } }
+fn Panel.follow(mut p: Panel, i: u64, v: f32) { if i < ALL && p.past.mine[i] == 0u8 { p.past.base[i] = v } }
 
 /// Takes everything as it is now for the place to start from.
 fn Panel.settle(mut p: Panel) {

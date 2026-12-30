@@ -1,0 +1,540 @@
+/// How the groove box looks: the switch on the case, twelve keys with a picture of what they play,
+/// the panel with all patterns, and the four who play them.
+namespace drip
+
+// ---- colours
+
+/// What a part is marked with everywhere: the beat, the bass and the chords.
+fn crew_tone(look: i32, part: i32) -> Rgb {
+    let z = suit(look)
+    match part {
+        BEAT => z.tones[0]
+        BASS => z.tones[3]
+        _ => z.tones[1]
+    }
+}
+
+/// What can be read on a colour.
+fn ink_on(col: Rgb) -> Rgb { if col.r * 0.3 + col.g * 0.59 + col.b * 0.11 > 150.0 { rgb(34.0, 34.0, 38.0) } else { WHITE } }
+
+// ---- on the case, where nothing moves
+
+fn draw_switch(mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = case_spot(GP_SOLO)
+    sunk(mut fb, c, s.x - 2.0, s.y - 2.0, 172.0, 30.0, 15.0, z.bed, dark)
+}
+
+fn draw_beds(mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    for part in 0i32..3 { sunk(mut fb, c, tray_x(part), TRAY_Y, TRAY_W, TRAY_H, 11.0, z.bed, dark) }
+}
+
+// ---- a picture of a pattern
+
+/// Draws what is in a pattern into a box: hits in three rows, notes at their height, or stacks.
+/// `at` is the step that plays now, or -1.
+fn draw_riff(mut fb: [u32], c: Canvas, t: Riff, x: f32, y: f32, w: f32, h: f32, ink: Rgb, a: f32, at: i32) {
+    let steps = riff_steps(t)
+    // a small picture has room for one bar of a beat
+    let shown = if t.part == BEAT && w < 100.0 { std.num.min(steps, 16) } else { steps }
+    let dx = w / shown.to_f32()
+    let now = if at >= 0 { at % shown } else { -1 }
+    if t.part == BEAT {
+        let thick = std.f32.min(h * 0.2, 9.0)
+        for i in 0i32..shown {
+            for row in 0i32..3 {
+                let hit = 0i32
+                for lane in 0..11 {
+                    let to = if lane == 0 { 2 } else if lane == 1 || lane == 2 || lane == 3 || lane == 6 { 1 } else { 0 }
+                    if to == row { hit = std.num.max(hit, riff_cell(t, lane, i.to_u64()).level) }
+                }
+                let strong = if hit == 0 { 0.16 } else if hit == 1 { 0.5 } else { 1.0 }
+                let lift = if i == now && hit > 0 { 0.7 } else { 0.0 }
+                fill_box(mut fb, c, x + i.to_f32() * dx + dx * 0.12, y + row.to_f32() * (h - thick) * 0.5 - lift, dx * 0.76, thick + lift * 2.0, std.f32.min(thick, dx) * 0.3, ink, a * strong)
+            }
+        }
+        return
+    }
+    let low = 128i32
+    let high = 0i32
+    let each: u64 = if t.part == CHORDS { CHORD_VOICES } else { 1 }
+    for i in 0..steps.to_u64() * each {
+        let n = riff_note(t.data[i])
+        if n.level == 0 { continue }
+        low = std.num.min(low, n.pitch)
+        high = std.num.max(high, n.pitch)
+    }
+    if high < low { return line(mut fb, c, x, y + h * 0.5, x + w, y + h * 0.5, 1.2, ink, a * 0.3) }
+    let span = std.num.max(high - low, 7)
+    let mid = (high + low).to_f32() * 0.5
+    let thick = std.f32.max(h / (span + 1).to_f32() * 0.8, if h < 60.0 { 1.9 } else { 4.0 })
+    for i in 0..steps.to_u64() * each {
+        let n = riff_note(t.data[i])
+        if n.level == 0 { continue }
+        let step = (i / each).to_i32()
+        let long = std.num.min(n.len, steps - step)
+        let on = now >= step && now < step + long
+        let py = y + h * 0.5 - (n.pitch.to_f32() - mid) / span.to_f32() * (h - thick) - thick * 0.5
+        fill_box(mut fb, c, x + step.to_f32() * dx, py, std.f32.max(long.to_f32() * dx - (if h < 60.0 { 0.7 } else { 2.0 }), 1.2), thick, thick * 0.35, ink, a * (if at < 0 || on { 1.0 } else { 0.62 }))
+    }
+}
+
+// ---- the keys
+
+/// All that a piece of the case shows, in one number: it is painted again when this changes.
+fn Panel.spot_sign(p: Panel, i: i32, tele: [f32]) -> u32 {
+    let k = i.to_u64()
+    let o = (p.band.press[k] * 15.0).to_u32() * 16u32 + (p.band.hover[k] * 7.0).to_u32()
+    if i < GP_KEY { return o * 2u32 + (if grooving(p.deep) { 1u32 } else { 0u32 }) + 1u32 }
+    if i >= GP_GROW { return o * 2u32 + (if p.band.sheet == i - GP_GROW + 1 { 1u32 } else { 0u32 }) + 1u32 }
+    let (state, step) = p.riff_state(i - GP_KEY, tele)
+    let far = if state == 0 { 0u32 } else { (step + 1).to_u32() }
+    // what lies on it: enough of it to notice another one
+    let key = i - GP_KEY
+    let what = choice(p.deep[G_WHAT + key.to_u64()], WHATS).to_u32() + (if p.band.sheet > 0 && p.band.key == key { 70u32 } else { 0u32 })
+    let own = if what % 70u32 == 0u32 { p.own_sign(key) } else { 0u32 }
+    o.wrapping_mul(5u32).wrapping_add(state.to_u32()).wrapping_mul(67u32).wrapping_add(far).wrapping_mul(141u32).wrapping_add(what).wrapping_add(own.wrapping_mul(2654435u32)).wrapping_add(1u32)
+}
+
+fn Panel.own_sign(p: Panel, key: i32) -> u32 {
+    let t = no_riff(key / 4)
+    read_key(p.deep, key, mut t)
+    let o = t.bars.to_u32()
+    for i in 0..352 { o = o.wrapping_mul(31u32).wrapping_add(t.data[i]) }
+    o
+}
+
+/// How a key is doing: 0 rests, 1 plays, 2 waits for its bar (lit), 3 waits (dark), 4 plays its
+/// last bar. And the step it plays.
+fn Panel.riff_state(p: Panel, key: i32, tele: [f32]) -> (i32, i32) {
+    let part = key / 4
+    let wants = p.wants(part) == key % 4 + 1
+    let plays = tele[4] > 0.5 && tele[T_BAND + 1 + part.to_u64()].to_i32() == key % 4 + 1
+    let step = if plays { tele[T_BAND + 4 + part.to_u64()].to_i32() } else { -1 }
+    if wants && plays { return (1, step) }
+    if wants || plays {
+        let lit = (p.time * 5.0).to_i32() % 2 == 0
+        return (if lit { 2 } else { 3 }, step)
+    }
+    (0, -1)
+}
+
+fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = case_spot(i)
+    let press = p.band.press[i.to_u64()]
+    let hover = p.band.hover[i.to_u64()]
+    let hot = accent(c.skin)
+    if i < GP_KEY {
+        let on = grooving(p.deep) == (i == GP_GROOVE)
+        if on { lit_box(mut fb, c, s.x, s.y, s.w, s.h - 0.6, 13.0, shade(z.key, 0.06, dark), shade(z.key, -0.04, dark), 0.26) }
+        let l = words(if i == GP_GROOVE { "groove" } else { "solo" })
+        let col = if on { z.key_ink } else { mix(z.soft, z.ink, hover) }
+        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 - 5.0, s.y + s.h * 0.5, 2.5, hot, 1.0) }
+        l.draw(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.7, 8.0, 1.8, col, 1.0)
+        return
+    }
+    let y = press * 1.6
+    if i >= GP_GROW {
+        let on = p.band.sheet == i - GP_GROW + 1
+        key_box(mut fb, c, plain_piece(s), 7.0, if on { hot } else { z.key }, press, hover)
+        grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else { hot })
+        return
+    }
+    let key = i - GP_KEY
+    let part = key / 4
+    let t = no_riff(part)
+    read_key(p.deep, key, mut t)
+    let (state, step) = p.riff_state(key, tele)
+    let lit = state == 1 || state == 2
+    let tone = crew_tone(c.skin, part)
+    key_box(mut fb, c, plain_piece(s), 7.0, if lit { tone } else { z.key }, press, hover)
+    let ink = if lit { ink_on(tone) } else { mix(z.key_ink, z.key, 0.12) }
+    draw_riff(mut fb, c, t, s.x + 8.0, s.y + 9.0 + y, s.w - 16.0, 19.0, ink, 1.0, if state == 1 { step } else { -1 })
+    let size = std.f32.min(5.3, 5.3 * (s.w - 8.0) / std.f32.max(t.name.width(5.3), 1.0))
+    t.name.draw(mut fb, c, s.x + (s.w - t.name.width(size)) * 0.5, s.y + 42.0 + y, size, size * 0.21, ink, if lit { 1.0 } else { 0.78 })
+    if state == 0 { fill_circle(mut fb, c, s.x + s.w - 6.4, s.y + 6.0 + y, 1.7, tone, 1.0) }
+    if p.band.sheet > 0 && p.band.key == key { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, z.ink, 1.0) }
+}
+
+fn plain_piece(s: Place) -> Piece {
+    let d = piece(0)
+    d.x = s.x
+    d.y = s.y
+    d.w = s.w
+    d.h = s.h
+    d
+}
+
+/// Paints the switch, the keys and the panel, where they changed.
+fn Panel.groove_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, step: f32, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    let on = grooving(p.deep)
+    if on {
+        p.move_crew(tele, step)
+        p.follow_take(tele)
+    }
+    for i in 0i32..(if on { GP_COUNT } else { GP_KEY }) {
+        let k = i.to_u64()
+        let over = p.band.hot == i && (p.band.held < 0 || p.band.held == i)
+        let down = p.band.held == i || (i >= GP_KEY && i < GP_GROW && p.keys[KEY_ROW.byte((i - GP_KEY).to_u64()).to_u64()] == -2)
+        p.band.press[k] += ((if down { 1.0 } else { 0.0 }) - p.band.press[k]) * unit(step * (if down { 60.0 } else { 22.0 }))
+        p.band.hover[k] += ((if over { 1.0 } else { 0.0 }) - p.band.hover[k]) * unit(step * 28.0)
+        if i < GP_KEY && p.open > 0 { continue }
+        let sign = p.spot_sign(i, tele)
+        if sign == p.band.seen[k] && !fresh { continue }
+        p.band.seen[k] = sign
+        let s = case_spot(i)
+        let r = c.clip(s.x - 0.6, s.y - 0.6, s.w + 1.2, s.h + 3.6)
+        if !fresh {
+            restore(mut fb, back, r)
+            count = grow_rects(mut rects, count, r)
+        }
+        p.draw_spot(mut fb, r, i, tele)
+    }
+    if !on || p.band.sheet == 0 || p.open > 0 { return count }
+    let part = (p.band.sheet - 1).to_u64()
+    let at = tele[T_BAND + 4 + part].to_i32()
+    if p.groove_rec() > 0 && at != p.band.step { p.band.stale = 1 }
+    p.band.step = at
+    if p.band.note > 0 && p.time > p.band.note_until {
+        p.band.note = 0
+        p.band.stale = 1
+    }
+    if p.band.sure_until > 0.0 && p.time > p.band.sure_until {
+        p.band.sure_until = 0.0
+        p.band.stale = 1
+    }
+    if p.book.typing == 3 { p.band.stale = 1 }
+    if p.band.stale == 0 && !fresh { return count }
+    p.band.stale = 0
+    if fresh { soft_box(mut fb, c, GS_X, GS_Y + 5.0, GS_W, GS_H, 16.0, 12.0, skin(c.skin).dark, 0.34) }
+    let r = c.clip(GS_X, GS_Y, GS_W, GS_H)
+    p.draw_riffs(mut fb, r, tele)
+    grow_rects(mut rects, count, r)
+}
+
+// ---- the panel
+
+fn Panel.sheet_button(p: Panel, mut fb: [u32], c: Canvas, i: i32, l: Label, on: bool, tone: Rgb) {
+    let s = p.sheet_spot(i)
+    if s.w == 0.0 { return }
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let face = if on { tone } else { z.key }
+    fill_box(mut fb, c, s.x, s.y + 1.2, s.w, s.h, 7.0, dark, 0.16)
+    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 7.0, shade(face, if p.band.over == i { 0.12 } else { 0.0 }, dark), 1.0)
+    let size = std.f32.min(7.4, 7.4 * (s.w - 14.0) / std.f32.max(l.width(7.4), 1.0))
+    l.draw(mut fb, c, s.x + (s.w - l.width(size)) * 0.5, s.y + s.h * 0.5 + size * 0.46, size, size * 0.23, if on { ink_on(tone) } else { z.key_ink }, 1.0)
+}
+
+fn Panel.step_arrow(p: Panel, mut fb: [u32], c: Canvas, i: i32, way: f32, ink: Rgb) {
+    let s = p.sheet_spot(i)
+    if s.w == 0.0 { return }
+    let x = s.x + s.w * 0.5
+    let y = s.y + s.h * 0.5
+    let a = if p.band.over == i { 1.0 } else { 0.6 }
+    line(mut fb, c, x - way * 2.6, y - 5.2, x + way * 2.6, y, 2.4, ink, a)
+    line(mut fb, c, x - way * 2.6, y + 5.2, x + way * 2.6, y, 2.4, ink, a)
+}
+
+fn Panel.draw_riffs(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let part = p.band.sheet - 1
+    let key = p.band.key
+    let tone = crew_tone(c.skin, part)
+    let hot = accent(c.skin)
+    let ink = z.ink
+    fill_box(mut fb, c, GS_X, GS_Y, GS_W, GS_H, 16.0, shade(z.body[1], -0.26, dark), 1.0)
+    lit_box(mut fb, c, GS_X + 0.8, GS_Y + 0.8, GS_W - 1.6, GS_H - 1.6, 15.2, z.body[0], z.body[1], 0.2)
+    let base = GS_Y + 24.8
+    let t = no_riff(part)
+    read_key(p.deep, key, mut t)
+    if p.groove_rec() > 0 { return p.draw_take(mut fb, c, t, tele) }
+
+    fill_circle(mut fb, c, 70.0, base - 3.8, 5.0, tone, 1.0)
+    text(mut fb, c, CREW_NAMES[part.to_u64()], 82.0, base, 10.0, 2.4, ink, 1.0)
+    let where = words("on key ")
+    where.number(key % 4 + 1)
+    where.draw(mut fb, c, 82.0 + text_width(CREW_NAMES[part.to_u64()], 10.0) + 10.0, base, 7.6, 1.7, z.soft, 1.0)
+
+    // how it sounds
+    p.step_arrow(mut fb, c, GI_LESS, -1.0, ink)
+    p.step_arrow(mut fb, c, GI_MORE, 1.0, ink)
+    let sound = label()
+    if part == BEAT { sound.add(KIT_NAMES[std.num.clamp(t.voice, 1, KIT_COUNT).to_u64()]) } else { sound_name(t.voice, mut sound) }
+    let size = std.f32.min(8.0, 8.0 * 138.0 / std.f32.max(sound.width(8.0), 1.0))
+    sound.draw(mut fb, c, 346.0 - sound.width(size) * 0.5, base, size, size * 0.23, ink, 1.0)
+
+    // how loud
+    text(mut fb, c, "loud", 456.0, base, 7.0, 1.6, z.soft, 1.0)
+    let s = p.sheet_spot(GI_LOUD)
+    let v = p.deep[G_LOUD + part.to_u64()]
+    let mid = s.y + s.h * 0.5
+    fill_box(mut fb, c, s.x + 10.0, mid - 1.8, 92.0, 3.6, 1.8, z.bed, 1.0)
+    fill_box(mut fb, c, s.x + 10.0, mid - 1.8, 92.0 * v, 3.6, 1.8, tone, 1.0)
+    fill_circle(mut fb, c, s.x + 10.0 + 92.0 * v, mid + 0.8, 7.0, dark, 0.3)
+    fill_circle(mut fb, c, s.x + 10.0 + 92.0 * v, mid, 6.6, z.key, 1.0)
+    ring(mut fb, c, s.x + 10.0 + 92.0 * v, mid, 6.4, 1.2, shade(z.key, -0.3, dark), 1.0)
+
+    // the key they are in, for the bass and the chords together
+    if part != BEAT {
+        p.step_arrow(mut fb, c, GI_DOWN, -1.0, ink)
+        p.step_arrow(mut fb, c, GI_UP, 1.0, ink)
+        let tune = choice(p.deep[G_TUNE], 25) - 12
+        let l = words("tune ")
+        if tune > 0 { l.add("+") }
+        l.number(tune)
+        l.draw(mut fb, c, 680.0 - l.width(7.4) * 0.5, base, 7.4, 1.7, ink, 1.0)
+    }
+
+    p.sheet_button(mut fb, c, GI_BUILT, words("built in"), p.band.yours == 0, tone)
+    p.sheet_button(mut fb, c, GI_YOURS, words("yours"), p.band.yours == 1, tone)
+    p.sheet_button(mut fb, c, GI_MAKE, words(if part == BEAT { "make a beat" } else { "record" }), true, hot)
+    let x = 1125.0f32
+    let a = if p.band.over == GI_CLOSE { 1.0 } else { 0.6 }
+    line(mut fb, c, x - 5.0, mid - 5.0, x + 5.0, mid + 5.0, 2.4, ink, a)
+    line(mut fb, c, x - 5.0, mid + 5.0, x + 5.0, mid - 5.0, 2.4, ink, a)
+
+    // the patterns
+    let chosen = if p.band.yours == 1 { p.chosen_own() } else { choice(p.deep[G_WHAT + key.to_u64()], WHATS) - 1 }
+    for i in 0i32..p.list_rows() * GI_COLUMNS {
+        let n = p.item(i)
+        if n < 0 { continue }
+        let q = p.sheet_spot(GI_ITEM + i)
+        let r = no_riff(part)
+        if p.band.yours == 1 { r = p.band.own[n.to_u64()].clone() } else { factory_riff(part, n, mut r) }
+        let on = n == chosen
+        let col = if on { ink_on(tone) } else { z.key_ink }
+        fill_box(mut fb, c, q.x, q.y + 1.1, q.w, q.h, 6.5, dark, 0.14)
+        fill_box(mut fb, c, q.x, q.y, q.w, q.h, 6.5, shade(if on { tone } else { z.key }, if p.band.over == GI_ITEM + i { 0.12 } else { 0.0 }, dark), 1.0)
+        draw_riff(mut fb, c, r, q.x + 7.0, q.y + 5.4, 38.0, q.h - 10.8, col, if on { 1.0 } else { 0.8 }, -1)
+        let small = std.f32.min(6.6, 6.6 * 68.0 / std.f32.max(r.name.width(6.6), 1.0))
+        r.name.draw(mut fb, c, q.x + 52.0, q.y + q.h * 0.5 + small * 0.46, small, small * 0.21, col, 1.0)
+        if !on && p.on_a_key(n, part) { fill_circle(mut fb, c, q.x + q.w - 5.6, q.y + 5.6, 1.6, tone, 1.0) }
+    }
+    if p.band.yours == 0 { return }
+    if p.own_count(part) == 0 {
+        text_mid(mut fb, c, if part == BEAT { "beats that you make are kept here" } else { "what you record is kept here" }, GS_X + GS_W * 0.5, GS_Y + 84.0, 9.0, 2.0, z.soft, 1.0)
+        text_mid(mut fb, c, "press the button up there, or open a pattern from a friend", GS_X + GS_W * 0.5, GS_Y + 104.0, 7.0, 1.6, z.soft, 0.8)
+    }
+    let naming = p.book.typing == 3
+    let l = words(if naming { "" } else { "rename" })
+    if naming {
+        l = p.band.name
+        if (p.time * 2.0).to_i32() % 2 == 0 { l.add("_") }
+    }
+    p.sheet_button(mut fb, c, GI_NAME, l, naming, tone)
+    p.sheet_button(mut fb, c, GI_SHARE, words("share"), false, tone)
+    p.sheet_button(mut fb, c, GI_DROP, words(if p.time < p.band.sure_until { "press again" } else { "remove" }), p.time < p.band.sure_until, hot)
+    p.sheet_button(mut fb, c, GI_OPEN, words("open a file"), false, tone)
+    if p.band.note > 0 {
+        let what = match p.band.note {
+            N_KEPT => "kept with your own patterns"
+            N_FULL => "there is no room for more"
+            N_CAME => "a new pattern came in"
+            N_STRANGE => "drip can't read that file"
+            _ => ""
+        }
+        text_mid(mut fb, c, what, 800.0, GS_Y + 166.0, 7.4, 1.7, ink, 1.0)
+    }
+}
+
+/// Whether one of the four keys of a part holds this pattern.
+fn Panel.on_a_key(p: Panel, n: i32, part: i32) -> bool {
+    for key in part * 4..part * 4 + 4 {
+        if p.band.yours == 1 { if p.own_on(key) == n { return true } } else if choice(p.deep[G_WHAT + key.to_u64()], WHATS) == n + 1 { return true }
+    }
+    false
+}
+
+/// What you play while it is written down.
+fn Panel.draw_take(p: Panel, mut fb: [u32], c: Canvas, t: Riff, tele: [f32]) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let base = GS_Y + 24.8
+    let hot = accent(c.skin)
+    let tone = crew_tone(c.skin, t.part)
+    fill_circle(mut fb, c, 70.0, base - 3.8, 5.0, hot, 0.55 + 0.45 * sin_turn(p.time * 0.8).abs())
+    text(mut fb, c, "play the keys", 82.0, base, 10.0, 2.4, z.ink, 1.0)
+    text(mut fb, c, if empty_riff(t) { "it goes round, and every note you play stays" } else { "play more on top, or press done" }, 82.0 + text_width("play the keys", 10.0) + 14.0, base, 7.6, 1.7, z.soft, 1.0)
+    let l = label()
+    l.number(t.bars)
+    l.add(if t.bars == 1 { " bar" } else { " bars" })
+    p.sheet_button(mut fb, c, GI_BARS, l, false, tone)
+    p.sheet_button(mut fb, c, GI_WIPE, words("start over"), false, tone)
+    p.sheet_button(mut fb, c, GI_MAKE, words("done"), true, hot)
+    let x = 62.0f32
+    let y = GS_Y + 42.0
+    let w = 1074.0f32
+    let h = 126.0f32
+    sunk(mut fb, c, x, y, w, h, 9.0, z.bed, dark)
+    let steps = riff_steps(t)
+    for i in 1i32..steps / 4 {
+        let at = x + 8.0 + (w - 16.0) * i.to_f32() * 4.0 / steps.to_f32()
+        line(mut fb, c, at - 1.0, y + 7.0, at - 1.0, y + h - 7.0, if i % 4 == 0 { 1.8 } else { 0.9 }, z.soft, if i % 4 == 0 { 0.5 } else { 0.28 })
+    }
+    let now = tele[T_BAND + 4 + t.part.to_u64()].to_i32()
+    if now >= 0 {
+        let wide = (w - 16.0) / steps.to_f32()
+        fill_box(mut fb, c, x + 8.0 + (now % steps).to_f32() * wide - 1.0, y + 4.0, wide, h - 8.0, 3.0, hot, 0.22)
+    }
+    if !empty_riff(t) { draw_riff(mut fb, c, t, x + 8.0, y + 12.0, w - 16.0, h - 24.0, tone, 1.0, now) }
+}
+
+// ---- the four who play
+
+const CREW_K: f32 = 0.7
+const CREW_FLOOR: f32 = 246.0
+
+fn crew_x(i: i32) -> f32 { SCREEN_X + 69.0 + i.to_f32() * 137.0 }
+
+/// Which of the four is at a point of the screen, or -1.
+fn crew_at(x: f32, y: f32) -> i32 {
+    for i in 0i32..4 { if within(x, y, crew_x(i) - 56.0, 118.0, 112.0, 156.0) { return i } }
+    -1
+}
+
+/// A tap on one of the three wakes it up, or sends it to sleep.
+fn Panel.tap_crew(mut p: Panel, part: i32) {
+    if p.groove_rec() > 0 { return }
+    let on = p.wants(part)
+    if on > 0 {
+        p.start_riff(part * 4 + on - 1, false)
+        p.band.resume[part.to_u64()] = on
+    } else { p.start_riff(part * 4 + std.num.max(p.band.resume[part.to_u64()], 1) - 1, true) }
+}
+
+fn Panel.move_crew(mut p: Panel, tele: [f32], dt: f32) {
+    for i in 0..3 {
+        let b = p.band.crew[i]
+        let plays = tele[4] > 0.5 && tele[T_BAND + 1 + i] > 0.0
+        b.awake += ((if plays { 1.0 } else { 0.0 }) - b.awake) * unit(dt * 7.0)
+        let flash = tele[T_BAND + 7 + i]
+        // someone with a phone picks the next pattern
+        let picks = p.band.sheet == i.to_i32() + 1 && p.groove_rec() == 0 && p.open == 0
+        b.phone += ((if picks { 1.0 } else { 0.0 }) - b.phone) * unit(dt * 7.0)
+        if flash > b.was + 0.15 {
+            let side = p.random()
+            b.squash_v += if i == 0 { 2.6 } else { 3.8 }
+            b.lean_v += (side - 0.5) * 220.0
+            if i == 0 {
+                b.limbs[b.hand] = 1.0
+                b.hand = 1 - b.hand
+            } else if i == 1 { b.limbs[1] += 8.0 } else {
+                // a chord takes two or three arms
+                b.hand = (b.hand + 1) % 4
+                for k in 0..4 { if k != b.hand { b.limbs[k] = 1.0 } }
+            }
+        }
+        b.was = flash
+        b.squash_v += (-b.squash * 260.0 - b.squash_v * 11.0) * dt
+        b.squash = std.f32.clamp(b.squash + b.squash_v * dt, -0.7, 1.2)
+        b.lean_v += (-b.lean * 190.0 - b.lean_v * 6.5) * dt
+        b.lean += b.lean_v * dt
+        if i == 0 { for k in 0..2 { b.limbs[k] *= std.f32.max(1.0 - dt * 11.0, 0.0) } }
+        if i == 1 {
+            b.limbs[0] += (flash * b.awake - b.limbs[0]) * unit(dt * (if flash > b.limbs[0] { 22.0 } else { 6.0 }))
+            b.limbs[1] += (-b.limbs[2] * 150.0 - b.limbs[1] * 5.0 + sin_turn(p.time * 0.4) * 26.0) * dt
+            b.limbs[2] += b.limbs[1] * dt
+        }
+        if i == 2 { for k in 0..4 { b.limbs[k] *= std.f32.max(1.0 - dt * (1.6 + k.to_f32() * 0.35), 0.0) } }
+        p.band.crew[i] = b
+    }
+}
+
+/// How one of the three feels. Who does not play sleeps, and opens one eye when it is about to.
+fn Panel.crew_mood(p: Panel, i: u64, tele: [f32]) -> Mood {
+    let b = p.band.crew[i]
+    let m = p.still(false)
+    let phase = tele[T_BAND + 10] * 4.0
+    let beat = phase - std.f32.floor(phase)
+    let bounce = sin_turn(beat * 0.5).abs() * b.awake
+    let soon = p.wants(i.to_i32()) > 0
+    let since = p.time + i.to_f32() * 0.83
+    let blink = since - std.f32.floor(since / 3.7) * 3.7
+    m.time = p.time + i.to_f32() * 1.7
+    m.lean = b.lean + p.look_x * 5.0
+    m.squash = b.squash + (if b.awake < 0.5 { sin_turn(m.time * 0.22) * 0.16 } else { (0.5 - bounce) * 0.3 })
+    m.hop = bounce * 9.0
+    m.look_x = p.look_x
+    m.look_y = p.look_y
+    m.eyes = if blink < 0.16 { (blink - 0.08).abs() / 0.08 } else { 1.0 }
+    m.mouth = unit(tele[T_BAND + 7 + i] * 0.8) * b.awake
+    m.sleepy = if b.awake < 0.5 && b.phone < 0.4 { 1.0 } else { 0.0 }
+    m.peek = if soon { 1.0 } else { 0.0 }
+    m.tap = unit(1.0 - beat * 3.0) * b.awake
+    m.phone = b.phone
+    m.dialed = unit(0.5 + sin_turn(p.time * 0.3) * 0.5)
+    if m.phone > 0.0 {
+        m.look_x += (-0.72 + sin_turn(p.time * 0.45) * 0.16 - m.look_x) * m.phone
+        m.look_y += (1.0 - m.look_y) * m.phone
+    }
+    m
+}
+
+/// The screen of the groove box, below the name of your sound.
+fn Panel.draw_groove_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], viewing: f32) {
+    let z = skin(c.skin).screen
+    if viewing > 0.01 && p.focus >= 0 {
+        let id = p.focus.to_u64()
+        let name = label()
+        let l = label()
+        if id < 74 {
+            name.add(PARAM_NAMES[id])
+            describe(id, p.params[id], mut l)
+        } else {
+            solo_name(id, mut name)
+            solo_text(id, p.value_at(id), mut l)
+        }
+        name.draw(mut fb, c, VIEW_X, 97.0, 10.0, 2.3, z.soft, viewing)
+        l.draw(mut fb, c, VIEW_R - l.width(12.0), 97.0, 12.0, 2.8, z.light, viewing)
+    }
+    let l = label()
+    l.number(tele[5].to_i32())
+    l.add(if tele[6] > 0.5 { " host" } else { " bpm" })
+    l.draw(mut fb, c, 88.0, 95.0, 7.4, 1.9, z.soft, 0.9)
+    p.draw_crew(mut fb, c, tele)
+}
+
+fn Panel.draw_crew(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    let z = skin(c.skin).screen
+    for i in 0i32..4 {
+        let k = i.to_u64()
+        let x = crew_x(i)
+        let r = c.clip(x - 82.0, 104.0, 164.0, 160.0).inset(x - MASCOT_X * CREW_K, CREW_FLOOR - (MASCOT_Y + 52.0) * CREW_K, CREW_K)
+        if i == 3 {
+            draw_mascot(mut fb, r, p.mood(tele))
+            text_mid(mut fb, c, "you", x, 264.0, 7.0, 1.6, z.light, 0.9)
+            for j in 0..20 {
+                let m = p.motes[j]
+                if m.life <= 0.0 { continue }
+                let tone = if m.tone < 0.33 { z.warm } else if m.tone < 0.66 { z.cool } else { z.soft }
+                let a = unit(m.life * 2.0) * unit((1.0 - m.life) * 9.0)
+                ellipse(mut fb, r, m.x, m.y, 4.4, 3.6, tone, a)
+                line(mut fb, r, m.x + 3.6, m.y - 0.6, m.x + 3.6, m.y - 14.0, 1.9, tone, a)
+                line(mut fb, r, m.x + 3.6, m.y - 14.0, m.x + 9.0, m.y - 10.0, 2.6, tone, a)
+            }
+            continue
+        }
+        let b = p.band.crew[k]
+        let m = p.crew_mood(k, tele)
+        if i == 0 {
+            let hang = if m.sleepy > 0.5 { 40.0 } else { 9.0 }
+            draw_bunny(mut fb, r, m, [std.f32.clamp(-hang + b.lean * 0.6, -60.0, 60.0), std.f32.clamp(hang + 6.0 + b.lean * 0.6, -60.0, 60.0)], [b.limbs[0], b.limbs[1]])
+        } else if i == 1 { draw_whale(mut fb, r, m, b.limbs[0], tele[T_BAND + 8], b.limbs[2]) } else { draw_octopus(mut fb, r, m, b.limbs) }
+        // its name, and how far round it is
+        let on = tele[T_BAND + 1 + k] > 0.0 && tele[4] > 0.5
+        text_mid(mut fb, c, CREW_NAMES[k], x, 264.0, 7.0, 1.6, z.light, if on { 0.9 } else { 0.4 })
+        let step = tele[T_BAND + 4 + k].to_i32()
+        for j in 0i32..4 {
+            let now = on && step >= 0 && step / 4 % 4 == j
+            fill_circle(mut fb, c, x - 13.5 + j.to_f32() * 9.0, 274.0, if now { 2.8 } else { 1.8 }, if now { z.warm } else { z.light }, if now { 1.0 } else { 0.25 })
+        }
+    }
+}

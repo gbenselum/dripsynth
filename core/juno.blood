@@ -7,7 +7,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
     juno_body(mut fb, c)
     fill_box(mut fb, c, SCREEN_X - 3.0, SCREEN_Y - 3.0, SCREEN_W + 6.0, SCREEN_H + 6.0, 9.0, rgb(16.0, 17.0, 19.0), 1.0)
     draw_glass(mut fb, c)
-    name_words(mut fb, c, z.light, z.soft)
+    name_words(mut fb, c, z.light)
     // vents, with the two colours running into them
     for i in 0..5 {
         let y = 57.0 + i.to_f32() * 8.4
@@ -47,7 +47,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
 
     fill_box(mut fb, c, 171.0, 556.0, 970.0, 142.0, 3.0, rgb(9.0, 9.0, 11.0), 1.0)
     for i in 0..WIDGETS {
-        let w = widget(i, c.skin, c.solo)
+        let w = c.thing(i, c.skin)
         let cx = w.x + w.w * 0.5
         let cy = w.y + w.h * 0.5
         match w.kind {

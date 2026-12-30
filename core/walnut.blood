@@ -54,7 +54,7 @@ fn walnut_case(mut fb: [u32], c: Canvas) {
     walnut_stripes(mut fb, c)
     sunk(mut fb, c, SCREEN_X - 3.5, SCREEN_Y - 3.5, SCREEN_W + 7.0, SCREEN_H + 7.0, 11.0, rgb(12.0, 10.0, 9.0), k.dark)
     draw_glass(mut fb, c)
-    name_words(mut fb, c, z.light, z.soft)
+    name_words(mut fb, c, z.light)
 
     // the long slot, with its scale
     sunk(mut fb, c, 640.0, 106.0, 496.0, 68.0, 8.0, u.board, k.dark)
@@ -98,7 +98,7 @@ fn walnut_case(mut fb: [u32], c: Canvas) {
     sunk(mut fb, c, 171.0, 555.0, 970.0, 143.0, 5.0, rgb(9.0, 7.0, 6.0), k.dark)
     sunk(mut fb, c, 64.0, 557.0, 98.0, 139.0, 8.0, u.board, k.dark)
     for i in 0..WIDGETS {
-        let w = widget(i, WALNUT, c.solo)
+        let w = c.thing(i, WALNUT)
         let cx = w.x + w.w * 0.5
         match w.kind {
             .Knob => text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + (if w.w > 50.0 { 15.0 } else { 12.6 }), 5.6, 1.2, if i >= W_TIME { z.light } else { u.board_ink }, 1.0)

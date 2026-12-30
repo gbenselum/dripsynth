@@ -74,6 +74,7 @@ fn Panel.open_sheet(mut p: Panel, which: i32) {
     if p.open > 0 { p.shut_library() }
     if which == 1 { return p.open_library() }
     if which >= ADVANCED { return p.open_advanced(which) }
+    p.shut_riffs()
     p.open = which
     p.over = 0
     p.hand = 0

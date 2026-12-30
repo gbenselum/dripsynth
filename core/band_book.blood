@@ -1,0 +1,142 @@
+/// Your own patterns in files: they travel in the book with your sounds, and one by one to friends.
+namespace drip
+
+// the next kind of field in a file, after the sounds and what you like
+const A_RIFF: i32 = 3
+/// What comes before the name: part, bars, sound, feel, swing and eight roots.
+const RIFF_HEAD: u64 = 17
+
+fn ink_riff(mut out: [u8], mut at: u64, t: Riff) {
+    let used = 0u64
+    for i in 0..352 { if t.data[i] != 0u32 { used += 1 } }
+    ink_field(mut out, mut at, A_RIFF, RIFF_HEAD + 1 + t.name.n + used * 6)
+    ink(mut out, mut at, t.part.to_u32())
+    ink(mut out, mut at, t.bars.to_u32())
+    ink2(mut out, mut at, t.voice.to_u32())
+    ink(mut out, mut at, t.feel.to_u32())
+    ink4(mut out, mut at, t.swing.to_bits())
+    for i in 0..8 { ink(mut out, mut at, t.roots[i].to_u32()) }
+    ink(mut out, mut at, t.name.n.to_u32())
+    for i in 0..t.name.n { ink(mut out, mut at, t.name.b[i].to_u32()) }
+    for i in 0..352 {
+        if t.data[i] == 0u32 { continue }
+        ink2(mut out, mut at, i.to_u32())
+        ink4(mut out, mut at, t.data[i])
+    }
+}
+
+/// Reads a pattern, and whether it was a good one. Nothing in it can be out of its range.
+fn read_riff(b: [u8]) -> (Riff, bool) {
+    let t = no_riff(BEAT)
+    if b.len() < RIFF_HEAD + 1 { return (t, false) }
+    let part = b[0].to_i32()
+    let bars = b[1].to_i32()
+    let swing = std.f32.from_bits(read4(b, 5))
+    if part > CHORDS || (bars != 1 && bars != 2 && bars != 4) || (part == BEAT && bars == 4) || !std.f32.is_finite(swing) { return (t, false) }
+    t = no_riff(part)
+    t.bars = bars
+    // a sound of someone else's own is not here, so the first one of the part stands in
+    let voice = read2(b, 2).to_i32()
+    if (part == BEAT && voice >= 1 && voice <= KIT_COUNT) || (part != BEAT && voice < PRESET_COUNT) { t.voice = voice }
+    t.feel = std.num.min(b[4].to_i32(), 15)
+    t.swing = std.f32.clamp(swing, 0.0, 1.0)
+    for i in 0..8 { t.roots[i] = std.num.min(b[9 + i].to_i32(), 48) }
+    let long = b[RIFF_HEAD].to_u64()
+    let at = RIFF_HEAD + 1 + long
+    if at > b.len() || (b.len() - at) % 6 != 0 { return (t, false) }
+    for i in 0..std.num.min(long, RIFF_NAME) {
+        let c = riff_letter(b[RIFF_HEAD + 1 + i].to_i32())
+        if c != 0u8 { t.name.letter(c) }
+    }
+    let room: u64 = if part == BEAT { 352 } else if part == CHORDS { bars.to_u64() * 16 * CHORD_VOICES } else { bars.to_u64() * 16 }
+    for k in 0..(b.len() - at) / 6 {
+        let i = read2(b, at + k * 6).to_u64()
+        if i < room { t.data[i] = std.num.min(read4(b, at + k * 6 + 2), BIG.to_u32() - 1u32) }
+    }
+    (t, !empty_riff(t))
+}
+
+/// Adds one that came from a file. One you have already stays alone, and one that only has the
+/// name of yours gets another name.
+fn Panel.add_riff(mut p: Panel, from: Riff) -> i32 {
+    let t = from.clone()
+    for i in 0..p.band.count.to_u64() { if same_riff(p.band.own[i], t) { return i.to_i32() } }
+    if t.name.n == 0 || p.riff_named(t) { t.name = p.fresh_name(t.part) }
+    p.keep_riff(t)
+}
+
+fn Panel.riff_named(p: Panel, t: Riff) -> bool {
+    for i in 0..p.band.count.to_u64() {
+        let o = p.band.own[i]
+        if o.part == t.part && o.name.n == t.name.n && holds(o.name, t.name, 0, t.name.n) { return true }
+    }
+    false
+}
+
+/// Reads all patterns of a file that is whole. Returns how many there were and where the last one
+/// went, or -1 when some had no room.
+fn Panel.read_riffs(mut p: Panel, b: [u8]) -> (i32, i32) {
+    let count = 0i32
+    let last = -1i32
+    let full = false
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { break }
+        at = to
+        if tag != A_RIFF { continue }
+        let (t, ok) = read_riff(b[from..to])
+        if !ok { continue }
+        count += 1
+        last = p.add_riff(t)
+        if last < 0 { full = true }
+    }
+    (count, if full { -1 } else { last })
+}
+
+/// A pattern from a friend goes on the key you are at, when the panel of its part is open.
+fn Panel.riffs_came(mut p: Panel, count: i32, last: i32) {
+    if last < 0 {
+        p.say_riff(N_FULL)
+        return
+    }
+    p.say_riff(N_CAME)
+    if count != 1 || !grooving(p.deep) || drumming(p.deep) || p.groove_rec() > 0 { return }
+    let part = p.band.own[last.to_u64()].part
+    if p.band.sheet != part + 1 { p.open_riffs(part) }
+    p.band.yours = 1
+    p.fill_key(last)
+    p.look_where()
+}
+
+fn riff_in(b: [u8], t: Riff) -> bool {
+    if b.len() < 6 { return false }
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return false }
+        at = to
+        if tag != A_RIFF { continue }
+        let (o, ok) = read_riff(b[from..to])
+        if ok && same_riff(o, t) { return true }
+    }
+    false
+}
+
+/// Another drip wrote the book: what it added comes in, and what it took out goes.
+fn Panel.merge_riffs(mut p: Panel, base: [u8], theirs: [u8]) {
+    let i = 0i32
+    while i < p.band.count {
+        let t = p.band.own[i.to_u64()].clone()
+        if riff_in(base, t) && !riff_in(theirs, t) { p.drop_riff(i) } else { i += 1 }
+    }
+    let at = 6u64
+    while at < theirs.len() {
+        let (tag, from, to) = read_field(theirs, at)
+        if tag < 0 { break }
+        at = to
+        if tag != A_RIFF { continue }
+        let (t, ok) = read_riff(theirs[from..to])
+        if ok && !riff_in(base, t) { p.add_riff(t) }
+    }
+}

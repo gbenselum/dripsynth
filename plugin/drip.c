@@ -40,9 +40,9 @@ enum {
     CC_FIRST = 1000, CCS = 131, CC_END = CC_FIRST + 16 * CCS, CC_BEND = 129, CC_PROGRAM = 130,
     EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
     // The deep values come after those. A slot counts the parameters and then all deep values.
-    DEEP_FIRST = 4000, DEEP = 2208, SLOTS = PARAMS + DEEP,
+    DEEP_FIRST = 4000, DEEP = 5384, SLOTS = PARAMS + DEEP,
     SETTINGS = 198, S_CHANNEL = 0, QUEUES = 512,
-    TELEMETRY = 448, RECTS = 512, NOTES = 64, BEND = -1,
+    TELEMETRY = 480, RECTS = 512, NOTES = 64, BEND = -1,
     DRUMS = 11,  // kinds of drums, each with an output of its own
     CHUNK = 512, // samples to render at once, a multiple of what the engine renders at once
     WIDTH = 1200, HEIGHT = 760,
@@ -72,7 +72,7 @@ typedef struct Drip {
     Steinberg_Vst_IUnitInfoVtbl *units;
     atomic_uint refs;
 
-    drip_Engine *engine;
+    drip_Crew *engine;
     double rate;
     drip_Midi *ears;             // what MIDI means; only the audio thread touches it
     uint32_t moved[CCS * 16 / 32 + 1]; // controllers the host has moved so far

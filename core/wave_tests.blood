@@ -18,7 +18,11 @@ fn with_engine(which: i32) needs { std.Unsafe, Hall } {
 @c_fn("drip_test_hall")
 fn test_hall(mut e: Engine, which: i32) {
     e.init(48000.0)
-    if which == 0 { all_heard(mut e) } else { comes_back(mut e) }
+    match which {
+        0 => all_heard(mut e)
+        1 => comes_back(mut e)
+        _ => take_from_the_start(mut e)
+    }
 }
 
 test "every sound of the wave bank is heard, stays under the limit and ends" { provide { std.Unsafe } { provide { Hall } { with_engine(0) } } }

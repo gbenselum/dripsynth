@@ -64,8 +64,6 @@ fn drip_case(mut fb: [u32], c: Canvas) {
 
     // name and speaker
     text(mut fb, c, "drip", 641.0, 90.0, 19.0, 5.2, z.light, 1.0)
-    text(mut fb, c, either(c, "glass + velvet", "mono 70"), 732.0, 75.0, 6.8, 1.35, z.light, 0.95)
-    text(mut fb, c, either(c, "polyphonic synthesizer", "one fat voice + a whale"), 732.0, 92.0, 6.8, 1.35, z.soft, 0.95)
     for gy in 0..5 {
         for gx in 0..15 {
             let x = 952.0 + gx.to_f32() * 9.4
@@ -88,7 +86,7 @@ fn drip_case(mut fb: [u32], c: Canvas) {
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, z.soft, 0.9)
 
     for i in 0..WIDGETS {
-        let w = widget(i, DRIP, c.solo)
+        let w = c.thing(i, DRIP)
         let cx = w.x + w.w * 0.5
         let cy = w.y + w.h * 0.5
         match w.kind {

@@ -264,7 +264,7 @@ const start = async () => {
         drain();
       } catch {} // a folder, or a file that went away
     }
-    tell(sounds ? `${sounds} ${sounds === 1 ? 'sound' : 'sounds'} came in.` : big && !read ? 'That file is too big to be sounds.' : 'No sounds in there. Try a .syx or a .drip file.');
+    tell(sounds ? `${sounds} came in.` : big && !read ? 'That file is too big.' : 'Nothing for drip in there. Try a .syx or a .drip file.');
   };
   files.addEventListener('change', () => { takeFiles(files.files); files.value = ''; });
   // A phone may grey out endings it has never heard of.

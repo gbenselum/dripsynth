@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
 <p align="center"><b>A small synthesizer with four big engines and a drop who sings along.</b><br>
-754 sounds · a fat mono synth · a drum machine with 12 kits · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
+754 sounds · a fat mono synth · a drum machine with 12 kits · a groove box with 108 patterns · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
@@ -148,6 +148,18 @@ Choose **drums** in the menu. The whole panel turns into a drum machine, and the
 
 There are 12 kits and a set of ready beats on the screen. In the plugin the beat follows your song, and every drum can still have its own output.
 
+## The groove box
+
+<p align="center"><img src="media/groove.jpg" width="720" alt="drip as a groove box: a bunny, a whale and an octopus play a beat, a bass line and chords while the drop sings along, above a row of twelve pattern keys"></p>
+
+Press **groove** on the case and the drop gets a band: a bunny on the beat, a whale on the bass and an octopus on the chords. You play on top. **solo** brings the synth back as it was.
+
+- **Twelve keys.** Four beats, four bass lines and four chord patterns, each with its shape drawn on it. Tap one and it plays, tap another and it changes on the next bar, tap it again and it stops. The keys `1` to `=` do the same.
+- **They listen to each other.** The bass follows the chords, whichever two you put together.
+- **More patterns.** The arrows at the end of each four open the whole list: 36 for each player. Pick one and it goes on the key. There you also change the sound, how loud it is, and the tune.
+- **Your own.** **record** loops while you play a bass line or chords on the keys, and every note stays. **make a beat** takes you to the drum machine, and **done** brings your beat back to its key.
+- **Keep and share.** What you make is kept under **yours**, in every song. **share** gives you a small `.drip` file, and **open a file** brings one in. You can drop one on drip too.
+
 ## The advanced panel
 
 Five pages, for when you want to go further.
@@ -214,7 +226,7 @@ On Linux, opening and saving files needs `zenity` or `kdialog`.
 
 ## Who lives in the screen
 
-A drop in the synth, a whale in the mono synth and a bunny in the drum machine. They sing when you play, nod to the beat, doze off when nothing happens, and do not like to be poked. Turn knobs while nothing plays, and they take out a phone and set something up too.
+A drop in the synth, a whale in the mono synth and a bunny in the drum machine. In the groove box all of them play together, with an octopus on the chords. They sing when you play, nod to the beat, doze off when nothing happens, and do not like to be poked. Turn knobs while nothing plays, and they take out a phone and set something up too.
 
 ## Skins
 

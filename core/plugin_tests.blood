@@ -8,17 +8,23 @@ fn same(a: Label, b: Label) -> bool {
 }
 
 test "no two things a host can automate have the same name" {
-    let names: [Label; 2282] = [label(); 2282]
+    let names: [Label; 2322] = [label(); 2322]
     for i in 0..74 { names[i].add(HOST_NAMES[i]) }
-    for i in 0..2208 { deep_name(i, mut names[74 + i]) }
-    for i in 0..2282 {
+    for i in 0..G_OWN { deep_name(i, mut names[74 + i]) }
+    for i in 0..2322 {
         assert i >= 74 || names[i].n > 0
         for j in 0..i { assert names[i].n == 0 || !same(names[i], names[j]) }
+    }
+    // the notes of your own patterns are kept with the song, and are nothing to turn
+    for i in G_OWN..DEEP {
+        let l = label()
+        deep_name(i, mut l)
+        assert l.n == 0
     }
 }
 
 test "every value has a folder" {
-    for i in 0u64..2282u64 {
+    for i in 0u64..5458u64 {
         let g = host_group(i)
         assert g >= 0 && g < 9
     }

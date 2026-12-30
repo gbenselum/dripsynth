@@ -1,0 +1,517 @@
+/// Groove mode: a beat, a bass line and chords that play along with you, on four keys each.
+///
+/// A key holds a pattern: one of the factory's, or one of yours, which it carries with it, so that
+/// a song keeps its patterns wherever it goes. All of them read into a `Riff`, which the player
+/// plays and the panel draws.
+namespace drip
+
+pub const BEAT: i32 = 0
+pub const BASS: i32 = 1
+pub const CHORDS: i32 = 2
+pub const CREW_NAMES: [str; 3] = ["beat", "bass", "chords"]
+
+/// The deep values of groove mode start here.
+pub const D_GROOVE: u64 = 2208
+/// Whether groove mode is on.
+pub const G_MODE: u64 = 2208
+/// Which key of the beat, the bass and the chords plays: 0 for none.
+pub const G_ON: u64 = 2209
+/// How loud each of them is.
+pub const G_LOUD: u64 = 2212
+/// How far the bass and the chords are moved, in semitones from the middle.
+pub const G_TUNE: u64 = 2215
+/// How much the kick pushes the bass and the chords away.
+pub const G_PUMP: u64 = 2216
+/// The key that is being recorded, from 1 to 12, or 0.
+pub const G_REC: u64 = 2217
+/// What is on each of the twelve keys: 0 for one of your own, or the number of a factory pattern.
+pub const G_WHAT: u64 = 2220
+/// The sound each key uses instead of its pattern's own. 0 leaves it.
+pub const G_VOICE: u64 = 2232
+/// Your own patterns, a block for each key.
+pub const G_OWN: u64 = 2248
+
+pub const KEYS_EACH: i32 = 4
+const WHATS: i32 = 65
+const HEAD: u64 = 16
+const H_BARS: u64 = 0
+const H_SWING: u64 = 1
+const H_VOICE: u64 = 2
+const H_FEEL: u64 = 3
+const H_NAME: u64 = 4
+const H_ROOTS: u64 = 8
+pub const RIFF_NAME: u64 = 12
+/// How much each part writes: two drums to a number, one note to a step, or five.
+const DATA: [u64; 3] = [352, 64, 320]
+const BLOCKS: [u64; 4] = [0, 1472, 1792, 3136]
+pub const CHORD_VOICES: u64 = 5
+const BIG: i32 = 1048576
+const NAME_SIGNS: str = " abcdefghijklmnopqrstuvwxyz0123456789-.'&+!?"
+
+/// Where the block of a key starts. The keys count from 0 to 11.
+pub fn own_block(key: i32) -> u64 {
+    let part = (key / 4).to_u64()
+    G_OWN + BLOCKS[part] + (key % 4).to_u64() * (HEAD + DATA[part])
+}
+
+/// The key whose block a deep value sits in, or -1.
+fn block_of(id: u64) -> i32 {
+    if id < G_OWN { return -1 }
+    let at = id - G_OWN
+    let part = if at >= BLOCKS[2] { 2u64 } else if at >= BLOCKS[1] { 1u64 } else { 0u64 }
+    (part * 4 + (at - BLOCKS[part]) / (HEAD + DATA[part])).to_i32()
+}
+
+/// How far into its block a deep value sits.
+fn block_place(id: u64) -> u64 { id - own_block(block_of(id)) }
+
+pub fn grooving(deep: [f32; 5384]) -> bool { deep[G_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
+
+// ---- deep values
+
+/// What is on the keys at first. These all go together.
+const FIRST_KEYS: [i32; 12] = [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]
+
+pub fn groove_rest(id: u64) -> f32 {
+    if id >= G_LOUD && id < G_TUNE { return 0.7 }
+    if id == G_TUNE { return 0.5 }
+    if id == G_PUMP { return 0.3 }
+    if id >= G_WHAT && id < G_WHAT + 12 { return choice_value(FIRST_KEYS[id - G_WHAT], WHATS) }
+    0.0
+}
+
+pub fn groove_choices(id: u64) -> i32 {
+    if id == G_MODE { return 2 }
+    if id >= G_ON && id < G_LOUD { return KEYS_EACH + 1 }
+    if id >= G_LOUD && id < G_TUNE { return 0 }
+    if id == G_TUNE { return 25 }
+    if id == G_PUMP { return 0 }
+    if id == G_REC { return 13 }
+    if id >= G_WHAT && id < G_WHAT + 12 { return WHATS }
+    if id >= G_VOICE && id < G_VOICE + 12 { return 1025 }
+    if id < G_OWN { return 2 }
+    let at = block_place(id)
+    if at == H_BARS { return 4 }
+    if at == H_SWING { return 101 }
+    if at == H_VOICE { return 1024 }
+    if at == H_FEEL { return 16 }
+    if at >= H_NAME && at < H_ROOTS { return 262144 }
+    if at < HEAD { return 64 }
+    BIG
+}
+
+pub fn groove_text(id: u64, v: f32, mut l: Label) {
+    let n = groove_choices(id)
+    if id == G_MODE { return l.add(if v >= 0.5 { "groove" } else { "solo" }) }
+    if id >= G_ON && id < G_LOUD { return if choice(v, n) == 0 { l.add("off") } else { l.number(choice(v, n)) } }
+    if id == G_TUNE {
+        let by = choice(v, n) - 12
+        if by > 0 { l.add("+") }
+        return l.number(by)
+    }
+    if n > 0 { l.number(choice(v, n)) } else { percent(v, mut l) }
+}
+
+pub fn groove_name(id: u64, mut l: Label) {
+    if id == G_MODE { return l.add("groove mode") }
+    if id >= G_ON && id < G_LOUD {
+        l.add(CREW_NAMES[id - G_ON])
+        return l.add(" key")
+    }
+    if id >= G_LOUD && id < G_TUNE {
+        l.add(CREW_NAMES[id - G_LOUD])
+        return l.add(" volume")
+    }
+    if id == G_TUNE { return l.add("band transpose") }
+    if id == G_PUMP { l.add("band pump") }
+}
+
+// ---- a tune
+
+/// A pattern, ready to play or to draw. A number of the beat holds two drums. A number of the
+/// others holds a note: 7 bits of pitch, 3 of strength, 6 of length and 2 of how late it is.
+@repr(C)
+pub struct Riff {
+    part: i32,
+    bars: i32,
+    swing: f32,
+    /// The kit of a beat, or the sound in the library.
+    voice: i32,
+    /// How loosely the notes of a chord fall.
+    feel: i32,
+    name: Label,
+    /// The root of the chord in each half bar. A bass has its own, for when no chords play.
+    roots: [i32; 8],
+    data: [u32; 352],
+}
+
+pub fn no_riff(part: i32) -> Riff {
+    Riff { part, bars: 1, swing: 0.0, voice: FIRST_VOICES[part.to_u64()], feel: 0, name: label(), roots: [0; 8], data: [0u32; 352] }
+}
+
+const FIRST_VOICES: [i32; 3] = [1, 603, 654]
+
+pub fn riff_steps(t: Riff) -> i32 { t.bars * 16 }
+
+pub fn empty_riff(t: Riff) -> bool {
+    for i in 0..352 { if t.data[i] != 0u32 { return false } }
+    true
+}
+
+@derive(Copy)
+pub struct Note { pitch: i32, level: i32, len: i32, late: i32 }
+
+pub fn riff_note(v: u32) -> Note {
+    Note { pitch: (v & 127u32).to_i32(), level: ((v >> 7u32) & 7u32).to_i32(), len: ((v >> 10u32) & 63u32).to_i32() + 1, late: ((v >> 16u32) & 3u32).to_i32() }
+}
+
+pub fn note_bits(n: Note) -> u32 {
+    std.num.clamp(n.pitch, 0, 127).to_u32() | std.num.clamp(n.level, 0, 7).to_u32() << 7u32 | (std.num.clamp(n.len, 1, 64) - 1).to_u32() << 10u32 | std.num.clamp(n.late, 0, 3).to_u32() << 16u32
+}
+
+/// What a beat has at a step of one drum.
+pub fn riff_cell(t: Riff, lane: u64, step: u64) -> Cell {
+    let at = step * 11 + lane
+    let v = if at % 2 == 0 { t.data[at / 2] & 1023u32 } else { t.data[at / 2] >> 10u32 }
+    cell_of(choice_value(v.to_i32(), CELL_CHOICES))
+}
+
+pub fn set_cell(mut t: Riff, lane: u64, step: u64, k: Cell) {
+    let at = step * 11 + lane
+    let v = choice(k.value(), CELL_CHOICES).to_u32()
+    t.data[at / 2] = if at % 2 == 0 { (t.data[at / 2] & 0xffc00u32) | v } else { (t.data[at / 2] & 1023u32) | v << 10u32 }
+}
+
+// ---- harmony
+
+/// A root and what stands on it: 0 for nothing, else 1 and the root, 12 more for a major third and
+/// 24 more for a major seventh.
+fn root_code(root: i32, major: bool, seventh: bool) -> i32 { 1 + root + (if major { 12 } else { 0 }) + (if seventh { 24 } else { 0 }) }
+
+/// Where the bass puts its lowest root for a chord, from C.
+fn bass_shift(code: i32) -> i32 {
+    if code <= 0 { return 0 }
+    let root = (code - 1) % 12
+    if root > 7 { root - 12 } else { root }
+}
+
+/// A bass line is written over a minor chord. This is the same step over another one.
+fn over_chord(by: i32, code: i32) -> i32 {
+    if code <= 0 { return by }
+    let class = ((by % 12) + 12) % 12
+    let k = (code - 1) / 12
+    if class == 3 && k % 2 == 1 { return by + 1 }
+    if class == 10 && k >= 2 { return by + 1 }
+    by
+}
+
+/// The way back, to write down what was played.
+fn from_chord(by: i32, code: i32) -> i32 {
+    if code <= 0 { return by }
+    let class = ((by % 12) + 12) % 12
+    let k = (code - 1) / 12
+    if class == 4 && k % 2 == 1 { return by - 1 }
+    if class == 11 && k >= 2 { return by - 1 }
+    by
+}
+
+/// A bass note is written from here, and this is the C it stands for.
+const BASS_HOME: i32 = 64
+const BASS_LOW: i32 = 36
+
+pub fn bass_note(pitch: i32, code: i32) -> i32 { BASS_LOW + bass_shift(code) + over_chord(pitch - BASS_HOME, code) }
+
+pub fn bass_pitch(note: i32, code: i32) -> i32 { BASS_HOME + from_chord(note - BASS_LOW - bass_shift(code), code) }
+
+fn has_tone(has: [i32; 12], i: i32) -> bool { has[(i % 12).to_u64()] > 0 }
+
+/// Names the chord in twelve flags, one for each note there is, or gives 0. The lowest note counts most.
+fn chord_code(has: [i32; 12], low: i32) -> i32 {
+    let best = 0i32
+    let code = 0i32
+    for r in 0i32..12 {
+        if !has_tone(has, r) { continue }
+        let third = if has_tone(has, r + 4) || has_tone(has, r + 3) { 3 } else { 0 }
+        let score = 2 + third + (if has_tone(has, r + 7) { 3 } else { 0 }) + (if has_tone(has, r + 10) || has_tone(has, r + 11) { 1 } else { 0 }) + (if r == low { 2 } else { 0 })
+        if score > best {
+            best = score
+            code = root_code(r, has_tone(has, r + 4) && !has_tone(has, r + 3), has_tone(has, r + 11) && !has_tone(has, r + 10))
+        }
+    }
+    code
+}
+
+/// Finds the chords in what you played, for the bass to follow.
+pub fn find_roots(mut t: Riff) {
+    let last = 0i32
+    for half in 0..8 {
+        if half.to_i32() >= t.bars * 2 { t.roots[half] = 0 } else {
+            let has: [i32; 12] = [0; 12]
+            let low = 128i32
+            for step in 0..(t.bars * 16).to_u64() {
+                for v in 0..CHORD_VOICES {
+                    let n = riff_note(t.data[step * CHORD_VOICES + v])
+                    if n.level == 0 || step >= half * 8 + 8 || step.to_i32() + n.len <= half.to_i32() * 8 { continue }
+                    has[(n.pitch % 12).to_u64()] = 1
+                    low = std.num.min(low, n.pitch)
+                }
+            }
+            let code = chord_code(has, low % 12)
+            if code > 0 { last = code }
+            t.roots[half] = last
+        }
+    }
+    // what comes before the first chord belongs to the last one, as the pattern goes round
+    for half in 0..(t.bars * 2).to_u64() { if t.roots[half] == 0 { t.roots[half] = last } }
+}
+
+/// The chord at a step of the clock.
+pub fn root_at(t: Riff, step: i64) -> i32 { t.roots[(wrap_step(step, t.bars * 16) / 8).to_u64()] }
+
+pub fn wrap_step(step: i64, len: i32) -> i32 {
+    let n = len.to_i64()
+    (((step % n) + n) % n).to_i32()
+}
+
+// ---- tunes and deep values
+
+/// Reads what is on a key.
+pub fn read_key(deep: [f32; 5384], key: i32, mut t: Riff) {
+    let part = key / 4
+    let k = key.to_u64()
+    let what = choice(deep[G_WHAT + k], WHATS)
+    if what > 0 { factory_riff(part, what - 1, mut t) } else { read_block(deep, key, mut t) }
+    let voice = choice(deep[G_VOICE + k], 1025)
+    if voice > 0 { t.voice = voice - 1 }
+}
+
+fn read_block(deep: [f32; 5384], key: i32, mut t: Riff) {
+    let part = key / 4
+    let at = own_block(key)
+    t = no_riff(part)
+    t.bars = choice(deep[at + H_BARS], 4) + 1
+    t.swing = deep[at + H_SWING]
+    t.voice = choice(deep[at + H_VOICE], 1024)
+    t.feel = choice(deep[at + H_FEEL], 16)
+    let signs = NAME_SIGNS
+    for i in 0..RIFF_NAME {
+        let three = choice(deep[at + H_NAME + i / 3], 262144)
+        let c = (three >> (i % 3 * 6).to_i32()) & 63
+        if c > 0 { t.name.letter(signs.byte(std.num.min(c - 1, 43).to_u64())) }
+    }
+    for i in 0..8 { t.roots[i] = std.num.min(choice(deep[at + H_ROOTS + i], 64), 48) }
+    for i in 0..DATA[part.to_u64()] { t.data[i] = choice(deep[at + HEAD + i], BIG).to_u32() }
+}
+
+fn name_sign(c: u8) -> i32 {
+    let signs = NAME_SIGNS
+    for i in 0..signs.len() { if signs.byte(i) == c { return i.to_i32() + 1 } }
+    1
+}
+
+/// Puts one of your own on a key.
+fn Panel.write_key(mut p: Panel, key: i32, t: Riff) {
+    let at = own_block(key)
+    p.put(at + H_BARS, choice_value(t.bars - 1, 4))
+    p.put(at + H_SWING, t.swing)
+    p.put(at + H_VOICE, choice_value(t.voice, 1024))
+    p.put(at + H_FEEL, choice_value(t.feel, 16))
+    for i in 0..4 {
+        let three = 0i32
+        for j in 0..3 {
+            let k = i * 3 + j
+            if k < t.name.n { three = three | name_sign(t.name.b[k]) << (j * 6).to_i32() }
+        }
+        p.put(at + H_NAME + i, choice_value(three, 262144))
+    }
+    for i in 0..8 { p.put(at + H_ROOTS + i, choice_value(t.roots[i], 64)) }
+    for i in 0..DATA[(key / 4).to_u64()] { p.put(at + HEAD + i, choice_value(t.data[i].to_i32(), BIG)) }
+    p.put(G_WHAT + key.to_u64(), 0.0)
+}
+
+// ---- the factory's patterns
+
+/// A beat. `form` says which row each bar plays. A row has a letter for each drum and sixteen steps.
+struct BeatLine { name: str, kit: i32, swing: f32, feel: i32, form: str, rows: [str; 3] }
+
+/// A bass line, over whatever chord there is: `1` to `8` for the steps of the scale from its root,
+/// `9` and `0` above that, `l` the fifth and `s` the seventh below, `n` a step under the root and
+/// `h` the blue note. `-` holds the note and `.` rests. How hard each one is may follow. `prog` is what it
+/// follows when no chords play.
+struct BassLine { name: str, voice: i32, swing: f32, prog: str, form: str, rows: [str; 3] }
+
+/// Chords. `prog` shares the bars out evenly. In a row, `1` to `7` plays the whole chord that hard, and
+/// `a` to `e` one note of it, from the bottom, or harder as `A` to `E`. `ring` holds those longer.
+struct ChordLine { name: str, voice: i32, swing: f32, feel: i32, ring: i32, prog: str, form: str, rows: [str; 3] }
+
+pub fn factory_count(part: i32) -> i32 { if part == BEAT { BEAT_COUNT } else if part == BASS { BASS_COUNT } else { CHORD_COUNT } }
+
+pub fn factory_riff(part: i32, n: i32, mut t: Riff) {
+    t = no_riff(part)
+    let k = std.num.clamp(n, 0, factory_count(part) - 1).to_u64()
+    if part == BEAT { read_beat(k, mut t) } else if part == BASS { read_bass(k, mut t) } else { read_chords(k, mut t) }
+}
+
+fn row_of(form: str, bar: u64) -> u64 { std.num.clamp(form.byte(bar).to_i32() - 97, 0, 2).to_u64() }
+
+fn read_beat(n: u64, mut t: Riff) {
+    t.name.add(BEAT_LINES[n].name)
+    t.voice = BEAT_LINES[n].kit
+    t.swing = BEAT_LINES[n].swing
+    t.feel = BEAT_LINES[n].feel
+    let form = BEAT_LINES[n].form
+    t.bars = form.len().to_i32()
+    let signs = LANE_SIGNS
+    for bar in 0..form.len() {
+        let s = BEAT_LINES[n].rows[row_of(form, bar)]
+        let at = 0u64
+        while at + 16 < s.len() {
+            for lane in 0..11 {
+                if s.byte(at) != signs.byte(lane) { continue }
+                for i in 0..16 { set_cell(mut t, lane, bar * 16 + i, sign_cell(s.byte(at + 1 + i).to_i32())) }
+            }
+            at += 18
+        }
+    }
+}
+
+const BASS_SIGNS: str = "1234567890lsnhd"
+const BASS_STEPS: [i32; 15] = [0, 2, 3, 5, 7, 9, 10, 12, 14, 15, -5, -2, -1, 6, -12]
+
+/// How long what starts at a step of a row lasts, up to the next thing in the pattern.
+fn held_for(form: str, rows: [str; 3], from: u64) -> i32 {
+    let n = 1i32
+    for i in from + 1..form.len() * 16 {
+        let s = rows[row_of(form, i / 16)]
+        if s.byte(i % 16) != '-' { break }
+        n += 1
+    }
+    n
+}
+
+fn read_bass(n: u64, mut t: Riff) {
+    t.name.add(BASS_LINES[n].name)
+    t.voice = BASS_LINES[n].voice
+    t.swing = BASS_LINES[n].swing
+    let form = BASS_LINES[n].form
+    t.bars = form.len().to_i32()
+    let words = count_words(BASS_LINES[n].prog)
+    if words > 0 {
+        for half in 0..form.len() * 2 {
+            let notes: [i32; 5] = [0; 5]
+            let (from, to) = word_at(BASS_LINES[n].prog, half * 8 / (form.len() * 16 / words))
+            t.roots[half] = read_chord(BASS_LINES[n].prog[from..to], mut notes)
+        }
+    }
+    let signs = BASS_SIGNS
+    for i in 0..form.len() * 16 {
+        let s = BASS_LINES[n].rows[row_of(form, i / 16)]
+        let c = s.byte(i % 16)
+        for k in 0..15 {
+            if signs.byte(k) != c { continue }
+            let level = if s.len() >= 33 && s.byte(17 + i % 16) >= '1' { s.byte(17 + i % 16).to_i32() - 48 } else { 5 }
+            t.data[i] = note_bits(Note { pitch: BASS_HOME + BASS_STEPS[k], level, len: held_for(form, BASS_LINES[n].rows, i), late: 0 })
+        }
+    }
+}
+
+const KIND_COUNT: u64 = 17
+const KIND_NAMES: [str; 17] = ["", "m", "7", "m7", "M7", "m9", "M9", "9", "13", "sus", "add", "69", "m11", "o7", "m7b", "+7", "m6"]
+/// The third and the seventh first, then the colours, then the root.
+const KIND_STEPS: [[i32; 5]; 17] = [
+    [4, 0, 7, 12, 7], [3, 0, 7, 12, 7], [4, 10, 7, 12, 0], [3, 10, 7, 12, 0], [4, 11, 7, 12, 0], [3, 10, 14, 7, 0], [4, 11, 14, 7, 0], [4, 10, 14, 7, 0], [4, 10, 21, 14, 0],
+    [5, 10, 14, 7, 0], [4, 7, 14, 12, 0], [4, 9, 14, 7, 0], [3, 10, 17, 14, 0], [3, 9, 6, 12, 0], [3, 10, 6, 12, 0], [4, 10, 8, 12, 0], [3, 9, 14, 7, 0],
+]
+const KIND_MAJOR: [i32; 17] = [1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0]
+const LETTER_STEPS: [i32; 7] = [9, 11, 0, 2, 4, 5, 7]
+
+/// Reads a chord such as `Ebm9`: its notes from the bottom, and what the bass has to know. Gives 0 for
+/// one that makes no sense.
+fn read_chord(s: view str, mut notes: [i32; 5]) -> i32 {
+    if s.len() == 0 || s.byte(0) < 'A' || s.byte(0) > 'G' { return 0 }
+    let root = LETTER_STEPS[(s.byte(0) - 'A').to_u64()]
+    let at = 1u64
+    if s.len() > 1 && (s.byte(1) == 'b' || s.byte(1) == '#') {
+        root = (root + (if s.byte(1) == 'b' { 11 } else { 1 })) % 12
+        at = 2
+    }
+    for k in 0..KIND_COUNT {
+        let name = KIND_NAMES[k]
+        if name.len() != s.len() - at { continue }
+        let same = true
+        for i in 0..name.len() { if name.byte(i) != s.byte(at + i) { same = false } }
+        if !same { continue }
+        for v in 0..5 {
+            // the root goes at the bottom, the third and seventh in the middle, and the colours on top
+            let floor = if v == 4 { 48 } else if v < 2 { 53 } else { 58 }
+            notes[v] = floor + (root + KIND_STEPS[k][v] - floor % 12 + 24) % 12
+        }
+        for i in 0..5 {
+            for j in 0..4 {
+                if notes[j] > notes[j + 1] {
+                    let was = notes[j]
+                    notes[j] = notes[j + 1]
+                    notes[j + 1] = was
+                }
+            }
+        }
+        return root_code(root, KIND_MAJOR[k] == 1, k == 4 || k == 6)
+    }
+    0
+}
+
+fn count_words(s: view str) -> u64 {
+    let n = 0u64
+    for i in 0..s.len() { if s.byte(i) != ' ' && (i == 0 || s.byte(i - 1) == ' ') { n += 1 } }
+    n
+}
+
+/// The word at a place, from its first letter to its last.
+fn word_at(s: view str, place: u64) -> (u64, u64) {
+    let n = 0u64
+    for i in 0..s.len() {
+        if s.byte(i) == ' ' || (i > 0 && s.byte(i - 1) != ' ') { continue }
+        if n == place {
+            let to = i
+            while to < s.len() && s.byte(to) != ' ' { to += 1 }
+            return (i, to)
+        }
+        n += 1
+    }
+    (0, 0)
+}
+
+fn read_chords(n: u64, mut t: Riff) {
+    let line = CHORD_LINES[n]
+    t.name.add(line.name)
+    t.voice = line.voice
+    t.swing = line.swing
+    t.feel = line.feel
+    let form = line.form
+    t.bars = form.len().to_i32()
+    let steps = form.len() * 16
+    let each = steps / count_words(line.prog)
+    for half in 0..form.len() * 2 {
+        let notes: [i32; 5] = [0; 5]
+        let (from, to) = word_at(line.prog, half * 8 / each)
+        t.roots[half] = read_chord(line.prog[from..to], mut notes)
+    }
+    for i in 0..steps {
+        let s = line.rows[row_of(form, i / 16)]
+        let c = s.byte(i % 16).to_i32()
+        if c == 45 || c == 46 { continue }
+        let notes: [i32; 5] = [0; 5]
+        // what comes just before a change already plays the next chord
+        let ahead = if i % each >= each - 2 && c < 65 && held_for(form, line.rows, i) > 2 { i + 2 } else { i }
+        let (from, to) = word_at(line.prog, ahead % steps / each)
+        read_chord(line.prog[from..to], mut notes)
+        let len = held_for(form, line.rows, i)
+        for v in 0..CHORD_VOICES {
+            let level = c - 48
+            if c >= 97 { level = if c - 97 == v.to_i32() { 4 } else { 0 } } else if c >= 65 { level = if c - 65 == v.to_i32() { 6 } else { 0 } }
+            if v > 0 && notes[v] == notes[v - 1] { level = 0 }
+            if level <= 0 { continue }
+            t.data[i * CHORD_VOICES + v] = note_bits(Note { pitch: notes[v], level, len: std.num.min(if c >= 65 { len + line.ring } else { len }, 64), late: 0 })
+        }
+    }
+}
