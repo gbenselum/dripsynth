@@ -1,5 +1,8 @@
 // The sound side of the page. It runs in an AudioWorklet, or in the page itself where the browser
 // has none. All the sound comes from drip.wasm; this only passes bytes and messages.
+// What a message is about. Each is four numbers: one of these, and three that go with it.
+const T_PARAM = 1, T_NOTE = 2, T_MIDI = 3, T_DEEP = 4;
+
 class DripSound {
   constructor(bytes, rate) {
     const w = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
@@ -17,11 +20,15 @@ class DripSound {
     this.tele = block(this.size * 4);
     w.drip_engine_init(this.engine, rate);
   }
-  take([kind, a, b, c]) {
+  take(all) {
     const { w, engine } = this;
-    if (kind === 'param') w.drip_param(engine, a, b);
-    if (kind === 'note') w.drip_note(engine, a, b);
-    if (kind === 'midi') w.drip_midi_apply(engine, a, b, c);
+    for (let i = 0; i < all.length; i += 4) {
+      const kind = all[i], a = all[i + 1], b = all[i + 2], c = all[i + 3];
+      if (kind === T_PARAM) w.drip_param(engine, a, b);
+      if (kind === T_NOTE) w.drip_note(engine, a, b);
+      if (kind === T_MIDI) w.drip_midi_apply(engine, a, b, c);
+      if (kind === T_DEEP) w.drip_deep(engine, a, b);
+    }
   }
   render(left, right) {
     const { w } = this, n = left.length;
