@@ -194,6 +194,12 @@ pub fn c_drum_outs() -> u32 { DRUM_OUTS.to_u32() }
 @export("drip_panel_take")
 pub fn c_panel_take(mut p: Panel, bytes: [u8]) -> i32 { p.take_file(bytes) }
 
+/// Gives back the bytes that kind 2 wrote, at the start. It puts every sound in its old slot, plays
+/// nothing and tells nothing. Returns how many sounds there are, or -1 for a broken file: then
+/// nothing has changed, and the host should not write over what it has.
+@export("drip_panel_restore")
+pub fn c_panel_restore(mut p: Panel, bytes: [u8]) -> i32 { p.restore_book(bytes) }
+
 /// Writes a file: 1 for the sound, 2 for all your sounds, 3 for the pattern as MIDI. Returns its
 /// length. One that doesn't fit isn't written, so ask with a short `out` first.
 @export("drip_panel_give")
@@ -207,7 +213,7 @@ pub fn c_panel_file_name(p: Panel, kind: i32, mut out: [u8]) -> u32 {
 }
 
 /// A letter as it was typed: lower case, or 8 to rub out, 13 for enter and 27 for escape. Returns 1
-/// when something was waiting for letters. Only then keep the key from `drip_panel_key`.
+/// when something was waiting for letters, and 0 only asks that. Only then keep the key from `drip_panel_key`.
 @export("drip_panel_type")
 pub fn c_panel_type(mut p: Panel, code: i32) -> i32 { p.sounds_type(code) }
 

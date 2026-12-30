@@ -90,6 +90,7 @@ fn Panel.open_library(mut p: Panel) {
 
 fn Panel.shut_library(mut p: Panel) {
     p.stop_learning()
+    p.stop_typing()
     if p.open >= ADVANCED { p.drop_dial() }
     if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
@@ -135,9 +136,13 @@ fn Panel.under(p: Panel, x: f32, y: f32) -> i32 {
 /// Loads the sound under the pointer and lets you hear it.
 fn Panel.try_sound(mut p: Panel, cell: i32) {
     let n = p.sound_at(p.column * ROWS + cell)
-    if n < 0 { return }
+    if n >= 0 { p.hear(n) }
+}
+
+/// Loads a sound and starts a note that suits it.
+fn Panel.hear(mut p: Panel, n: i32) {
     p.load(n)
-    let family = sound_family(n)
+    let family = p.kind_of(n)
     let note = if family == 0 { 36 } else if family == 11 { if p.params[P_KIT] > 0.0 { 36 } else { 48 } } else { 60 }
     p.release_key()
     p.key_note = note
@@ -179,7 +184,7 @@ fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
             p.from_value = p.params[id]
             if kind == DOUBLE && param_choices(id) == 0 {
                 let row: [f32; 74] = [0.0; 74]
-                preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
+                p.sound_rest(mut row)
                 p.set(id, row[id])
                 p.from_value = row[id]
             }

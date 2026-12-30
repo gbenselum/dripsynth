@@ -148,6 +148,7 @@ fn draw_glyph(mut fb: [u32], c: Canvas, g: view str, x: f32, y: f32, u: f32, hal
 
 /// A short line of text that is put together while the panel runs.
 @derive(Copy)
+@repr(C)
 pub struct Label { n: u64, b: [u8; 24] }
 
 pub fn label() -> Label { Label { n: 0, b: [0u8; 24] } }
