@@ -68,8 +68,9 @@ fn teach_name(id: u64) -> str {
 
 fn Panel.open_sheet(mut p: Panel, which: i32) {
     if which == p.open { return p.shut_library() }
-    if p.open == 1 { p.shut_library() }
+    if p.open > 0 { p.shut_library() }
     if which == 1 { return p.open_library() }
+    if which >= ADVANCED { return p.open_advanced(which) }
     p.open = 2
     p.over = 0
     p.hand = 0
@@ -106,9 +107,10 @@ fn draw_sheet_button(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
         let at = y - 5.0 + i.to_f32() * 5.0
         line(mut fb, c, x, at, x + 11.0, at, 1.9, ink, a)
         // three little sliders
+        if w.index == ADVANCED { fill_circle(mut fb, c, x + 9.5 - i.to_f32() * 4.0, at, 2.7, ink, 1.0) }
         if w.index == 2 { fill_circle(mut fb, c, x + (if i == 1 { 8.0 } else { 3.0 }), at, 2.7, ink, 1.0) }
     }
-    text(mut fb, c, if w.index == 1 { "library" } else { "settings" }, x + 18.0, y + 3.4, 6.8, 1.35, ink, a)
+    text(mut fb, c, if w.index == 1 { "library" } else if w.index == 2 { "settings" } else { "advanced" }, x + 18.0, y + 3.4, 6.8, 1.35, ink, a)
 }
 
 // ---- what the page or the plugin tells the panel

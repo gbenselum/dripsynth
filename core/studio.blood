@@ -1,0 +1,29 @@
+/// The effects' second row: tone, compressor, ducking, their order, and quality.
+namespace drip
+
+pub fn studio_rest(id: u64) -> f32 { 0.0 }
+
+pub fn studio_choices(id: u64) -> i32 { 0 }
+
+pub fn studio_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+
+pub fn studio_name(id: u64, mut l: Label) {}
+
+// ---- the page
+
+pub const STUDIO_DIALS: u64 = 0
+
+pub fn studio_dial(p: Panel, i: u64) -> Dial { no_dial() }
+
+/// A button or an area was pressed. `x` and `y` are where, in units.
+fn Panel.studio_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+
+/// An area that is held was dragged.
+fn Panel.studio_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+
+fn Panel.studio_drop(mut p: Panel, i: u64) {}
+
+fn Panel.studio_wheel(mut p: Panel, i: u64, delta: f32) {}
+
+/// What lies below the dials.
+fn Panel.draw_studio(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}

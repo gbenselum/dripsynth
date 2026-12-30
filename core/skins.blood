@@ -168,8 +168,17 @@ fn step_words(mut fb: [u32], c: Canvas, col: Rgb) {
     for i in 0..16 {
         let l = label()
         l.number(i.to_i32() + 1)
-        l.draw(mut fb, c, 394.0 + i.to_f32() * 48.0 - l.width(4.0) * 0.5, 482.0, 4.0, 0.95, col, 1.0)
+        l.draw(mut fb, c, 393.0 + i.to_f32() * STEP_WIDE - l.width(4.0) * 0.5, 482.0, 4.0, 0.95, col, 1.0)
     }
+}
+
+/// Two arrows that point apart: something here gets bigger.
+fn grow_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, ink: Rgb) {
+    line(mut fb, c, x - 5.0, y + 5.0, x + 5.0, y - 5.0, 1.9, ink, 1.0)
+    line(mut fb, c, x + 0.4, y - 5.2, x + 5.2, y - 5.2, 1.9, ink, 1.0)
+    line(mut fb, c, x + 5.2, y - 0.4, x + 5.2, y - 5.2, 1.9, ink, 1.0)
+    line(mut fb, c, x - 0.4, y + 5.2, x - 5.2, y + 5.2, 1.9, ink, 1.0)
+    line(mut fb, c, x - 5.2, y + 0.4, x - 5.2, y + 5.2, 1.9, ink, 1.0)
 }
 
 /// A triangle to start, or a square to stop.

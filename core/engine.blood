@@ -12,6 +12,12 @@ pub struct Engine {
     /// Where each parameter is heading, and where it is now.
     target: [f32; 74],
     now: [f32; 74],
+    /// `now` with the movement of the motion page added, for this block.
+    live: [f32; 74],
+    deep: [f32; 640],
+    /// Whether the operators have to be looked up again.
+    new_patch: i32,
+    motion: Motion,
     bend: f32,
     /// The modulation wheel, pressure and expression: where they are, and where they go.
     play: [f32; 3],
@@ -56,6 +62,8 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
     e.sr = std.f32.clamp(sr, 8000.0, 192000.0)
     preset(0, mut e.target)
     e.now = e.target
+    e.live = e.now
+    for i in 0..DEEP { e.deep[i] = deep_rest(i) }
     e.patch = PATCHES[0]
     e.find_patch()
     e.last_pitch = 60.0
@@ -87,6 +95,7 @@ fn Engine.find_patch(mut e: Engine) {
     e.poly.on = 0
     if from > 0 && !sound_classic(from, mut e.classic) && !sound_poly(from, mut e.poly) { sound_patch(from, mut own) }
     e.patch = own
+    e.own_operators()
 }
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
@@ -98,6 +107,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     let first = true
     for i in 0..VOICES { if e.voices[i].active == 1 && e.voices[i].held == 1 { first = false } }
     if first { e.sway.key(e.target[P_LATE]) }
+    e.motion_key(note, vel, first)
     let keep = sound.on == 1 && sound.sync == 0
     let mono = choice(e.target[P_MONO], 3)
     let glide = e.target[P_GLIDE] > 0.01
@@ -386,8 +396,10 @@ pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
 fn Engine.block(mut e: Engine, n: u64) -> Block {
     for i in 0..P_COUNT { if is_smooth(i) { e.now[i] += (e.target[i] - e.now[i]) * 0.06 } }
     for i in 0..3 { e.play[i] += (e.play_to[i] - e.play[i]) * 0.06 }
-    let p = e.now
     let dt = n.to_f32() / e.sr
+    e.live = e.now
+    e.move_knobs(dt)
+    let p = e.live
     let hz = 0.08 * std.f32.exp2(p[P_RATE] * 7.6)
     e.lfo += hz * dt
     e.lfo -= std.f32.floor(e.lfo)
@@ -450,17 +462,36 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
 
 /// Fills `left` and `right`, which must be equally long.
 pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
+    let quiet: [f32; 1] = [0.0; 1]
+    let none: [f32; 1] = [0.0; 1]
+    e.render_all(mut left, mut right, none, mut quiet, 0u32)
+}
+
+/// How many kinds of drums there are, each with a way out of its own.
+pub const DRUM_OUTS: u64 = 11
+
+/// Renders with a side input and separate drums. `side` is what the ducking listens to: as long as
+/// `left`, or shorter when there is none. `apart` has a bit for each kind of drum that leaves the
+/// main output for its own place in `parts`: left then right of the first drum, then the next, each
+/// as long as `left`.
+pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) {
     let total = std.num.min(left.len(), right.len())
+    let split = if parts.len() >= total * 2 * DRUM_OUTS { apart } else { 0u32 }
+    if split != 0u32 { for i in 0..total * 2 * DRUM_OUTS { parts[i] = 0.0 } }
     let done = 0u64
     while done < total {
         let n = std.num.min(BLOCK, total - done)
+        if e.new_patch == 1 {
+            e.new_patch = 0
+            e.find_patch()
+        }
         e.advance(n)
         let b = e.block(n)
         let sound = e.classic
         e.slow.step(sound, b.dt)
         let slow = e.slow
         let poly = e.poly
-        let now = e.now
+        let now = e.live
         let q = poly_block(mut e.sway, poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
         q.vib += b.hand
         q.code += e.play[1] * 1600.0
@@ -470,25 +501,39 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         for i in 0..VOICES {
             if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, mut two, mut l, mut r) }
         }
-        if poly.on == 1 { e.desk.run(e.now[P_HPF], e.sr, n, two, mut l, mut r) }
+        if poly.on == 1 { e.desk.run(e.live[P_HPF], e.sr, n, two, mut l, mut r) }
         let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
         for i in 0..16 {
-            if e.drums[i].active == 1 { render_drum(mut e.drums[i], e.sr, tune, b.decay, b.bright, n, mut l, mut r) }
+            if e.drums[i].active == 0 { continue }
+            let which = std.num.clamp(e.drums[i].which, 0, 10)
+            if (split >> which.to_u32()) & 1u32 == 0u32 {
+                render_drum(mut e.drums[i], e.sr, tune, b.decay, b.bright, n, mut l, mut r)
+                continue
+            }
+            let dl: [f32; 16] = [0.0; 16]
+            let dr: [f32; 16] = [0.0; 16]
+            render_drum(mut e.drums[i], e.sr, tune, b.decay, b.bright, n, mut dl, mut dr)
+            let loud = e.live[P_MASTER] * e.live[P_MASTER] * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
+            let at = which.to_u64() * 2 * total + done
+            for k in 0..n {
+                parts[at + k] += dl[k] * loud
+                parts[at + total + k] += dr[k] * loud
+            }
         }
         let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
-        let volume = e.now[P_MASTER]
+        let volume = e.live[P_MASTER]
         let rack = Rack {
             sr: e.sr,
-            crush: e.now[P_CRUSH],
-            drive: e.now[P_DRIVE],
-            wobble: e.now[P_WOBBLE],
+            crush: e.live[P_CRUSH],
+            drive: e.live[P_DRIVE],
+            wobble: e.live[P_WOBBLE],
             chorus: choice(e.target[P_CHORUS], 4),
             echo_samples: std.f32.min(steps * 15.0 / e.bpm() * e.sr, 262000.0),
-            echo: e.now[P_ECHO],
-            space: e.now[P_SPACE],
-            size: e.now[P_SIZE],
+            echo: e.live[P_ECHO],
+            space: e.live[P_SPACE],
+            size: e.live[P_SIZE],
             poly: poly.on == 1,
-            gain: e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.now[P_TRIM] - 0.5) * 8.0),
+            gain: e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0),
         }
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {
@@ -505,7 +550,8 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
 }
 
 /// How many numbers `telemetry` fills: 8, then a flag for each note, then a waveform.
-pub const TELEMETRY: u64 = 392
+/// Then the pattern's place from 392, motion from 400 and the effects from 424.
+pub const TELEMETRY: u64 = 448
 
 /// Tells the panel what the engine is doing.
 pub fn Engine.telemetry(e: Engine, mut out: [f32]) {

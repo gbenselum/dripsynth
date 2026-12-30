@@ -1,0 +1,386 @@
+/// The advanced panel: a sheet with pages for those who want more. Nothing of it shows until you
+/// open it. A page says which dials it has; this draws them and moves them.
+namespace drip
+
+/// What `Panel.open` is while it is open.
+const ADVANCED: i32 = 3
+/// And while the big sequencer is, which is a sheet with a single page.
+const SEQUENCER: i32 = 4
+const PAGES: i32 = 5
+const G_SOUNDS: i32 = 0
+const G_FM: i32 = 1
+const G_MOTION: i32 = 2
+const G_STUDIO: i32 = 3
+const G_EASE: i32 = 4
+const G_PATTERN: i32 = 5
+const PAGE_NAMES: [str; 5] = ["sounds", "operators", "motion", "effects", "playing"]
+const PAGE_X: [f32; 6] = [62.0, 156.0, 280.0, 368.0, 462.0, 560.0]
+
+// codes for what the pointer is over
+const O_LEAF: i32 = 10
+const O_UNDO: i32 = 20
+const O_REDO: i32 = 21
+const O_SIDE: i32 = 22
+const O_DIAL: i32 = 1000
+
+/// `Knob` turns, `Bar` slides up and down, `Pick` steps through choices, `Switch` goes on and off,
+/// `Button` calls the page when it is pressed, and `Area` calls it for every move as well, draws
+/// nothing, and is the page's own to paint.
+@derive(Copy)
+pub enum Shape { Knob, Bar, Pick, Switch, Button, Area, None }
+
+/// One thing to touch on a page. `id` is a deep value, or -1 - id of a parameter. `tone` is 0 to 4,
+/// as in `family_tone`. A knob is drawn in the middle of its box with its name below, a bar fills
+/// its box, and the rest are pills with their name or value inside.
+pub struct Dial { shape: Shape, id: i32, x: f32, y: f32, w: f32, h: f32, name: str, tone: i32 }
+
+pub fn no_dial() -> Dial { Dial { shape: .None, id: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, name: "", tone: 0 } }
+
+/// A knob whose ring is centred on a point.
+pub fn knob(id: i32, x: f32, y: f32, name: str, tone: i32) -> Dial { Dial { shape: .Knob, id: id, x: x - 26.0, y: y - 26.0, w: 52.0, h: 68.0, name: name, tone: tone } }
+
+/// The `id` that makes a dial move a parameter.
+pub fn of_param(id: u64) -> i32 { -1 - id.to_i32() }
+
+fn dials_on(page: i32) -> u64 {
+    match page {
+        G_SOUNDS => SOUNDS_DIALS
+        G_FM => FM_DIALS
+        G_MOTION => MOTION_DIALS
+        G_STUDIO => STUDIO_DIALS
+        G_PATTERN => PATTERN_DIALS
+        _ => EASE_DIALS
+    }
+}
+
+/// The page that shows.
+fn Panel.leaf(p: Panel) -> i32 { if p.open == SEQUENCER { G_PATTERN } else { p.page } }
+
+fn Panel.dial(p: Panel, i: u64) -> Dial {
+    match p.leaf() {
+        G_SOUNDS => sounds_dial(p, i)
+        G_FM => fm_dial(p, i)
+        G_MOTION => motion_dial(p, i)
+        G_STUDIO => studio_dial(p, i)
+        G_PATTERN => pattern_dial(p, i)
+        _ => ease_dial(p, i)
+    }
+}
+
+// ---- one way to read and move what a dial stands for
+
+fn Panel.held_value(p: Panel, d: Dial) -> f32 { if d.id >= 0 { p.deep[d.id.to_u64()] } else { p.params[(-1 - d.id).to_u64()] } }
+
+fn dial_choices(d: Dial) -> i32 {
+    if d.id >= 0 { deep_choices(d.id.to_u64()) } else { param_choices((-1 - d.id).to_u64()) }
+}
+
+fn Panel.move_dial(mut p: Panel, d: Dial, to: f32) {
+    if d.id >= 0 { p.put(d.id.to_u64(), to) } else { p.set((-1 - d.id).to_u64(), to) }
+    p.stale = 1
+}
+
+fn dial_text(d: Dial, v: f32, mut l: Label) {
+    if d.id >= 0 { deep_text(d.id.to_u64(), v, mut l) } else { describe((-1 - d.id).to_u64(), v, mut l) }
+}
+
+/// Where a dial rests: where the sound has a parameter, and where a deep value changes nothing.
+fn Panel.rest_of(p: Panel, d: Dial) -> f32 {
+    if d.id >= 0 { return deep_rest(d.id.to_u64()) }
+    let row: [f32; 74] = [0.0; 74]
+    preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
+    row[(-1 - d.id).to_u64()]
+}
+
+fn Panel.step_dial(mut p: Panel, d: Dial, by: i32) {
+    let n = std.num.max(dial_choices(d), 2)
+    let at = (choice(p.held_value(d), n) + by + n) % n
+    p.move_dial(d, choice_value(at, n))
+}
+
+/// Tells the host that a hand is on a parameter. Deep values use kinds of their own.
+fn Panel.grip(mut p: Panel, d: Dial, on: bool) {
+    if d.id >= 0 { p.send(if on { EV_DEEP_BEGIN } else { EV_DEEP_END }, d.id, 0.0) } else { p.send(if on { EV_BEGIN } else { EV_END }, -1 - d.id, 0.0) }
+}
+
+// ---- hands
+
+fn Panel.open_advanced(mut p: Panel, which: i32) {
+    p.stop_learning()
+    p.open = which
+    p.over = 0
+    p.hand = 0
+    p.stale = 1
+    p.focus = -1
+}
+
+/// Lets go of the dial that is held.
+fn Panel.drop_dial(mut p: Panel) {
+    if p.hand < O_DIAL {
+        p.hand = 0
+        return
+    }
+    let i = (p.hand - O_DIAL).to_u64()
+    p.hand = 0
+    p.stale = 1
+    let d = p.dial(i)
+    match d.shape {
+        .Knob | .Bar => p.grip(d, false)
+        .Button | .Area => {
+            match p.leaf() {
+                G_SOUNDS => p.sounds_drop(i)
+                G_FM => p.fm_drop(i)
+                G_MOTION => p.motion_drop(i)
+                G_STUDIO => p.studio_drop(i)
+                G_PATTERN => p.pattern_drop(i)
+                _ => p.ease_drop(i)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn Panel.touch_at(p: Panel, x: f32, y: f32) -> i32 {
+    if within(x, y, 1104.0, 50.0, 44.0, 40.0) { return O_CLOSE }
+    if y < 90.0 {
+        if p.open == ADVANCED { for k in 0..PAGES { if within(x, y, PAGE_X[k.to_u64()], 52.0, PAGE_X[k.to_u64() + 1] - PAGE_X[k.to_u64()] - 4.0, 38.0) { return O_LEAF + k } } }
+        if within(x, y, 862.0, 52.0, 66.0, 38.0) { return O_UNDO }
+        if within(x, y, 930.0, 52.0, 62.0, 38.0) { return O_REDO }
+        if within(x, y, 1006.0, 52.0, 84.0, 38.0) { return O_SIDE }
+        return 0
+    }
+    // the ones that come last lie on top
+    let n = dials_on(p.leaf())
+    for k in 0..n {
+        let i = n - 1 - k
+        let d = p.dial(i)
+        let there = match d.shape {
+            .None => false
+            _ => within(x, y, d.x, d.y, d.w, d.h)
+        }
+        if there { return O_DIAL + i.to_i32() }
+    }
+    0
+}
+
+fn Panel.press_page(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    match p.leaf() {
+        G_SOUNDS => p.sounds_press(i, x, y, double)
+        G_FM => p.fm_press(i, x, y, double)
+        G_MOTION => p.motion_press(i, x, y, double)
+        G_STUDIO => p.studio_press(i, x, y, double)
+        G_PATTERN => p.pattern_press(i, x, y, double)
+        _ => p.ease_press(i, x, y, double)
+    }
+}
+
+fn Panel.drag_page(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
+    match p.leaf() {
+        G_SOUNDS => p.sounds_drag(i, x, y, fine)
+        G_FM => p.fm_drag(i, x, y, fine)
+        G_MOTION => p.motion_drag(i, x, y, fine)
+        G_STUDIO => p.studio_drag(i, x, y, fine)
+        G_PATTERN => p.pattern_drag(i, x, y, fine)
+        _ => p.ease_drag(i, x, y, fine)
+    }
+}
+
+fn Panel.wheel_page(mut p: Panel, i: u64, delta: f32) {
+    match p.leaf() {
+        G_SOUNDS => p.sounds_wheel(i, delta)
+        G_FM => p.fm_wheel(i, delta)
+        G_MOTION => p.motion_wheel(i, delta)
+        G_STUDIO => p.studio_wheel(i, delta)
+        G_PATTERN => p.pattern_wheel(i, delta)
+        _ => p.ease_wheel(i, delta)
+    }
+}
+
+/// The pointer, while the advanced panel is open and nothing below it is held.
+fn Panel.tinker(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    p.hot = -1
+    if kind == DOWN || kind == DOUBLE {
+        p.drop_dial()
+        let on = p.touch_at(x, y)
+        p.hand = on
+        p.over = on
+        p.stale = 1
+        if on == O_CLOSE { return p.shut_library() }
+        if on == O_UNDO { return p.undo() }
+        if on == O_REDO { return p.redo() }
+        if on == O_SIDE { return p.swap_sides() }
+        if on >= O_LEAF && on < O_LEAF + PAGES {
+            p.page = on - O_LEAF
+            return
+        }
+        if on < O_DIAL { return }
+        let i = (on - O_DIAL).to_u64()
+        let d = p.dial(i)
+        p.moved = 0
+        p.from_y = y
+        match d.shape {
+            .Knob | .Bar => {
+                p.from_value = p.held_value(d)
+                p.grip(d, true)
+                if kind == DOUBLE {
+                    let rest = p.rest_of(d)
+                    p.from_value = rest
+                    p.move_dial(d, rest)
+                }
+            }
+            .Pick | .Switch => p.step_dial(d, 1)
+            .Button | .Area => p.press_page(i, x, y, kind == DOUBLE)
+            _ => {}
+        }
+        return
+    }
+    if kind == UP { p.drop_dial() }
+    if kind == MOVE && p.hand >= O_DIAL {
+        let i = (p.hand - O_DIAL).to_u64()
+        let d = p.dial(i)
+        let dy = p.from_y - y
+        if dy.abs() > 3.0 { p.moved = 1 }
+        match d.shape {
+            .Knob | .Bar => {
+                if p.moved == 1 {
+                    let span = match d.shape {
+                        .Bar => std.f32.max(d.h, 40.0)
+                        _ => 170.0
+                    }
+                    let to = std.f32.clamp(p.from_value + dy / span * (if fine == 1 { 0.2 } else { 1.0 }), 0.0, 1.0)
+                    if dial_choices(d) == 0 {
+                        p.from_value = to
+                        p.from_y = y
+                    }
+                    p.move_dial(d, to)
+                }
+            }
+            .Area | .Button => p.drag_page(i, x, y, fine == 1)
+            _ => {}
+        }
+        return
+    }
+    let on = p.touch_at(x, y)
+    if kind == WHEEL && delta != 0.0 && on >= O_DIAL {
+        let i = (on - O_DIAL).to_u64()
+        let d = p.dial(i)
+        match d.shape {
+            .Knob | .Bar => {
+                let n = dial_choices(d)
+                let now = p.held_value(d)
+                p.move_dial(d, now + (if n > 1 { (if delta > 0.0 { 1.0 } else { -1.0 }) / (n - 1).to_f32() } else { delta * (if fine == 1 { 0.01 } else { 0.04 }) }))
+            }
+            .Pick => {
+                p.roll += std.f32.clamp(delta, -1.0, 1.0)
+                let whole = p.roll.to_i32()
+                if whole != 0 {
+                    p.roll -= whole.to_f32()
+                    p.step_dial(d, whole)
+                }
+            }
+            .Area => p.wheel_page(i, delta)
+            _ => {}
+        }
+    }
+    if on != p.over {
+        p.over = on
+        p.stale = 1
+    }
+}
+
+// ---- picture
+
+/// A round-ended box with words in it, bright when `on`.
+fn pill(mut fb: [u32], c: Canvas, z: Palette, x: f32, y: f32, w: f32, h: f32, l: Label, on: bool, over: bool, tone: Rgb) {
+    fill_box(mut fb, c, x, y, w, h, std.f32.min(h * 0.5, 9.0), if on { tone } else { z.deep }, if on { 1.0 } else if over { 0.95 } else { 0.6 })
+    let size = std.f32.min(9.2, 9.2 * (w - 12.0) / std.f32.max(l.width(9.2), 1.0))
+    l.draw(mut fb, c, x + (w - l.width(size)) * 0.5, y + h * 0.5 + size * 0.47, size, size * 0.23, if on { z.ink } else { z.light }, 1.0)
+}
+
+fn words(s: view str) -> Label {
+    let l = label()
+    l.add(s)
+    l
+}
+
+fn Panel.draw_dial(p: Panel, mut fb: [u32], c: Canvas, z: Palette, i: u64) {
+    let d = p.dial(i)
+    let over = p.over == O_DIAL + i.to_i32() || p.hand == O_DIAL + i.to_i32()
+    let tone = family_tone(z, d.tone)
+    match d.shape {
+        .Knob => {
+            let v = p.held_value(d)
+            let n = dial_choices(d)
+            let cx = d.x + d.w * 0.5
+            let cy = d.y + 26.0
+            let half = p.rest_of(d) == 0.5 && n == 0
+            fill_circle(mut fb, c, cx, cy, 17.0, z.deep, if over { 0.95 } else { 0.6 })
+            let dots = if n > 1 && n < 16 { n } else { 13 }
+            for k in 0..dots {
+                let q = k.to_f32() / (dots - 1).to_f32()
+                let turn = 0.625 - q * 0.75
+                let on = if n > 1 && n < 16 { choice(v, n) == k } else if half { (q - 0.5) * (v - 0.5) >= 0.0 && (q - 0.5).abs() <= (v - 0.5).abs() + 0.02 } else { q <= v + 0.01 }
+                fill_circle(mut fb, c, cx + sin_turn(turn + 0.25) * 23.0, cy - sin_turn(turn) * 23.0, if on { 2.3 } else { 1.5 }, if on { tone } else { z.soft }, if on { 1.0 } else { 0.35 })
+            }
+            let turn = 0.625 - v * 0.75
+            let dx = sin_turn(turn + 0.25)
+            let dy = -sin_turn(turn)
+            line(mut fb, c, cx + dx * 6.0, cy + dy * 6.0, cx + dx * 13.0, cy + dy * 13.0, 3.0, z.light, 1.0)
+            // its name, or its value while you touch it
+            let l = label()
+            if over { dial_text(d, v, mut l) } else { l.add(d.name) }
+            l.draw(mut fb, c, cx - l.width(8.0) * 0.5, cy + 37.0, 8.0, 1.9, if over { z.light } else { z.soft }, 1.0)
+        }
+        .Bar => {
+            let v = p.held_value(d)
+            fill_box(mut fb, c, d.x, d.y, d.w, d.h, 5.0, z.deep, if over { 0.95 } else { 0.6 })
+            let tall = std.f32.max((d.h - 4.0) * v, 3.0)
+            fill_box(mut fb, c, d.x + 2.0, d.y + d.h - 2.0 - tall, d.w - 4.0, tall, 3.5, tone, if v > 0.0 { 1.0 } else { 0.35 })
+        }
+        .Pick => {
+            let l = label()
+            if d.name.len() > 0 {
+                l.add(d.name)
+                l.add(" ")
+            }
+            dial_text(d, p.held_value(d), mut l)
+            pill(mut fb, c, z, d.x, d.y, d.w, d.h, l, false, over, tone)
+        }
+        .Switch => pill(mut fb, c, z, d.x, d.y, d.w, d.h, words(d.name), p.held_value(d) >= 0.5, over, tone)
+        .Button => { if d.name.len() > 0 { pill(mut fb, c, z, d.x, d.y, d.w, d.h, words(d.name), p.hand == O_DIAL + i.to_i32(), over, tone) } }
+        _ => {}
+    }
+}
+
+fn Panel.draw_advanced(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
+    let z = skin(full.skin).screen
+    let c = full.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+    draw_sheet(mut fb, c, z)
+    let tabs = if p.open == ADVANCED { PAGES } else { 0 }
+    for k in 0..tabs {
+        let i = k.to_u64()
+        let w = PAGE_X[i + 1] - PAGE_X[i] - 6.0
+        let on = p.page == k
+        if on || p.over == O_LEAF + k { fill_box(mut fb, c, PAGE_X[i], 57.0, w, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
+        text_mid(mut fb, c, PAGE_NAMES[i], PAGE_X[i] + w * 0.5, 77.2, 10.4, 2.4, if on { z.ink } else { z.light }, 1.0)
+    }
+    text_mid(mut fb, c, "undo", 895.0, 77.0, 9.6, 2.2, if p.over == O_UNDO { z.light } else { z.soft }, if p.can_undo() { 1.0 } else { 0.35 })
+    text_mid(mut fb, c, "redo", 961.0, 77.0, 9.6, 2.2, if p.over == O_REDO { z.light } else { z.soft }, if p.can_redo() { 1.0 } else { 0.35 })
+    for k in 0..2 {
+        let on = p.side() == k.to_i32()
+        let x = 1012.0 + k.to_f32() * 36.0
+        fill_box(mut fb, c, x, 58.0, 33.0, 28.0, 9.0, if on { z.warm } else { z.deep }, if on || p.over == O_SIDE { 1.0 } else { 0.6 })
+        text_mid(mut fb, c, if k == 0 { "a" } else { "b" }, x + 16.5, 77.0, 10.0, 2.4, if on { z.ink } else { z.light }, 1.0)
+    }
+    p.draw_sheet_top(mut fb, c, z, "")
+    if p.open == SEQUENCER { text(mut fb, c, "sequencer", 68.0, 77.2, 10.4, 2.4, z.hot, 1.0) }
+    match p.leaf() {
+        G_SOUNDS => p.draw_sounds(mut fb, c, z, tele)
+        G_FM => p.draw_fm(mut fb, c, z, tele)
+        G_MOTION => p.draw_motion(mut fb, c, z, tele)
+        G_STUDIO => p.draw_studio(mut fb, c, z, tele)
+        G_PATTERN => p.draw_pattern(mut fb, c, z, tele)
+        _ => p.draw_ease(mut fb, c, z, tele)
+    }
+    for i in 0..dials_on(p.leaf()) { p.draw_dial(mut fb, c, z, i) }
+}

@@ -167,6 +167,10 @@ fn plastic_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
                 fill_circle(mut fb, c, cx, y, 1.8, z.ink, 0.35)
             }
         }
+        .Grid => {
+            let y = cy + plastic_key(mut fb, c, w, if on { z.ink } else { z.light }, k)
+            grow_mark(mut fb, c, cx, y, if on { z.light } else { z.hot })
+        }
         .Octave => {
             let y = cy + plastic_key(mut fb, c, w, z.light, k)
             line(mut fb, c, cx - 5.5, y, cx + 5.5, y, 2.2, z.ink, 1.0)

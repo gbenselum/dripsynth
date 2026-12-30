@@ -1,0 +1,39 @@
+/// Motion: more slow waves and envelopes, and what they move.
+namespace drip
+
+pub fn motion_rest(id: u64) -> f32 { 0.0 }
+
+pub fn motion_choices(id: u64) -> i32 { 0 }
+
+pub fn motion_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+
+pub fn motion_name(id: u64, mut l: Label) {}
+
+@repr(C)
+@derive(Copy)
+pub struct Motion { on: i32 }
+
+/// A key went down. `first` tells whether no other was held.
+fn Engine.motion_key(mut e: Engine, note: i32, vel: f32, first: bool) {}
+
+/// Adds the movement to `e.live`, which starts out as a copy of `e.now`.
+fn Engine.move_knobs(mut e: Engine, dt: f32) {}
+
+// ---- the page
+
+pub const MOTION_DIALS: u64 = 0
+
+pub fn motion_dial(p: Panel, i: u64) -> Dial { no_dial() }
+
+/// A button or an area was pressed. `x` and `y` are where, in units.
+fn Panel.motion_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+
+/// An area that is held was dragged.
+fn Panel.motion_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+
+fn Panel.motion_drop(mut p: Panel, i: u64) {}
+
+fn Panel.motion_wheel(mut p: Panel, i: u64, delta: f32) {}
+
+/// What lies below the dials.
+fn Panel.draw_motion(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}

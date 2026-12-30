@@ -1,0 +1,29 @@
+/// Files that come in and go out. The host opens and saves them; drip reads and writes the bytes.
+namespace drip
+
+pub const F_SOUND: i32 = 1
+pub const F_BOOK: i32 = 2
+pub const F_MIDI: i32 = 3
+
+/// Takes in a file of any kind drip knows. Returns how many sounds it held.
+pub fn Panel.take_file(mut p: Panel, bytes: [u8]) -> i32 {
+    if bytes.len() == 0 { return 0 }
+    p.stale = 1
+    // a bank of voices may come with or without its envelope
+    if bytes[0] == 0xf0u8 || bytes.len() == 4096 { return p.take_voices(bytes) }
+    p.take_sounds(bytes)
+}
+
+/// Writes a file and returns its length. Ask with an empty `out` first to learn how long it is.
+pub fn Panel.give_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
+    if kind == F_MIDI { return p.pattern_file(mut out) }
+    if kind == F_SOUND || kind == F_BOOK { return p.sounds_file(kind, mut out) }
+    0u32
+}
+
+/// What to call a file: the sound's name, and an ending for its kind.
+pub fn Panel.file_name(p: Panel, kind: i32, mut l: Label) {
+    if kind == F_BOOK { l.add("my sounds") } else { p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut l) }
+    if l.n > 18 { l.n = 18 }
+    l.add(if kind == F_MIDI { ".mid" } else { ".drip" })
+}

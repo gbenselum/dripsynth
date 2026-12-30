@@ -1,7 +1,7 @@
 /// The panel: it remembers what you touch, moves the mascot, and repaints what changed.
 namespace drip
 
-const QUEUE: u32 = 512
+const QUEUE: u32 = 4096
 const EV_PARAM: i32 = 1
 const EV_ON: i32 = 2
 const EV_OFF: i32 = 3
@@ -14,6 +14,19 @@ const EV_RULE: i32 = 7
 const EV_LEARN: i32 = 8
 /// An input was picked: 0 for every one. Also asks for MIDI where a page has to.
 const EV_INPUT: i32 = 9
+/// A deep value moved.
+const EV_DEEP: i32 = 10
+/// Asks for a file to take in.
+const EV_OPEN: i32 = 11
+/// Asks to save a file of the kind that is the id.
+const EV_SAVE: i32 = 12
+/// A file of the kind that is the id was dragged out of the panel.
+const EV_DRAG: i32 = 13
+/// Your own sounds changed: the host keeps the `F_BOOK` file for the next time.
+const EV_BOOK: i32 = 14
+/// A hand took hold of a deep value, or let go of it.
+const EV_DEEP_BEGIN: i32 = 15
+const EV_DEEP_END: i32 = 16
 
 /// Something the panel tells its host: a parameter moved, or a note started or stopped.
 @repr(C)
@@ -28,19 +41,24 @@ struct Mote { x: f32, y: f32, vx: f32, vy: f32, life: f32, tone: f32 }
 @repr(C)
 pub struct Panel {
     params: [f32; 74],
+    /// What the advanced panel shows, and which of its pages.
+    deep: [f32; 640],
+    page: i32,
+    book: Book,
+    past: Past,
     /// The MIDI settings, and what the settings screen knows about the keyboard.
     rules: [i32; 144],
     link: Link,
-    shown: [f32; 106],
-    press: [f32; 106],
-    hover: [f32; 106],
-    lit: [f32; 106],
+    shown: [f32; 108],
+    press: [f32; 108],
+    hover: [f32; 108],
+    lit: [f32; 108],
     /// The look each control had when it was last painted.
-    seen: [[f32; 4]; 106],
+    seen: [[f32; 4]; 108],
     /// Which skin it wears, and which one is in `back`, plus one.
     skin: i32,
     worn: i32,
-    // the sheet that is open: 1 for the library, 2 for the settings
+    // the sheet that is open: 1 for the library, 2 for the settings, 3 for the advanced panel, 4 for the sequencer
     open: i32,
     tab: i32,
     /// The family it shows, counting from 1, or 0 for every one.
@@ -98,12 +116,13 @@ pub struct Panel {
     splash: f32,
     head: u32,
     tail: u32,
-    queue: [Event; 512],
+    queue: [Event; 4096],
 }
 
 /// Gets a zeroed panel ready to use.
 pub fn Panel.init(mut p: Panel) {
     preset(0, mut p.params)
+    for i in 0..DEEP { p.deep[i] = deep_rest(i) }
     p.hot = -1
     p.held = -1
     p.key_note = -1
@@ -180,12 +199,16 @@ pub fn Panel.load(mut p: Panel, index: i32) {
     let row: [f32; 74] = [0.0; 74]
     sound_row(n, p.params, mut row)
     for i in 0..74 { p.set(i, row[i]) }
+    p.calm()
     if p.open == 1 { p.find() }
     p.focus = -1
     p.focus_at = -10.0
     p.happy_at = p.time + 1.1
     p.squash_v += 7.0
 }
+
+/// The name of a sound of the library, or of one of your own.
+fn Panel.sound_label(p: Panel, n: i32, mut l: Label) { sound_name(n, mut l) }
 
 /// Picks a glass voice, with the settings it was made for.
 fn Panel.pick(mut p: Panel, index: i32) {
@@ -235,6 +258,7 @@ pub fn Panel.pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: 
         // a finger that went down on the library belongs to it until it is lifted
         if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 {
             if p.open == 2 { return p.adjust(kind, x, y, delta) }
+            if p.open >= ADVANCED { return p.tinker(kind, x, y, delta, fine) }
             return p.browse(kind, x, y, delta, fine)
         }
         if p.over > 0 {
@@ -323,6 +347,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
         }
         .Library => p.open_library()
         .Sheet => p.open_sheet(w.index)
+        .Grid => p.open_sheet(SEQUENCER)
         .Key => p.play_key(w.index)
         .Skin => {
             p.wear(w.index)
@@ -424,7 +449,7 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
 /// Lets go of everything, for when the window loses the keyboard.
 pub fn Panel.blur(mut p: Panel) {
     p.let_go()
-    if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
+    if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
     p.release_key()
     for i in 0..128 {
@@ -531,7 +556,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         tag.number(n + 1)
         tag.draw(mut fb, c, VIEW_X, 95.0, 7.4, 1.9, z.hot, a)
         let name = label()
-        sound_name(n, mut name)
+        p.sound_label(n, mut name)
         let x = VIEW_X + if n < 99 { 30.0 } else { 38.0 }
         // a long name is a little smaller, so that it stops before the arrows
         let size = std.f32.min(13.0, 13.0 * (520.0 - 34.0 - x) / std.f32.max(name.width(13.0), 1.0))
@@ -597,7 +622,7 @@ fn Panel.look(p: Panel, i: u64) -> Look {
 /// `rects` becomes a changed rectangle: x, y, width and height. Returns how many there are.
 pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32, dt: f32, tele: [f32], mut rects: [i32]) -> i32 {
     let size = (w.to_i64() * h.to_i64()).to_u64()
-    if w < 16 || h < 16 || fb.len() < size || back.len() < size || tele.len() < TELEMETRY || rects.len() < 432 { return 0 }
+    if w < 16 || h < 16 || fb.len() < size || back.len() < size || tele.len() < TELEMETRY || rects.len() < 440 { return 0 }
     let c = canvas(w, h, p.skin)
     let step = std.f32.clamp(dt, 0.0, 0.05)
     p.time += step
@@ -634,6 +659,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             .Chorus => { if choice(v, 4) & d.index != 0 { lit = 1.0 } }
             .Skin => { if d.index == p.skin { lit = 1.0 } }
             .Sheet => { if d.index == p.open { lit = 1.0 } }
+            .Grid => { if p.open == SEQUENCER { lit = 1.0 } }
             .Play => { if v >= 0.5 { lit = 1.0 } }
             .Step => { if tele[1] >= 0.0 && tele[1].to_i32() == d.index { lit = 1.0 } }
             .Key => {
@@ -702,11 +728,12 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     let wants = p.focus >= 0 && (p.time - p.focus_at < 1.5 || (p.held >= 0 && p.held < W_KEY.to_i32()))
     p.focus_in += ((if wants { 1.0 } else { 0.0 }) - p.focus_in) * unit(step * 16.0)
     p.watch()
+    p.remember()
     if p.open > 0 {
         if fresh || p.stale == 1 {
             let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
             restore(mut fb, back, r)
-            if p.open == 2 { p.draw_settings(mut fb, c) } else { p.draw_library(mut fb, c) }
+            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, c, tele) } else { p.draw_library(mut fb, c) }
             if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
             count = add_rect(mut rects, count, r)
             p.stale = 0

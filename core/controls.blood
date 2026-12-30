@@ -10,8 +10,8 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
     let c = full.clip(w.x - 2.0, w.y - 2.0, w.w + 4.0, w.h + 5.0)
     let cx = w.x + w.w * 0.5
     let cy = w.y + w.h * 0.5
-    if i >= W_SHEET { return draw_sheet_button(mut fb, c, w, k) }
-    if i >= W_SKIN { return draw_swatch(mut fb, c, w, k) }
+    if i >= W_SHEET && i < W_GRID { return draw_sheet_button(mut fb, c, w, k) }
+    if i >= W_SKIN && i < W_GRID { return draw_swatch(mut fb, c, w, k) }
     match c.skin {
         PLASTIC => return plastic_widget(mut fb, c, w, k)
         DX => return dx_widget(mut fb, c, w, k)
@@ -89,6 +89,10 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
             } else {
                 fill_circle(mut fb, c, cx, y, 2.0, z.ink, 0.25)
             }
+        }
+        .Grid => {
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 10.0, z.light, k)
+            grow_mark(mut fb, c, cx, cy + k.press * 1.5, z.hot)
         }
         .Octave => {
             cap(mut fb, c, w.x, w.y, w.w, w.h, 21.0, z.light, k)

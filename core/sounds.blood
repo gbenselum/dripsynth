@@ -1,0 +1,62 @@
+/// Your own sounds, favourites, search, and going back.
+namespace drip
+
+/// Your sounds take the slots of the library that the factory leaves free.
+pub const OWN_FIRST: i32 = 768
+pub const OWN_COUNT: i32 = 256
+
+@repr(C)
+pub struct Book { count: i32 }
+
+@repr(C)
+pub struct Past { count: i32 }
+
+/// Keeps a sound as one of yours. Returns its slot from `OWN_FIRST`, or -1 when all are taken.
+fn Panel.keep_sound(mut p: Panel, name: Label, row: [f32; 74], deep: [f32; 384]) -> i32 { -1 }
+
+/// Reads a file of sounds. Returns how many it found.
+fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 { 0 }
+
+/// Writes a file: the sound that plays (`F_SOUND`), or all of yours (`F_BOOK`). Returns its
+/// length, and writes nothing where it doesn't fit.
+fn Panel.sounds_file(p: Panel, kind: i32, mut out: [u8]) -> u32 { 0u32 }
+
+/// A letter was typed while the search or a name has the keys. Returns 1 when it was used.
+fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 { 0 }
+
+// ---- going back
+
+/// Called for every frame: notes what changed once your hands are still.
+fn Panel.remember(mut p: Panel) {}
+
+fn Panel.can_undo(p: Panel) -> bool { false }
+
+fn Panel.can_redo(p: Panel) -> bool { false }
+
+fn Panel.undo(mut p: Panel) {}
+
+fn Panel.redo(mut p: Panel) {}
+
+/// 0 while you hear A, and 1 for B.
+fn Panel.side(p: Panel) -> i32 { 0 }
+
+fn Panel.swap_sides(mut p: Panel) {}
+
+// ---- the page
+
+pub const SOUNDS_DIALS: u64 = 0
+
+pub fn sounds_dial(p: Panel, i: u64) -> Dial { no_dial() }
+
+/// A button or an area was pressed. `x` and `y` are where, in units.
+fn Panel.sounds_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+
+/// An area that is held was dragged.
+fn Panel.sounds_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+
+fn Panel.sounds_drop(mut p: Panel, i: u64) {}
+
+fn Panel.sounds_wheel(mut p: Panel, i: u64, delta: f32) {}
+
+/// What lies below the dials.
+fn Panel.draw_sounds(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}

@@ -1,0 +1,35 @@
+/// The six operators, one by one, and voices from other instruments.
+namespace drip
+
+pub fn fm_rest(id: u64) -> f32 { 0.0 }
+
+pub fn fm_choices(id: u64) -> i32 { 0 }
+
+pub fn fm_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+
+pub fn fm_name(id: u64, mut l: Label) {}
+
+/// Puts your own operators in place of the ones of the sound, when they are switched on.
+fn Engine.own_operators(mut e: Engine) {}
+
+/// Reads voices in the format that DX7 editors share. Returns how many it found.
+fn Panel.take_voices(mut p: Panel, bytes: [u8]) -> i32 { 0 }
+
+// ---- the page
+
+pub const FM_DIALS: u64 = 0
+
+pub fn fm_dial(p: Panel, i: u64) -> Dial { no_dial() }
+
+/// A button or an area was pressed. `x` and `y` are where, in units.
+fn Panel.fm_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+
+/// An area that is held was dragged.
+fn Panel.fm_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+
+fn Panel.fm_drop(mut p: Panel, i: u64) {}
+
+fn Panel.fm_wheel(mut p: Panel, i: u64, delta: f32) {}
+
+/// What lies below the dials.
+fn Panel.draw_fm(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}

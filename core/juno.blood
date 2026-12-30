@@ -71,7 +71,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
                 fill_box(mut fb, c, cx - 2.4, w.y, 4.8, w.h, 1.0, rgb(5.0, 5.0, 7.0), 1.0)
                 text_mid(mut fb, c, SLIDER_NAMES[i - W_SLIDER], cx, 454.0, 5.6, 1.15, z.light, 1.0)
             }
-            .Voice | .Chorus | .Cycle | .Octave | .Step | .Play => fill_box(mut fb, c, w.x - 1.4, w.y - 1.4, w.w + 2.8, w.h + 4.6, 4.0, rgb(10.0, 10.0, 12.0), 1.0)
+            .Voice | .Chorus | .Cycle | .Octave | .Step | .Grid | .Play => fill_box(mut fb, c, w.x - 1.4, w.y - 1.4, w.w + 2.8, w.h + 4.6, 4.0, rgb(10.0, 10.0, 12.0), 1.0)
             _ => {}
         }
     }
@@ -179,6 +179,10 @@ fn juno_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             } else {
                 fill_circle(mut fb, c, cx, low, 1.8, z.ink, 0.4)
             }
+        }
+        .Grid => {
+            let y = cy + 4.0 + juno_key(mut fb, c, w, grey, k, on)
+            grow_mark(mut fb, c, cx, y, z.ink)
         }
         .Octave => {
             let y = cy + 4.0 + juno_key(mut fb, c, w, rgb(96.0, 158.0, 212.0), k, false)

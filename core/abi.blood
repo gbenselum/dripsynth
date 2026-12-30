@@ -102,7 +102,9 @@ pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
 /// Takes one event. `out` becomes its id and value. Returns its kind: 0 for none, 1 for a
 /// parameter, 2 and 3 for a note on and off, 4 and 5 for the start and end of
 /// a drag, 6 for a skin that was picked, whose number is the id, 7 for a MIDI setting, 8 for a
-/// parameter that waits for a knob, and 9 for an input that was picked.
+/// parameter that waits for a knob, 9 for an input that was picked, 10 for a deep value, 11 to open a
+/// file, 12 to save the kind of file that is the id, 13 for one that is dragged out, 14 when your own
+/// sounds changed, and 15 and 16 for the start and end of a drag on a deep value.
 @export("drip_panel_poll")
 pub fn c_panel_poll(mut p: Panel, mut out: [f32]) -> i32 {
     if out.len() < 2 { return 0 }
@@ -137,6 +139,84 @@ fn copy_label(l: Label, mut out: [u8]) -> u32 {
     let n = std.num.min(l.n, out.len())
     for i in 0..n { out[i] = l.b[i] }
     n.to_u32()
+}
+
+// ---- the deep values, which only the advanced panel shows
+
+@export("drip_deep_count")
+pub fn c_deep_count() -> u32 { DEEP.to_u32() }
+
+@export("drip_deep")
+pub fn c_deep(mut e: Engine, id: i32, value: f32) { e.go_deep(id, value) }
+
+@export("drip_panel_deep")
+pub fn c_panel_deep(mut p: Panel, id: i32, value: f32) { p.dive(id, value) }
+
+/// The value that changes nothing.
+@export("drip_deep_rest")
+pub fn c_deep_rest(id: i32) -> f32 { if id < 0 || id >= 640 { 0.0 } else { deep_rest(id.to_u64()) } }
+
+@export("drip_deep_choices")
+pub fn c_deep_choices(id: i32) -> i32 { if id < 0 || id >= 640 { 0 } else { deep_choices(id.to_u64()) } }
+
+/// How many deep values belong to a sound, from 0. The rest belong to a song.
+@export("drip_deep_sound")
+pub fn c_deep_sound() -> u32 { D_PATTERN.to_u32() }
+
+/// Its name for automation. One without a name isn't worth automating.
+@export("drip_deep_name")
+pub fn c_deep_name(id: i32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 640 { return 0u32 }
+    let l = label()
+    deep_name(id.to_u64(), mut l)
+    copy_label(l, mut out)
+}
+
+@export("drip_deep_text")
+pub fn c_deep_text(id: i32, value: f32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 640 { return 0u32 }
+    let l = label()
+    deep_text(id.to_u64(), value, mut l)
+    copy_label(l, mut out)
+}
+
+/// Renders with a side input, and with some drums kept apart: see `Engine.render_all`.
+@export("drip_render_all")
+pub fn c_render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32], mut parts: [f32], apart: u32) { e.render_all(mut left, mut right, side, mut parts, apart) }
+
+/// How many kinds of drums can have an output of their own.
+@export("drip_drum_outs")
+pub fn c_drum_outs() -> u32 { DRUM_OUTS.to_u32() }
+
+// ---- files and letters
+
+/// Hands the panel a file that was opened or dropped on it. Returns how many sounds it held.
+@export("drip_panel_take")
+pub fn c_panel_take(mut p: Panel, bytes: [u8]) -> i32 { p.take_file(bytes) }
+
+/// Writes a file: 1 for the sound, 2 for all your sounds, 3 for the pattern as MIDI. Returns its
+/// length. One that doesn't fit isn't written, so ask with a short `out` first.
+@export("drip_panel_give")
+pub fn c_panel_give(p: Panel, kind: i32, mut out: [u8]) -> u32 { p.give_file(kind, mut out) }
+
+@export("drip_panel_file_name")
+pub fn c_panel_file_name(p: Panel, kind: i32, mut out: [u8]) -> u32 {
+    let l = label()
+    p.file_name(kind, mut l)
+    copy_label(l, mut out)
+}
+
+/// A letter as it was typed: lower case, or 8 to rub out, 13 for enter and 27 for escape. Returns 1
+/// when something was waiting for letters. Only then keep the key from `drip_panel_key`.
+@export("drip_panel_type")
+pub fn c_panel_type(mut p: Panel, code: i32) -> i32 { p.sounds_type(code) }
+
+/// 0 goes back, 1 goes forward again, and 2 changes between A and B.
+@export("drip_panel_command")
+pub fn c_panel_command(mut p: Panel, which: i32) {
+    if which == 0 { p.undo() }
+    if which == 1 { p.redo() }
+    if which == 2 { p.swap_sides() }
 }
 
 // ---- MIDI

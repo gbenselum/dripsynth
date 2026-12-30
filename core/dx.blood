@@ -173,6 +173,10 @@ fn dx_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
                 fill_box(mut fb, c, cx - 4.0, y - 1.0, 8.0, 2.0, 0.5, z.ink, 0.5)
             }
         }
+        .Grid => {
+            dx_key(mut fb, c, w, rgb(176.0, 104.0, 112.0), k, on)
+            grow_mark(mut fb, c, cx, cy + 1.0, z.ink)
+        }
         .Octave => {
             dx_key(mut fb, c, w, rgb(104.0, 126.0, 182.0), k, false)
             line(mut fb, c, cx - 5.5, cy, cx + 5.5, cy, 2.2, z.ink, 1.0)
