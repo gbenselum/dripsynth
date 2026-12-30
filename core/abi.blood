@@ -211,6 +211,11 @@ pub fn c_panel_file_name(p: Panel, kind: i32, mut out: [u8]) -> u32 {
 @export("drip_panel_type")
 pub fn c_panel_type(mut p: Panel, code: i32) -> i32 { p.sounds_type(code) }
 
+/// Whether something waits for letters, so that a phone knows when to show its keyboard. The code 0
+/// is no letter: it only asks.
+@export("drip_panel_typing")
+pub fn c_panel_typing(mut p: Panel) -> i32 { p.sounds_type(0) }
+
 /// 0 goes back, 1 goes forward again, and 2 changes between A and B.
 @export("drip_panel_command")
 pub fn c_panel_command(mut p: Panel, which: i32) {

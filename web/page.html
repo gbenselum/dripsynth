@@ -16,12 +16,16 @@ canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-use
 #stage.turn canvas{transform:rotate(90deg)}
 #say{position:fixed;inset:auto 0 max(12px,1.5vh);text-align:right;pointer-events:none;margin:0;padding:0 24px;transition:opacity .6s}
 #say.gone{opacity:0}
+/* only there to bring up the keyboard of a phone */
+#letters{position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none}
 @media(pointer:coarse){#say span{display:none}}
 @media(prefers-reduced-motion:reduce){#say{transition:none}}
 </style>
 </head>
 <body>
-<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Click the name of the sound to open the library. Below the case you can pick a skin, open the library or change the settings, where a MIDI keyboard connects."></canvas></main>
+<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Click the name of the sound to open the library. Below the case you can pick a skin, open the library or change the settings, where a MIDI keyboard connects. The advanced button opens more to turn, and sound files can be dropped anywhere."></canvas></main>
+<input id="letters" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Letters for drip">
+<input id="files" type="file" multiple hidden>
 <p id="say" role="status">Tap a key<span>, or press space to start the beat</span></p>
 <script id="sound">
 /*SOUND*/
@@ -30,14 +34,20 @@ canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-use
 <script>
 {
 const $ = id => document.getElementById(id);
-const stage = $('stage'), canvas = $('panel'), say = $('say');
+const stage = $('stage'), canvas = $('panel'), say = $('say'), letters = $('letters'), files = $('files');
 const ctx = canvas.getContext('2d', { alpha: false });
 const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
-const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin', RULES = 'drip.midi.1', INPUT = 'drip.midi.in';
+const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin', RULES = 'drip.midi.1', INPUT = 'drip.midi.in', DEEPS = 'drip.deep.1', BOOK = 'drip.book.1';
+// the kinds of files, to match core/files.blood, and more bytes than any file of sounds has
+const F_BOOK = 2, BIGGEST = 4 << 20;
 // a setting and the answers of the MIDI side, to match core/midi.blood
 const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11;
 // the table and the ink of each skin, to match core/skins.blood
 const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
+
+// a letter as drip wants it: small and plain, or 0
+const TYPED = { Backspace: 8, Enter: 13, Escape: 27 };
+const letter = c => { const n = c.toLowerCase().charCodeAt(0); return n >= 32 && n < 127 ? n : 0; };
 
 const tell = text => { say.textContent = text; say.classList.remove('gone'); };
 
@@ -55,7 +65,51 @@ const start = async () => {
   w.drip_panel_init(panel);
   w.drip_midi_init(midi);
 
-  // ---- what the knobs say, kept in this browser between visits
+  // ---- bytes in and out
+  const giveBytes = kind => {
+    const n = w.drip_panel_give(panel, kind, out, 0);
+    if (!n) return null;
+    const at = block(n), wrote = w.drip_panel_give(panel, kind, at, n);
+    const data = new Uint8Array(w.memory.buffer, at, n).slice();
+    w.blood_free(at, n, 16);
+    return wrote === n ? data : null;
+  };
+  const takeBytes = data => {
+    if (!data.length) return 0;
+    const at = block(data.length);
+    new Uint8Array(w.memory.buffer, at, data.length).set(data);
+    const n = w.drip_panel_take(panel, at, data.length);
+    w.blood_free(at, data.length, 16);
+    return n;
+  };
+
+  // ---- your own sounds, kept in this browser between visits
+  let booking = 0, warned = false;
+  const saveBook = () => {
+    booking = 0;
+    const data = giveBytes(F_BOOK);
+    try {
+      if (!data) return localStorage.removeItem(BOOK);
+      let text = '';
+      for (let i = 0; i < data.length; i += 8192) text += String.fromCharCode(...data.subarray(i, i + 8192));
+      localStorage.setItem(BOOK, btoa(text));
+      warned = false;
+    } catch {
+      if (!warned) tell('This browser has no room to keep your sounds. Save them as a file.');
+      warned = true;
+    }
+  };
+  // Comes before the knobs, as one of them may point at a sound of yours.
+  const restoreBook = () => {
+    try {
+      const text = localStorage.getItem(BOOK);
+      if (text) takeBytes(Uint8Array.from(atob(text), c => c.charCodeAt(0)));
+    } catch {}
+    while (w.drip_panel_poll(panel, out, 2) !== 0); // nothing changed that needs telling
+  };
+  restoreBook();
+
+  // ---- what the knobs say, kept the same way
   w.drip_preset(0, row, COUNT);
   const values = new Float32Array(w.memory.buffer, row, COUNT).slice();
   try {
@@ -64,14 +118,29 @@ const start = async () => {
       // before the library there were 16 sounds and fewer knobs
       if (old.length === 58) old[PRESET] = Math.round(old[PRESET] * 15) / 1023;
       old[PLAY] = 0;
-      old.forEach((v, i) => { values[i] = v; w.drip_panel_param(panel, i, v); });
+      values.set(old);
     }
   } catch {}
+  values.forEach((v, i) => w.drip_panel_param(panel, i, v));
+  // Of the deep values only those that moved are kept, by their number.
+  const rests = Float32Array.from({ length: w.drip_deep_count() }, (_, i) => w.drip_deep_rest(i)), deep = rests.slice();
+  try {
+    for (const [i, v] of Object.entries(JSON.parse(localStorage.getItem(DEEPS)) ?? {})) if (i in deep && Number.isFinite(v)) deep[i] = v;
+  } catch {}
+  deep.forEach((v, i) => w.drip_panel_deep(panel, i, v));
   let saving = 0;
-  const save = () => {
-    clearTimeout(saving);
-    saving = setTimeout(() => { try { localStorage.setItem(SAVED, JSON.stringify([...values])); } catch {} }, 300);
+  const saveKnobs = () => {
+    saving = 0;
+    const moved = {};
+    deep.forEach((v, i) => { if (v !== rests[i]) moved[i] = v; });
+    try { localStorage.setItem(SAVED, JSON.stringify([...values])); localStorage.setItem(DEEPS, JSON.stringify(moved)); } catch {}
   };
+  const save = () => { clearTimeout(saving); saving = setTimeout(saveKnobs, 300); };
+  const keepBook = () => { clearTimeout(booking); booking = setTimeout(saveBook, 500); };
+  addEventListener('pagehide', () => { // no time left to wait
+    if (saving) { clearTimeout(saving); saveKnobs(); }
+    if (booking) { clearTimeout(booking); saveBook(); }
+  });
 
   // ---- the settings, kept the same way
   const RULE_COUNT = w.drip_setting_count(), rules = Array.from({ length: RULE_COUNT }, (_, i) => w.drip_setting_rest(i));
@@ -97,14 +166,35 @@ const start = async () => {
   let audio = null, send = null, waiting = [];
   const idle = new DripSound(bytes, 48000), nothing = new Float32Array(128);
   let latest = null;
-  const rest = () => { idle.render(nothing, nothing); latest = idle.telemetry(); };
-  const post = message => {
-    if (send) return send(message);
-    if (message[0] === 'midi') { if (message[1] === M_PARAM || message[1] === M_LOAD) post(['param', message[2], message[3]]); }
-    else if (message[0] === 'note') waiting.push(message);
-    else if (message[1] !== PLAY) { idle.take(message); rest(); }
+  // A sound that loads moves hundreds of values. They travel together, four numbers each, so that
+  // the sound side gets one message and not hundreds.
+  let bag = [];
+  const post = (kind, a, b, c = 0) => bag.push(kind, a, b, c);
+  const flush = () => {
+    if (!bag.length) return;
+    const all = bag;
+    bag = [];
+    if (send) return send(Float32Array.from(all));
+    // Without sound yet, a silent engine tells the panel what to show.
+    const quiet = [];
+    for (let i = 0; i < all.length; i += 4) {
+      let [kind, a, b, c] = all.slice(i, i + 4);
+      if (kind === T_NOTE) { waiting.push([kind, a, b, c]); continue; }
+      if (kind === T_MIDI) {
+        if (a !== M_PARAM && a !== M_LOAD) continue;
+        [kind, a, b, c] = [T_PARAM, b, c, 0];
+      }
+      if (kind !== T_PARAM || a !== PLAY) quiet.push(kind, a, b, c);
+    }
+    if (!quiet.length) return;
+    idle.take(quiet);
+    idle.render(nothing, nothing);
+    latest = idle.telemetry();
   };
-  values.forEach((v, i) => { w.drip_midi_param(midi, i, v); post(['param', i, v]); });
+  const postAll = () => { values.forEach((v, i) => post(T_PARAM, i, v)); deep.forEach((v, i) => { if (v !== rests[i]) post(T_DEEP, i, v); }); };
+  values.forEach((v, i) => w.drip_midi_param(midi, i, v));
+  postAll();
+  flush();
   const wake = async () => {
     if (audio) { if (audio.state !== 'running') audio.resume().catch(() => {}); return; }
     try {
@@ -128,10 +218,11 @@ const start = async () => {
         self.dripNode = node;
         give = m => sound.take(m);
       }
-      values.forEach((v, i) => give(['param', i, v]));
       send = give;
+      postAll();
+      flush();
       // Notes played while the sound was starting. Let each ring for a moment.
-      for (const m of waiting) if (m[2] > 0) send(m); else setTimeout(() => send?.(m), 180);
+      for (const m of waiting) if (m[2] > 0) send(Float32Array.from(m)); else setTimeout(() => send?.(Float32Array.from(m)), 180);
       waiting = [];
     } catch {
       tell('This browser has no Web Audio, so drip is silent here.');
@@ -141,15 +232,65 @@ const start = async () => {
   const drain = () => {
     for (let kind; (kind = w.drip_panel_poll(panel, out, 2)) !== 0;) {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
-      if (kind === 1) { values[id] = value; w.drip_midi_param(midi, id, value); post(['param', id, value]); save(); }
-      if (kind === 2) post(['note', id, value]);
-      if (kind === 3) post(['note', id, 0]);
+      if (kind === 1) { values[id] = value; w.drip_midi_param(midi, id, value); post(T_PARAM, id, value); save(); }
+      if (kind === 2) post(T_NOTE, id, value);
+      if (kind === 3) post(T_NOTE, id, 0);
       if (kind === 7) rule(id, value);
       if (kind === 8) w.drip_midi_learn(midi, id);
       if (kind === 9) connect(id);
       if (kind === 6) { dress(id); try { localStorage.setItem(SKIN, id); } catch {} }
+      if (kind === 10) { deep[id] = value; post(T_DEEP, id, value); save(); }
+      if (kind === 11) wish(0);
+      if (kind === 12 || kind === 13) wish(id);
+      if (kind === 14) keepBook();
     }
+    flush();
   };
+
+  // ---- files
+  const takeFiles = async list => {
+    let sounds = 0, read = 0, big = 0;
+    for (const f of [...list].slice(0, 64)) {
+      if (f.size > BIGGEST) { big++; continue; }
+      try {
+        sounds += Math.max(0, takeBytes(new Uint8Array(await f.arrayBuffer())));
+        read++;
+        drain();
+      } catch {} // a folder, or a file that went away
+    }
+    tell(sounds ? `${sounds} ${sounds === 1 ? 'sound' : 'sounds'} came in.` : big && !read ? 'That file is too big to be sounds.' : 'No sounds in there. Try a .syx or a .drip file.');
+  };
+  files.addEventListener('change', () => { takeFiles(files.files); files.value = ''; });
+  // A phone may grey out endings it has never heard of.
+  if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip';
+  const saveFile = kind => {
+    const data = giveBytes(kind);
+    if (!data) return tell('There is nothing to save yet.');
+    const n = w.drip_panel_file_name(panel, kind, mail, 256);
+    // only what every system allows in the name of a file
+    let name = new TextDecoder().decode(new Uint8Array(w.memory.buffer, mail, n).slice()).replace(/[^\p{L}\p{N} ._+#()-]/gu, ' ').trim();
+    if (/^(\.|(con|prn|aux|nul|com\d|lpt\d) *\.)/i.test(name)) name = 'drip ' + name;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.mid') ? 'audio/midi' : 'application/octet-stream' }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    // A page inside another one can't tell whether it may save.
+    if (self !== top) tell('If no file came, open drip in a window of its own to save.');
+  };
+  // Browsers open and save only right after a click, and a window for files that opens while the
+  // button is down swallows the letting go. So a wish waits for the hand: 0 opens, the rest save.
+  const wishes = new Set();
+  const grant = () => {
+    const all = [...wishes];
+    wishes.clear();
+    for (const kind of all) if (kind) saveFile(kind); else files.click();
+  };
+  const wish = kind => { wishes.add(kind); if (finger === null) grant(); };
+  const carries = e => e.dataTransfer?.types.includes('Files');
+  addEventListener('dragover', e => { if (carries(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; tell('Let go to add the sounds.'); } });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) say.classList.add('gone'); });
+  addEventListener('drop', e => { if (carries(e)) { e.preventDefault(); takeFiles(e.dataTransfer.files); } });
 
   // ---- picture
   let W = 0, H = 0, fb = 0, back = 0, image = null, turned = false, detail = 1, cssW = 0, cssH = 0;
@@ -171,7 +312,8 @@ const start = async () => {
     canvas.width = W; canvas.height = H;
     image = null;
   };
-  addEventListener('resize', fit);
+  // The keyboard of a phone takes room too, but then nothing should turn or shrink.
+  addEventListener('resize', () => { if (document.activeElement !== letters) fit(); });
   fit();
 
   let last = performance.now(), slow = 0, cursor = -1;
@@ -190,6 +332,7 @@ const start = async () => {
     if (slow > 9 && detail > 0.5 && W > 900) { detail *= 0.75; slow = 0; fit(); }
     const c = w.drip_panel_cursor(panel);
     if (c !== cursor) canvas.style.cursor = ['default', 'pointer', 'grabbing'][cursor = c];
+    if (document.activeElement === letters && !w.drip_panel_typing(panel)) letters.blur();
     drain();
   };
   requestAnimationFrame(frame);
@@ -208,9 +351,10 @@ const start = async () => {
   let finger = null, lastDown = 0, lastAt = [0, 0];
   canvas.addEventListener('pointerdown', e => {
     if (finger !== null || e.button !== 0) return;
+    wishes.clear();
     finger = e.pointerId;
     canvas.setPointerCapture(finger);
-    canvas.focus({ preventScroll: true });
+    if (document.activeElement !== letters) canvas.focus({ preventScroll: true });
     say.classList.add('gone');
     wake();
     const p = at(e), twice = e.timeStamp - lastDown < 320 && Math.hypot(p[0] - lastAt[0], p[1] - lastAt[1]) < 14;
@@ -221,17 +365,38 @@ const start = async () => {
   canvas.addEventListener('pointermove', e => { if (finger === null || finger === e.pointerId) point(0, e); });
   for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, e => {
     if (finger !== e.pointerId) return;
-    finger = null;
     point(2, e);
+    finger = null;
+    if (name === 'pointercancel') wishes.clear();
+    // where a touch only counts as a click a moment later, the click does it
+    else if (navigator.userActivation?.isActive) grant();
     if (audio?.state !== 'running') wake();
+    if (e.pointerType !== 'mouse') askLetters();
   });
+  canvas.addEventListener('click', e => { grant(); if (e.pointerType !== 'mouse') askLetters(); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { e.preventDefault(); point(4, e, Math.max(-1, Math.min(1, -e.deltaY / 40))); }, { passive: false });
 
   // Keys go by their place on the keyboard, so the piano shape holds on any layout.
   const CODES = { ArrowLeft: 1, ArrowRight: 2, Space: 32, Semicolon: 59, Quote: 39 };
+  const typing = () => w.drip_panel_typing(panel) === 1;
+  const type = c => { const used = w.drip_panel_type(panel, c) === 1; drain(); return used; };
   const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : 0);
   addEventListener('keydown', e => {
+    // Going back and forth goes by the letter, or by its place where the letters aren't Latin.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      const k = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code.slice(3).toLowerCase();
+      if (k !== 'z' && !(k === 'y' && e.ctrlKey)) return;
+      e.preventDefault();
+      w.drip_panel_command(panel, k === 'y' || e.shiftKey ? 1 : 0);
+      return drain();
+    }
+    if (typing()) {
+      if (e.isComposing || e.keyCode === 229) return; // comes as input below
+      const c = TYPED[e.key] ?? (e.key.length === 1 ? letter(e.key) : 0);
+      // a letter drip can't write must not play a note, nor an arrow change the sound
+      if (c && type(c) || e.key.length === 1 || e.key.startsWith('Arrow')) return e.preventDefault();
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const c = code(e);
     if (!c) return;
@@ -240,8 +405,28 @@ const start = async () => {
     drain();
   });
   addEventListener('keyup', e => { const c = code(e); if (c) { w.drip_panel_key(panel, c, 0); drain(); } });
+
+  // ---- letters on a phone: they go into a box nobody sees, and what changed in it goes to drip.
+  // It starts out filled, so that there is always something to rub out.
+  const FILL = ' '.repeat(40);
+  let before = FILL;
+  const askLetters = () => {
+    if (!typing()) return;
+    if (document.activeElement !== letters) { letters.value = before = FILL; letters.focus({ preventScroll: true }); }
+    letters.setSelectionRange(letters.value.length, letters.value.length);
+  };
+  letters.addEventListener('input', () => {
+    const now = letters.value;
+    let same = 0;
+    while (same < now.length && now[same] === before[same]) same++;
+    for (let i = same; i < before.length; i++) type(8);
+    for (const c of now.slice(same)) if (letter(c)) type(letter(c));
+    before = now;
+    if (now.length < 8) letters.value = before = FILL;
+  });
+  letters.addEventListener('blur', fit);
   const hush = () => { w.drip_panel_blur(panel); finger = null; drain(); };
-  addEventListener('blur', hush);
+  addEventListener('blur', hush); // of the window
   document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
 
   // ---- MIDI, where the browser lets a page have it. What it means is worked out in core/midi.blood.
@@ -250,8 +435,9 @@ const start = async () => {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
       if (kind === M_SET) { rule(id, value); continue; }
       if (kind === M_PARAM || kind === M_LOAD) { values[id] = value; w.drip_panel_param(panel, id, value); save(); }
-      post(['midi', kind, id, value]);
+      post(T_MIDI, kind, id, value);
     }
+    flush();
     w.drip_panel_heard(panel, w.drip_midi_last(midi));
   };
   // Browsers want a click before the first sound, and a MIDI key is not one.
