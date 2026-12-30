@@ -510,6 +510,123 @@ pub fn Panel.restore_book(mut p: Panel, bytes: [u8]) -> i32 {
     count
 }
 
+// ---- several drips, one book
+
+/// Where the sound of a slot is written in a book, or an empty range.
+fn slot_in(b: [u8], slot: i32) -> (u64, u64) {
+    let (at, from, to) = near_in(b, slot, 0)
+    if at == slot { (from, to) } else { (0, 0) }
+}
+
+/// The same for the first slot from there on that has a sound, going up or down, and its number.
+fn near_in(b: [u8], slot: i32, by: i32) -> (i32, u64, u64) {
+    let best = (-1i32, 0u64, 0u64)
+    if b.len() < 6 || b[5].to_i32() != F_BOOK { return best }
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { break }
+        at = to
+        if tag != A_SOUND { continue }
+        let sound = b[from..to]
+        let inner = 0u64
+        while inner < sound.len() {
+            let (part, start, end) = read_field(sound, inner)
+            if part < 0 { break }
+            inner = end
+            if part != A_SLOT || end - start < 2 { continue }
+            let n = read2(sound, start).to_i32()
+            if n < OWN_FIRST || n >= SOUND_SLOTS || (n - slot) * by < 0 || (by == 0 && n != slot) { continue }
+            if best.0 < 0 || (n - slot).abs() < (best.0 - slot).abs() { best = (n, from, to) }
+        }
+    }
+    best
+}
+
+fn liked_in(b: [u8], n: i32) -> bool {
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return false }
+        at = to
+        if tag != A_LIKED { continue }
+        for i in 0..(to - from) / 2 { if read2(b, from + i * 2).to_i32() == n { return true } }
+    }
+    false
+}
+
+fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Someone else wrote the book. `base` is how it was when this panel and the file were last the
+/// same, so what differs from it is theirs, and comes in. What you changed here stays. Returns -1
+/// for a broken file, and then nothing has changed.
+pub fn Panel.merge_book(mut p: Panel, base: [u8], theirs: [u8]) -> i32 {
+    if !whole_file(theirs) || theirs[5].to_i32() != F_BOOK { return -1 }
+    let told = p.book.told
+    for k in 0..256 {
+        let n = OWN_FIRST + k.to_i32()
+        let (a, a_end) = slot_in(base, n)
+        let (b, b_end) = slot_in(theirs, n)
+        if same_bytes(base[a..a_end], theirs[b..b_end]) { continue }
+        let was = read_sound(base[a..a_end])
+        let f = read_sound(theirs[b..b_end])
+        let mine = p.book.kinds[k] > 0
+        let untouched = if was.ok { mine && p.book.kinds[k] == was.kind + 1 && same_name(p.book.names[k], was.name) && p.same_sound(k, was.row, was.deep) } else { !mine }
+        if untouched {
+            if f.ok { p.write_sound(k, f.name, f.kind, f.row, f.deep) } else { p.book.kinds[k] = 0 }
+            if f.liked != was.liked { p.like(n, f.liked) }
+        } else if f.ok && !(was.ok && !mine) {
+            // both of you put something here, so theirs moves on to a free slot
+            let to = p.add_sound(f.name, f.kind, f.row, f.deep)
+            if to >= 0 && f.liked { p.like(to, true) }
+        }
+    }
+    for n in 0..PRESET_COUNT {
+        let now = liked_in(theirs, n)
+        if now != liked_in(base, n) { p.like(n, now) }
+    }
+    p.changed()
+    p.book.told = told
+    p.book.name_of = 0
+    0
+}
+
+/// The number of a sound came alone, as from a keyboard, and no panel is open to answer. `row` has
+/// all that is set now, the parameters and then the deep values of a sound, with the new number
+/// among them, and becomes what belongs to it. Does what `Panel.answer` does. Returns 1 if it did.
+pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
+    if row.len() < SOUND_PART { return 0 }
+    let n = choice(row[P_PRESET], SOUND_SLOTS)
+    if n == was { return 0 }
+    let by = n - was
+    let (to, from, end) = near_in(book, n, if by.abs() == 1 { by } else { 0 })
+    if n >= OWN_FIRST && to >= 0 {
+        let f = read_sound(book[from..end])
+        for i in 0..74 { if !of_song(i) { row[i] = f.row[i] } }
+        for i in 0..D_PATTERN { row[74 + i] = f.deep[i] }
+        row[P_PRESET] = choice_value(to, SOUND_SLOTS)
+        return 1
+    }
+    if n >= OWN_FIRST && by.abs() != 1 {
+        row[P_PRESET] = choice_value(was, SOUND_SLOTS)
+        return 1
+    }
+    if n >= OWN_FIRST {
+        // past your last one, or before your first, come those of the factory
+        let now: [f32; 74] = [0.0; 74]
+        let next: [f32; 74] = [0.0; 74]
+        for i in 0..74 { now[i] = row[i] }
+        sound_row(if by > 0 { 0 } else { PRESET_COUNT - 1 }, now, mut next)
+        for i in 0..74 { row[i] = next[i] }
+    }
+    for i in 0..D_PATTERN { row[74 + i] = deep_rest(i) }
+    1
+}
+
 // ---- letters
 
 /// A letter was typed while the search or a name has the keys. Returns 1 when it was used. 0 only

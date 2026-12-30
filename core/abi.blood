@@ -224,6 +224,17 @@ pub fn c_panel_take(mut p: Panel, bytes: [u8]) -> i32 { p.take_file(bytes) }
 @export("drip_panel_restore")
 pub fn c_panel_restore(mut p: Panel, bytes: [u8]) -> i32 { p.restore_book(bytes) }
 
+/// Another drip wrote the book since this one last read or wrote it, when it was `base`. Brings in
+/// what they changed and keeps what changed here. Returns -1 for a broken file, as above.
+@export("drip_panel_merge")
+pub fn c_panel_merge(mut p: Panel, base: [u8], theirs: [u8]) -> i32 { p.merge_book(base, theirs) }
+
+/// For a host without an open panel: the number of a sound changed from `was`, and nothing else.
+/// Give all 74 parameters and the deep values of a sound as they are now, with the new number, and
+/// the book. Returns 1 when `row` has something else to set. It asks for no memory.
+@export("drip_book_answer")
+pub fn c_book_answer(book: [u8], was: i32, mut row: [f32]) -> i32 { answer_from(book, was, mut row) }
+
 /// Writes a file: 1 for the sound, 2 for all your sounds, 3 for the pattern as MIDI. Returns its
 /// length. One that doesn't fit isn't written, so ask with a short `out` first.
 @export("drip_panel_give")

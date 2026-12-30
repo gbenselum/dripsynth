@@ -33,6 +33,8 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         11 => bank_comes(mut p)
         12 => every_page(mut p)
         13 => answers_all(mut p)
+        14 => two_drips(mut p)
+        15 => without_a_panel(mut p)
         _ => { assert false }
     }
 }
@@ -51,6 +53,8 @@ test "a full book says so and loses nothing" { provide { std.Unsafe } { provide 
 test "a bank of 32 voices becomes 32 sounds that come back whole" { provide { std.Unsafe } { provide { Room } { with_panel(11, 0u64) } } }
 test "every deep value can be undone, whichever page it is on" { provide { std.Unsafe } { provide { Room } { with_panel(12, 0u64) } } }
 test "a sound takes nothing along from the one before it, however it is picked" { provide { std.Unsafe } { provide { Room } { with_panel(13, 0u64) } } }
+test "two drips share one book and lose nothing" { provide { std.Unsafe } { provide { Room } { with_panel(14, 0u64) } } }
+test "a number brings a whole sound without a panel" { provide { std.Unsafe } { provide { Room } { with_panel(15, 0u64) } } }
 
 fn wait_frames(mut p: Panel, n: i32) {
     for i in 0..n {
@@ -609,4 +613,74 @@ test "a program change puts the deep values of the sound to rest" {
     }
     // those of the song stay as they are
     for i in 0..DEEP { assert seen[i] == (i < D_PATTERN) }
+}
+
+fn book_now(p: Panel) -> Vec<u8> {
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(F_BOOK, mut none).to_u64())
+    p.sounds_file(F_BOOK, mut file)
+    file
+}
+
+fn two_drips(mut p: Panel) {
+    for i in 0..4 {
+        p.set(P_CUTOFF, i.to_f32() * 0.2)
+        save_as(mut p, "first")
+    }
+    let base = book_now(p)
+    // the other one renames the first, drops the second, likes a sound and adds one
+    p.book.names[0] = neat(std.bytes.of_str("theirs"))
+    p.drop_sound(OWN_FIRST + 1)
+    p.like(100, true)
+    p.set(P_CUTOFF, 0.9)
+    save_as(mut p, "their new")
+    let theirs = book_now(p)
+    // while we change the third, drop the fourth, and add one in the same slot
+    assert p.restore_book(base) == 4
+    p.book.names[2] = neat(std.bytes.of_str("ours"))
+    p.drop_sound(OWN_FIRST + 3)
+    p.like(200, true)
+    p.set(P_CUTOFF, 0.7)
+    p.write_sound(4, neat(std.bytes.of_str("our new")), 2, p.params, p.book.deeps[0])
+    p.book.told = 0
+    assert p.merge_book(base, theirs) == 0 && p.book.told == 0
+    assert same_name(p.book.names[0], neat(std.bytes.of_str("theirs"))) && same_name(p.book.names[2], neat(std.bytes.of_str("ours")))
+    assert !p.has_sound(OWN_FIRST + 1) && !p.has_sound(OWN_FIRST + 3)
+    assert same_name(p.book.names[4], neat(std.bytes.of_str("our new"))) && same_name(p.book.names[5], neat(std.bytes.of_str("their new"))) && p.has_sound(OWN_FIRST + 5)
+    assert p.likes(100) && p.likes(200)
+    // once more is nothing new
+    let all = book_now(p)
+    assert p.merge_book(theirs, theirs) == 0 && same_bytes(all, book_now(p))
+    // broken ones do nothing
+    assert p.merge_book(base, theirs[0..theirs.len() - 3]) == -1 && same_bytes(all, book_now(p))
+}
+
+/// The same number has to bring the same sound, whether a panel answers or not.
+fn without_a_panel(mut p: Panel) {
+    for i in 0..5 {
+        p.set(P_CUTOFF, i.to_f32() * 0.2)
+        p.put(i + 3, 0.1 + i.to_f32() * 0.1)
+        save_as(mut p, "mine")
+    }
+    p.drop_sound(OWN_FIRST + 2)
+    wait_frames(mut p, 20)
+    let book = book_now(p)
+    let ways: [i32; 9] = [768, 769, 770, 771, 772, 773, 30, 900, 31]
+    for w in 0..9 {
+        let row: [f32; 458] = [0.0; 458]
+        for i in 0..74 { row[i] = p.params[i] }
+        for i in 0..D_PATTERN { row[74 + i] = p.deep[i] }
+        let was = p.playing()
+        row[P_PRESET] = choice_value(ways[w], SOUND_SLOTS)
+        p.param(P_PRESET.to_i32(), choice_value(ways[w], SOUND_SLOTS))
+        wait_frames(mut p, 1)
+        answer_from(book, was, mut row)
+        for i in 0..74 {
+            let steps = param_choices(i)
+            if steps > 0 { assert choice(row[i], steps) == choice(p.params[i], steps) } else { assert row[i] == p.params[i] }
+        }
+        for i in 0..D_PATTERN { assert row[74 + i] == p.deep[i] }
+        // a broken book must not hurt
+        for n in 0..12 { answer_from(book[0..book.len() * n / 12], was, mut row) }
+    }
 }
