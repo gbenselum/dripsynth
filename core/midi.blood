@@ -561,8 +561,7 @@ fn Midi.program(mut m: Midi, n: i32) {
 fn Midi.step(mut m: Midi, by: i32) {
     let now = choice(m.values[P_PRESET], SOUND_SLOTS)
     let to = now + by
-    if now >= OWN_FIRST && to >= SOUND_SLOTS { to = 0 }
-    if now >= OWN_FIRST && to < OWN_FIRST { to = PRESET_COUNT - 1 }
+    if now >= OWN_FIRST { to = if to >= SOUND_SLOTS { 0 } else if to < OWN_FIRST { PRESET_COUNT - 1 } else { to } }
     m.load(to)
 }
 
