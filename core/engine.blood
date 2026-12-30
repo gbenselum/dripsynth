@@ -105,6 +105,11 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
         e.motion_key(note, vel, true)
         return e.strike(kit, note, vel)
     }
+    // new operators may have come just before this note
+    if e.new_patch == 1 {
+        e.new_patch = 0
+        e.find_patch()
+    }
     let sound = e.classic
     e.slow.key(sound)
     let first = true
