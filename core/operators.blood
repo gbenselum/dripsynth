@@ -1,35 +1,1051 @@
 /// The six operators, one by one, and voices from other instruments.
+///
+/// The first deep value says whether the glass plays operators of your own. The rest hold a whole
+/// classic voice: 21 numbers for each operator, from the first to the sixth, then what the voice
+/// has once. They come in the order in which old voice files keep them.
 namespace drip
+
+/// Where an operator's numbers start, and what is where among them.
+fn op_at(op: u64, k: u64) -> u64 { 1 + op * 21 + k }
+const O_RATE: u64 = 0
+const O_LEVEL: u64 = 4
+const O_MIDDLE: u64 = 8
+const O_LEFT: u64 = 9
+const O_RIGHT: u64 = 10
+const O_LEFT_CURVE: u64 = 11
+const O_RIGHT_CURVE: u64 = 12
+const O_RATE_SCALE: u64 = 13
+const O_AMP: u64 = 14
+const O_VEL: u64 = 15
+const O_OUT: u64 = 16
+const O_FIXED: u64 = 17
+const O_COARSE: u64 = 18
+const O_FINE: u64 = 19
+const O_DETUNE: u64 = 20
+
+/// What the whole voice has once.
+const V_RATE: u64 = 127
+const V_LEVEL: u64 = 131
+const V_SYNC: u64 = 135
+const V_SPEED: u64 = 136
+const V_DELAY: u64 = 137
+const V_PITCH: u64 = 138
+const V_AMP: u64 = 139
+const V_RESTART: u64 = 140
+const V_WAVE: u64 = 141
+const V_SENSE: u64 = 142
+const V_TRANSPOSE: u64 = 143
+const V_END: u64 = 144
+
+/// The highest number each value of an operator can have, and each of the whole voice.
+const OP_TOPS: [i32; 21] = [99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 3, 3, 7, 3, 7, 99, 1, 31, 99, 14]
+const VOICE_TOPS: [i32; 17] = [99, 99, 99, 99, 99, 99, 99, 99, 1, 99, 99, 99, 99, 1, 5, 7, 48]
+
+const CURVE_NAMES: [str; 4] = ["falls", "falls fast", "rises fast", "rises"]
+const WAVE_NAMES: [str; 6] = ["triangle", "saw down", "saw up", "square", "sine", "random"]
+
+fn fm_top(id: u64) -> i32 { if id == D_FM { 1 } else if id < V_RATE { OP_TOPS[(id - 1) % 21] } else if id < V_END { VOICE_TOPS[id - V_RATE] } else { 1 } }
 
 pub fn fm_rest(id: u64) -> f32 { 0.0 }
 
-pub fn fm_choices(id: u64) -> i32 { 0 }
+pub fn fm_choices(id: u64) -> i32 { fm_top(id) + 1 }
 
-pub fn fm_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+/// A number of a classic voice as a deep value, and back. Nothing gets lost on the way.
+fn fm_value(id: u64, k: i32) -> f32 { choice_value(std.num.clamp(k, 0, fm_top(id)), fm_top(id) + 1) }
 
-pub fn fm_name(id: u64, mut l: Label) {}
+fn fm_number(id: u64, v: f32) -> i32 { choice(v, fm_top(id) + 1) }
+
+pub fn fm_text(id: u64, v: f32, mut l: Label) {
+    let n = fm_number(id, v)
+    if id == D_FM || id >= V_END { return l.add(if n == 1 { "on" } else { "off" }) }
+    if id < V_RATE {
+        let k = (id - 1) % 21
+        if k == O_MIDDLE { return key_name(n + 21, mut l) }
+        if k == O_LEFT_CURVE || k == O_RIGHT_CURVE { return l.add(CURVE_NAMES[n.to_u64()]) }
+        if k == O_FIXED { return l.add(if n == 1 { "on" } else { "off" }) }
+        if k == O_COARSE && n == 0 { return l.add("0.5") }
+        if k == O_DETUNE { return signed(n - 7, mut l) }
+        return l.number(n)
+    }
+    if id == V_WAVE { return l.add(WAVE_NAMES[n.to_u64()]) }
+    if id == V_SYNC || id == V_RESTART { return l.add(if n == 1 { "on" } else { "off" }) }
+    if id == V_TRANSPOSE { return signed(n - 24, mut l) }
+    l.number(n)
+}
+
+fn key_name(note: i32, mut l: Label) {
+    l.add(NOTE_NAMES[(note % 12).to_u64()])
+    l.number(note / 12 - 1)
+}
+
+/// Only what is worth moving while you play has a name.
+pub fn fm_name(id: u64, mut l: Label) {
+    if id == D_FM { return l.add("own operators") }
+    if id < V_RATE {
+        let what = match (id - 1) % 21 {
+            O_OUT => " level"
+            O_COARSE => " ratio"
+            O_FINE => " fine ratio"
+            O_DETUNE => " detune"
+            O_VEL => " touch"
+            _ => return
+        }
+        l.add("operator ")
+        l.number(((id - 1) / 21 + 1).to_i32())
+        return l.add(what)
+    }
+    l.add(match id {
+        V_SPEED => "voice lfo speed"
+        V_DELAY => "voice lfo delay"
+        V_PITCH => "voice vibrato"
+        V_AMP => "voice tremolo"
+        V_SENSE => "voice vibrato depth"
+        V_TRANSPOSE => "voice transpose"
+        _ => ""
+    })
+}
+
+// ---- a voice as deep values, and back
+
+/// All the numbers of a classic voice, by the id of the deep value that holds each.
+fn voice_numbers(c: Classic) -> [i32; 144] {
+    let n: [i32; 144] = [0; 144]
+    n[D_FM] = 1
+    for i in 0..6 {
+        let op = c.ops[i]
+        let at = op_at(i, 0)
+        for j in 0..4 {
+            n[at + O_RATE + j] = op.rate[j]
+            n[at + O_LEVEL + j] = op.level[j]
+        }
+        n[at + O_MIDDLE] = op.middle
+        n[at + O_LEFT] = op.left
+        n[at + O_RIGHT] = op.right
+        n[at + O_LEFT_CURVE] = op.left_curve
+        n[at + O_RIGHT_CURVE] = op.right_curve
+        n[at + O_RATE_SCALE] = op.rate_scale
+        n[at + O_AMP] = op.amp_sense
+        n[at + O_VEL] = op.vel_sense
+        n[at + O_OUT] = op.out
+        n[at + O_FIXED] = op.fixed
+        n[at + O_COARSE] = op.coarse
+        n[at + O_FINE] = op.fine
+        n[at + O_DETUNE] = op.detune
+    }
+    for j in 0..4 {
+        n[V_RATE + j] = c.pitch_rate[j]
+        n[V_LEVEL + j] = c.pitch_level[j]
+    }
+    n[V_SYNC] = c.sync
+    n[V_SPEED] = c.lfo_rate
+    n[V_DELAY] = c.lfo_delay
+    n[V_PITCH] = c.lfo_pitch
+    n[V_AMP] = c.lfo_amp
+    n[V_RESTART] = c.lfo_sync
+    n[V_WAVE] = c.lfo_wave
+    n[V_SENSE] = c.pitch_sense
+    n[V_TRANSPOSE] = c.transpose
+    n
+}
+
+/// Fills a classic voice from its numbers.
+fn voice_from(n: [i32; 144], mut c: Classic) {
+    for i in 0..6 {
+        let at = op_at(i, 0)
+        for j in 0..4 {
+            c.ops[i].rate[j] = n[at + O_RATE + j]
+            c.ops[i].level[j] = n[at + O_LEVEL + j]
+        }
+        c.ops[i].middle = n[at + O_MIDDLE]
+        c.ops[i].left = n[at + O_LEFT]
+        c.ops[i].right = n[at + O_RIGHT]
+        c.ops[i].left_curve = n[at + O_LEFT_CURVE]
+        c.ops[i].right_curve = n[at + O_RIGHT_CURVE]
+        c.ops[i].rate_scale = n[at + O_RATE_SCALE]
+        c.ops[i].amp_sense = n[at + O_AMP]
+        c.ops[i].vel_sense = n[at + O_VEL]
+        c.ops[i].out = n[at + O_OUT]
+        c.ops[i].fixed = n[at + O_FIXED]
+        c.ops[i].coarse = n[at + O_COARSE]
+        c.ops[i].fine = n[at + O_FINE]
+        c.ops[i].detune = n[at + O_DETUNE]
+    }
+    for j in 0..4 {
+        c.pitch_rate[j] = n[V_RATE + j]
+        c.pitch_level[j] = n[V_LEVEL + j]
+    }
+    c.sync = n[V_SYNC]
+    c.lfo_rate = n[V_SPEED]
+    c.lfo_delay = n[V_DELAY]
+    c.lfo_pitch = n[V_PITCH]
+    c.lfo_amp = n[V_AMP]
+    c.lfo_sync = n[V_RESTART]
+    c.lfo_wave = n[V_WAVE]
+    c.pitch_sense = n[V_SENSE]
+    c.transpose = n[V_TRANSPOSE]
+    c.on = 1
+}
+
+const NO_OP: ClassicOp = ClassicOp { rate: [0; 4], level: [0; 4], middle: 0, left: 0, right: 0, left_curve: 0, right_curve: 0, rate_scale: 0, amp_sense: 0, vel_sense: 0, out: 0, fixed: 0, coarse: 0, fine: 0, detune: 0 }
+const NO_CLASSIC: Classic = Classic { on: 0, ops: [NO_OP, NO_OP, NO_OP, NO_OP, NO_OP, NO_OP], pitch_rate: [0; 4], pitch_level: [0; 4], sync: 0, lfo_rate: 0, lfo_delay: 0, lfo_pitch: 0, lfo_amp: 0, lfo_sync: 0, lfo_wave: 0, pitch_sense: 0, transpose: 0 }
 
 /// Puts your own operators in place of the ones of the sound, when they are switched on.
-fn Engine.own_operators(mut e: Engine) {}
+fn Engine.own_operators(mut e: Engine) {
+    if e.deep[D_FM] < 0.5 { return }
+    let n: [i32; 144] = [0; 144]
+    for i in 1..V_END { n[i] = fm_number(i, e.deep[i]) }
+    voice_from(n, mut e.classic)
+    e.poly.on = 0
+}
+
+/// The plainest voice: one sine that you hear, and five more that wait at level 0.
+fn plain_voice() -> [i32; 144] {
+    let n: [i32; 144] = [0; 144]
+    for i in 0..6 {
+        let at = op_at(i, 0)
+        for j in 0..4 { n[at + O_RATE + j] = [99i32, 60, 50, 70][j] }
+        for j in 0..3 { n[at + O_LEVEL + j] = 99 }
+        n[at + O_MIDDLE] = 39
+        n[at + O_COARSE] = 1
+        n[at + O_DETUNE] = 7
+        n[at + O_VEL] = 2
+    }
+    n[op_at(0, O_OUT)] = 99
+    for j in 0..4 {
+        n[V_RATE + j] = 99
+        n[V_LEVEL + j] = 50
+    }
+    n[V_SYNC] = 1
+    n[V_SPEED] = 35
+    n[V_SENSE] = 3
+    n[V_TRANSPOSE] = 24
+    n
+}
+
+// ---- drip's own glass, said in classic numbers
+
+/// The number from 0 to 99 that comes closest to a level of `x`, where 1 is full.
+fn level_near(x: f32) -> i32 {
+    let want = 127.0 + 8.0 * std.f32.log2(std.f32.max(x, 0.00001))
+    let best = 0
+    for l in 1i32..100i32 { if (scale_level(l).to_f32() - want).abs() < (scale_level(best).to_f32() - want).abs() { best = l } }
+    best
+}
+
+/// The rate at which an envelope covers `steps` in `time` seconds, nearly enough.
+fn rate_near(steps: f32, time: f32) -> i32 {
+    let want = std.f32.log2(std.f32.max(steps / std.f32.max(time, 0.0005) / 44100.0 * 16384.0, 4.0))
+    let best = 0
+    let off = 100.0f32
+    for r in 0i32..100i32 {
+        let q = (r * 41) >> 6
+        let d = (std.f32.log2((4 + (q & 3)).to_f32()) + (q >> 2).to_f32() - want).abs()
+        if d < off {
+            off = d
+            best = r
+        }
+    }
+    best
+}
+
+/// Says a glass voice in the numbers of a classic one. The two don't agree on everything, so this
+/// is as near as whole numbers get: the same pitches, and close levels and times.
+fn numbers_near(patch: Patch) -> [i32; 144] {
+    let n = plain_voice()
+    let algo = ALGORITHMS[(patch.algo - 1).to_u64()]
+    let heard = 0.0f32
+    for i in 0..6 { if patch.ops[i].level > 0.5 && algo_heard(algo, i) { heard += 1.0 } }
+    // how much louder those you hear are in the glass than in a classic voice
+    let more = patch.gain * 0.42 / std.f32.sqrt(std.f32.max(heard, 1.0)) / 0.32
+    for i in 0..6 {
+        let op = patch.ops[i]
+        let at = op_at(i, 0)
+        if op.level < 0.5 {
+            n[at + O_OUT] = 0
+            continue
+        }
+        // the coarse and fine number that come closest, and the smallest fine one of equals
+        let off = 100.0f32
+        for k in 0i32..32i32 {
+            let c = 31 - k
+            let base = if c == 0 { 0.5 } else { c.to_f32() }
+            let f = std.num.clamp(((op.ratio / base - 1.0) * 100.0 + 0.5).to_i32(), 0, 99)
+            let d = (base * (1.0 + f.to_f32() * 0.01) / op.ratio - 1.0).abs()
+            if d < off - 0.0002 {
+                off = d
+                n[at + O_COARSE] = c
+                n[at + O_FINE] = f
+            }
+        }
+        let c = n[at + O_COARSE]
+        let got = (if c == 0 { 0.5 } else { c.to_f32() }) * (1.0 + n[at + O_FINE].to_f32() * 0.01)
+        // a step of detune is a little more than a cent
+        let cents = op.cents + std.f32.log2(op.ratio / got) * 1200.0
+        n[at + O_DETUNE] = std.num.clamp(std.f32.floor(cents / 1.17 + 7.5).to_i32(), 0, 14)
+        n[at + O_VEL] = std.num.clamp((std.f32.log2(1.0 - 0.5 * std.f32.min(op.vel, 0.99)) / -0.4 + 0.5).to_i32(), 0, 7)
+        let loud = std.f32.exp2((op.level - 99.0) * 0.1246) * (1.0 - op.vel * 0.2)
+        n[at + O_OUT] = level_near(if algo_heard(algo, i) { loud * more } else { loud })
+        n[at + O_RATE] = rate_near(476.0, op.a)
+        n[at + O_RATE + 1] = rate_near(1701.0, op.d1)
+        n[at + O_RATE + 2] = rate_near(1701.0, op.d2)
+        n[at + O_RATE + 3] = rate_near(1701.0, op.r)
+        n[at + O_LEVEL + 1] = level_near(op.l1)
+        n[at + O_LEVEL + 2] = level_near(op.l2)
+        // from the c below the middle one on, as in the glass
+        n[at + O_MIDDLE] = 31
+        n[at + O_RIGHT] = std.num.clamp((op.key * 24.9 + 0.5).to_i32(), 0, 99)
+    }
+    n
+}
+
+/// Where the feedback knob has to stand, so that a classic voice bites as much as the glass did.
+fn feedback_near(patch: Patch, n: [i32; 144], feedback: f32) -> f32 {
+    if feedback < 0.03 { return 0.0 }
+    let from = algo_feedback_from(ALGORITHMS[(patch.algo - 1).to_u64()])
+    let gain = std.f32.exp2((scale_level(n[op_at(from, O_OUT)]) - 127).to_f32() / 8.0)
+    std.f32.clamp((std.f32.log2(0.16 * feedback * feedback / gain) + 9.0) / 7.0, 0.0, 1.0)
+}
+
+// ---- the voice on the panel
+
+/// The operators of the sound that is loaded, before you changed any. The second answer tells
+/// whether they are only close, because the sound comes from drip's own glass.
+fn Panel.factory_voice(p: Panel) -> ([i32; 144], bool) {
+    let slot = choice(p.params[P_TONE], SOUND_SLOTS)
+    let c: Classic = NO_CLASSIC
+    if slot > 0 && sound_classic(slot, mut c) { return (voice_numbers(c), false) }
+    (numbers_near(p.glass_patch()), true)
+}
+
+fn Panel.glass_patch(p: Panel) -> Patch {
+    let slot = choice(p.params[P_TONE], SOUND_SLOTS)
+    let patch: Patch = PATCHES[choice(p.params[P_VOICE], 8).to_u64()]
+    if slot > 0 { sound_patch(slot, mut patch) }
+    patch.algo = choice(p.params[P_ALGO], 32) + 1
+    patch
+}
+
+fn Panel.owns_voice(p: Panel) -> bool { p.deep[D_FM] >= 0.5 }
+
+/// The numbers that play now: your own, or the sound's.
+fn Panel.voice_now(p: Panel) -> [i32; 144] {
+    if !p.owns_voice() {
+        let (n, near) = p.factory_voice()
+        return n
+    }
+    let n: [i32; 144] = [0; 144]
+    for i in 0..V_END { n[i] = fm_number(i, p.deep[i]) }
+    n
+}
+
+/// What a dial shows for an operator's value. Until you change something, that is the sound's own.
+fn Panel.fm_held(p: Panel, id: u64) -> f32 {
+    if id == D_FM || id >= V_END || p.owns_voice() { return p.deep[id] }
+    let n = p.voice_now()
+    fm_value(id, n[id])
+}
+
+/// Where a double click takes an operator's value: to what the sound came with.
+fn Panel.fm_home(p: Panel, id: u64) -> f32 {
+    if id == D_FM || id >= V_END { return 0.0 }
+    let (n, near) = p.factory_voice()
+    fm_value(id, n[id])
+}
+
+/// Plays these numbers. The switch goes last, so that a half-written voice is never heard.
+fn Panel.wear_voice(mut p: Panel, n: [i32; 144]) {
+    for i in 1..V_END { p.put(i, fm_value(i, n[i])) }
+    p.put(D_FM, 1.0)
+    p.stale = 1
+}
+
+/// Makes the operators yours, just before the first change to them. Nothing jumps.
+fn Panel.own_voice(mut p: Panel) {
+    if p.owns_voice() { return }
+    let (n, near) = p.factory_voice()
+    if near { p.set(P_FEEDBACK, feedback_near(p.glass_patch(), n, p.params[P_FEEDBACK])) }
+    p.wear_voice(n)
+}
+
+fn Panel.put_number(mut p: Panel, id: u64, k: i32) {
+    p.own_voice()
+    p.put(id, fm_value(id, k))
+    p.stale = 1
+}
+
+/// Goes back to the operators the sound came with.
+fn Panel.leave_voice(mut p: Panel) {
+    let slot = choice(p.params[P_PRESET], SOUND_SLOTS)
+    // one of your own sounds may have come with operators of its own
+    if slot >= OWN_FIRST { return p.load(slot) }
+    p.put(D_FM, 0.0)
+    for i in 1..V_END { p.put(i, 0.0) }
+    let row: [f32; 74] = [0.0; 74]
+    let tone = choice(p.params[P_TONE], SOUND_SLOTS)
+    preset(slot, mut row)
+    if choice(row[P_TONE], SOUND_SLOTS) != tone { preset(tone, mut row) }
+    if tone == 0 && row[P_VOICE] != p.params[P_VOICE] {
+        let patch = PATCHES[choice(p.params[P_VOICE], 8).to_u64()]
+        row[P_ALGO] = choice_value(patch.algo - 1, 32)
+        row[P_FEEDBACK] = patch.feedback
+    }
+    p.set(P_ALGO, row[P_ALGO])
+    p.set(P_FEEDBACK, row[P_FEEDBACK])
+    p.stale = 1
+}
+
+/// Whether the sound makes no use of operators: it is all velvet, or a drum kit.
+fn Panel.no_voice(p: Panel) -> bool {
+    if choice(p.params[P_KIT], KIT_COUNT + 1) > 0 || p.params[P_MORPH] > 0.98 { return true }
+    if p.owns_voice() { return false }
+    let slot = choice(p.params[P_TONE], SOUND_SLOTS)
+    let (at, end) = part(sound_line(slot), 3)
+    slot > 0 && at < end && sound_line(slot).byte(at) == '~'
+}
+
+/// Starts from one of the glass voices, or from a plain sine for 8.
+fn Panel.start_voice_from(mut p: Panel, which: i32) {
+    let silent = p.no_voice()
+    let n = plain_voice()
+    let algo = 1
+    let feedback = 0.0f32
+    if which < 8 {
+        let patch = PATCHES[which.to_u64()]
+        n = numbers_near(patch)
+        algo = patch.algo
+        feedback = feedback_near(patch, n, patch.feedback)
+    }
+    p.wear_voice(n)
+    p.set(P_ALGO, choice_value(algo - 1, 32))
+    p.set(P_FEEDBACK, feedback)
+    if p.params[P_MORPH] > 0.98 || silent { p.set(P_MORPH, 0.0) }
+    p.set(P_KIT, 0.0)
+    p.op = 0
+}
+
+// ---- voices from other instruments
 
 /// Reads voices in the format that DX7 editors share. Returns how many it found.
-fn Panel.take_voices(mut p: Panel, bytes: [u8]) -> i32 { 0 }
+///
+/// A file holds one dump or several. Each starts with f0 43, a channel, and its kind: 9 for a bank
+/// of 32 packed voices, 0 for a single one that isn't packed. Two bytes of length follow, then the
+/// data, a checksum and f7. Many old files carry a wrong checksum around voices that are fine, and
+/// every number gets clamped anyway, so it isn't asked for.
+fn Panel.take_voices(mut p: Panel, bytes: [u8]) -> i32 {
+    if bytes.len() == 4096 && bytes[0] < 0x80u8 { return p.take_bank(bytes, 0) }
+    let found = 0
+    let at = 0u64
+    while at + 6 < bytes.len() {
+        let ours = bytes[at] == 0xf0u8 && bytes[at + 1] == 0x43u8 && bytes[at + 2] < 16u8
+        let kind = bytes[at + 3]
+        if !ours || (kind != 9u8 && kind != 0u8) {
+            at += 1
+            continue
+        }
+        at += 6
+        if kind == 9u8 {
+            found += p.take_bank(bytes, at)
+        } else if clean(bytes, at, 155) {
+            let v: [i32; 155] = [0; 155]
+            for i in 0..155 { v[i] = bytes[at + i].to_i32() }
+            found += p.take_voice(v, true)
+        }
+    }
+    found
+}
+
+/// Whether `n` bytes of data start at `at`. Only the bytes around data have their top bit set.
+fn clean(bytes: [u8], at: u64, n: u64) -> bool {
+    if at + n > bytes.len() { return false }
+    for i in at..at + n { if bytes[i] >= 0x80u8 { return false } }
+    true
+}
+
+/// Unpacks up to 32 voices of 128 bytes each.
+fn Panel.take_bank(mut p: Panel, bytes: [u8], from: u64) -> i32 {
+    let found = 0
+    for k in 0..32 {
+        let at = from + k * 128
+        if !clean(bytes, at, 128) { break }
+        // empty places in a bank repeat the one before
+        let again = k > 0
+        for i in 0..128 { if again && bytes[at + i] != bytes[at - 128 + i] { again = false } }
+        if again { continue }
+        let b: [i32; 128] = [0; 128]
+        for i in 0..128 { b[i] = bytes[at + i].to_i32() }
+        found += p.take_voice(unpack_voice(b), false)
+    }
+    found
+}
+
+/// Spreads the 128 bytes of a packed voice out to the 155 of a single one.
+fn unpack_voice(b: [i32; 128]) -> [i32; 155] {
+    let v: [i32; 155] = [0; 155]
+    for i in 0..6 {
+        let from = i * 17
+        let to = i * 21
+        for j in 0..11 { v[to + j] = b[from + j] }
+        v[to + 11] = b[from + 11] & 3
+        v[to + 12] = (b[from + 11] >> 2) & 3
+        v[to + 13] = b[from + 12] & 7
+        v[to + 14] = b[from + 13] & 3
+        v[to + 15] = (b[from + 13] >> 2) & 7
+        v[to + 16] = b[from + 14]
+        v[to + 17] = b[from + 15] & 1
+        v[to + 18] = (b[from + 15] >> 1) & 31
+        v[to + 19] = b[from + 16]
+        v[to + 20] = (b[from + 12] >> 3) & 15
+    }
+    for j in 0..8 { v[126 + j] = b[102 + j] }
+    v[134] = b[110] & 31
+    v[135] = b[111] & 7
+    v[136] = (b[111] >> 3) & 1
+    for j in 0..4 { v[137 + j] = b[112 + j] }
+    v[141] = b[116] & 1
+    v[142] = (b[116] >> 1) & 7
+    v[143] = (b[116] >> 4) & 7
+    for j in 0..11 { v[144 + j] = b[117 + j] }
+    v
+}
+
+/// Keeps one voice as a sound of yours, and plays it at once if it came alone.
+fn Panel.take_voice(mut p: Panel, v: [i32; 155], play: bool) -> i32 {
+    let n: [i32; 144] = [0; 144]
+    n[D_FM] = 1
+    // files start with the sixth operator
+    for i in 0..6 { for k in 0..21 { n[op_at(5 - i, k)] = v[i * 21 + k] } }
+    for k in 0..8 { n[V_RATE + k] = v[126 + k] }
+    for k in 0..9 { n[V_SYNC + k] = v[136 + k] }
+    let deep: [f32; 384] = [0.0; 384]
+    for i in 0..D_PATTERN { deep[i] = if i < V_END { fm_value(i, n[i]) } else { deep_rest(i) } }
+    let row: [f32; 74] = [0.0; 74]
+    plain(mut row)
+    row[P_MORPH] = 0.0
+    let algo = std.num.clamp(v[134], 0, 31)
+    row[P_ALGO] = choice_value(algo, 32)
+    row[P_FEEDBACK] = std.num.clamp(v[135], 0, 7).to_f32() / 7.0
+    row[P_TRIM] = voice_trim(n, algo)
+    let slot = p.keep_sound(voice_name(v), row, deep)
+    if play {
+        // the volume and your tune stay as they are, as with every sound
+        row[P_MASTER] = p.params[P_MASTER]
+        row[P_PLAY] = p.params[P_PLAY]
+        row[P_BPM] = p.params[P_BPM]
+        row[P_SWING] = p.params[P_SWING]
+        for i in P_STEP0..P_TONE { row[i] = p.params[i] }
+        row[P_PRESET] = if slot >= 0 { choice_value(slot, SOUND_SLOTS) } else { p.params[P_PRESET] }
+        for i in 0..74 { p.set(i, row[i]) }
+        for i in 1..D_PATTERN { p.put(i, deep[i]) }
+        p.put(D_FM, 1.0)
+        p.focus = -1
+        p.stale = 1
+    }
+    if slot >= 0 || play { 1 } else { 0 }
+}
+
+/// How far to turn a voice up or down, so that it is about as loud as the rest of the library.
+/// This line fits the classic sounds of the library best, which were levelled by measuring them.
+fn voice_trim(n: [i32; 144], algo: i32) -> f32 {
+    let loud = 0.0f32
+    for i in 0..6 {
+        if algo_heard(ALGORITHMS[algo.to_u64()], i) { loud += std.f32.exp2((scale_level(std.num.min(n[op_at(i, O_OUT)], 99)) - 127).to_f32() / 8.0) }
+    }
+    std.f32.clamp(0.51 - 0.08 * std.f32.log2(std.f32.max(loud, 0.02)), 0.2, 0.8)
+}
+
+/// The ten letters of a voice's name, in letters drip can draw.
+fn voice_name(v: [i32; 155]) -> Label {
+    let l = label()
+    let gap = false
+    for i in 145..155 {
+        let c = v[i].to_u8()
+        if c >= 'A' && c <= 'Z' { c += 32u8 }
+        if c == '&' { c = '+' }
+        if c == '_' || c == '~' { c = '-' }
+        if c <= ' ' || glyph(c).len() < 2 {
+            gap = l.n > 0
+            continue
+        }
+        if gap { l.add(" ") }
+        gap = false
+        l.b[l.n] = c
+        l.n += 1
+    }
+    if l.n == 0 { l.add("no name") }
+    l
+}
 
 // ---- the page
 
-pub const FM_DIALS: u64 = 0
+// which dial is what
+const F_ENV: u64 = 0
+const F_TILE: u64 = 1
+const F_BAR: u64 = 8
+const F_ALGO: u64 = 14
+const F_BACK: u64 = 15
+const F_PICK: u64 = 16
+const F_NEXT: u64 = 17
+const F_FEED: u64 = 18
+const F_CELL: u64 = 19
+const F_FACTORY: u64 = 27
+const F_PLAIN: u64 = 28
+const F_IMPORT: u64 = 29
+const F_KNOB: u64 = 30
+const F_START: u64 = 43
+const F_HEAR: u64 = 52
+pub const FM_DIALS: u64 = 53
 
-pub fn fm_dial(p: Panel, i: u64) -> Dial { no_dial() }
+/// What `Panel.op` is while the page shows what the whole voice shares.
+const WHOLE: i32 = 6
+
+const TILE_W: f32 = 146.0
+const TILE_STEP: f32 = 153.6667
+const ALGO_X: f32 = 178.0
+const ENV_X: f32 = 302.0
+const ENV_W: f32 = 410.0
+const ENV_Y: f32 = 186.0
+const ENV_H: f32 = 172.0
+/// How wide each stage of the envelope can get, and how wide the part is where a key is held.
+const STAGE: f32 = 88.0
+const HOLD: f32 = 34.0
+
+fn pill_at(shape: Shape, id: i32, x: f32, y: f32, w: f32, move name: str, tone: i32) -> Dial { Dial { shape: shape, id: id, x: x, y: y, w: w, h: 26.0, name: name, tone: tone } }
+
+fn area(x: f32, y: f32, w: f32, h: f32) -> Dial { Dial { shape: .Area, id: 0, x: x, y: y, w: w, h: h, name: "", tone: 0 } }
+
+fn Panel.hears(p: Panel, op: u64) -> bool { algo_heard(ALGORITHMS[choice(p.params[P_ALGO], 32).to_u64()], op) }
+
+/// Operators you hear are cool, and those that shape others are hot.
+fn Panel.op_tone(p: Panel, op: u64) -> i32 { if p.hears(op) { 2 } else { 0 } }
+
+pub fn fm_dial(p: Panel, i: u64) -> Dial {
+    if i == F_IMPORT { return pill_at(.Button, 0, 1052.0, 438.0, 82.0, "import", 1) }
+    let silent = p.no_voice()
+    if i >= F_START {
+        if !silent { return no_dial() }
+        if i == F_HEAR { return if p.owns_voice() { pill_at(.Button, 0, 515.0, 290.0, 170.0, "hear them", 1) } else { no_dial() } }
+        if p.owns_voice() { return no_dial() }
+        let k = i - F_START
+        return pill_at(.Button, 0, 372.0 + (k % 3).to_f32() * 156.0, 252.0 + (k / 3).to_f32() * 36.0, 144.0, if k < 8 { VOICE_NAMES[k].clone() } else { "plain sine" }, 1)
+    }
+    if silent { return no_dial() }
+    let whole = p.op == WHOLE
+    if i == F_ENV { return area(ENV_X, ENV_Y, ENV_W, ENV_H) }
+    if i < F_BAR { return area(66.0 + (i - F_TILE).to_f32() * TILE_STEP, 100.0, TILE_W, 76.0) }
+    if i < F_ALGO {
+        let op = i - F_BAR
+        return Dial { shape: .Bar, id: op_at(op, O_OUT).to_i32(), x: 188.0 + op.to_f32() * TILE_STEP, y: 107.0, w: 17.0, h: 62.0, name: "level", tone: p.op_tone(op) }
+    }
+    if i == F_ALGO { return area(66.0, 186.0, 224.0, 214.0) }
+    if i == F_BACK { return pill_at(.Button, 0, 66.0, 420.0, 26.0, "<", 4) }
+    if i == F_PICK { return pill_at(.Pick, of_param(P_ALGO), 96.0, 420.0, 104.0, "algorithm", 4) }
+    if i == F_NEXT { return pill_at(.Button, 0, 204.0, 420.0, 26.0, ">", 4) }
+    if i == F_FEED { return knob(of_param(P_FEEDBACK), 260.0, 429.0, "loop", 0) }
+    if i < F_FACTORY { return area(ENV_X + (i - F_CELL).to_f32() * 52.0, 366.0, 46.0, 38.0) }
+    if i == F_FACTORY { return if p.owns_voice() { pill_at(.Button, 0, 834.0, 438.0, 118.0, "back as it was", 1) } else { no_dial() } }
+    if i == F_PLAIN { return pill_at(.Button, 0, 958.0, 438.0, 88.0, "plain sine", 1) }
+    if whole { whole_dial(i - F_KNOB) } else { op_dial(p, i - F_KNOB) }
+}
+
+/// The knobs of the operator that is picked.
+fn op_dial(p: Panel, k: u64) -> Dial {
+    let op = p.op.to_u64()
+    let id = op_at(op, 0).to_i32()
+    let t = p.op_tone(op)
+    match k {
+        0 => knob(id + O_OUT.to_i32(), 752.0, 212.0, "level", t)
+        1 => knob(id + O_COARSE.to_i32(), 811.0, 212.0, "ratio", t)
+        2 => knob(id + O_FINE.to_i32(), 867.0, 212.0, "fine", t)
+        3 => knob(id + O_DETUNE.to_i32(), 928.0, 212.0, "tune", t)
+        4 => pill_at(.Switch, id + O_FIXED.to_i32(), 972.0, 228.0, 162.0, "one pitch", 1)
+        5 => knob(id + O_VEL.to_i32(), 752.0, 286.0, "touch", 1)
+        6 => knob(id + O_AMP.to_i32(), 824.0, 286.0, "shake", 1)
+        7 => knob(id + O_RATE_SCALE.to_i32(), 896.0, 286.0, "hurry", 1)
+        8 => knob(id + O_LEFT.to_i32(), 752.0, 360.0, "low", 1)
+        9 => knob(id + O_MIDDLE.to_i32(), 824.0, 360.0, "middle", 1)
+        10 => knob(id + O_RIGHT.to_i32(), 896.0, 360.0, "high", 1)
+        11 => pill_at(.Pick, id + O_LEFT_CURVE.to_i32(), 946.0, 378.0, 91.0, "", 1)
+        12 => pill_at(.Pick, id + O_RIGHT_CURVE.to_i32(), 1043.0, 378.0, 91.0, "", 1)
+        _ => no_dial()
+    }
+}
+
+/// The knobs of what all six share.
+fn whole_dial(k: u64) -> Dial {
+    match k {
+        0 => knob(V_SPEED.to_i32(), 752.0, 212.0, "speed", 2)
+        1 => knob(V_DELAY.to_i32(), 824.0, 212.0, "delay", 2)
+        2 => pill_at(.Pick, V_WAVE.to_i32(), 876.0, 268.0, 258.0, "wave", 2)
+        3 => knob(V_PITCH.to_i32(), 752.0, 286.0, "bend", 2)
+        4 => knob(V_SENSE.to_i32(), 824.0, 286.0, "depth", 2)
+        5 => knob(V_AMP.to_i32(), 752.0, 360.0, "shake", 2)
+        6 => knob(V_TRANSPOSE.to_i32(), 824.0, 360.0, "shift", 1)
+        7 => pill_at(.Switch, V_RESTART.to_i32(), 876.0, 346.0, 258.0, "keys restart wave", 2)
+        8 => pill_at(.Switch, V_SYNC.to_i32(), 876.0, 378.0, 258.0, "keys restart sines", 1)
+        _ => no_dial()
+    }
+}
+
+/// The deep value of a number below the envelope: four pairs of a speed and a level.
+fn Panel.cell_id(p: Panel, k: u64) -> u64 { (if p.op == WHOLE { V_RATE } else { op_at(p.op.to_u64(), 0) }) + k / 2 + (k % 2) * 4 }
+
+/// Where the four corners of an envelope lie, in a box `w` wide and `h` high. `first` is where its
+/// eight numbers start. The key is held between the third corner and the fourth.
+fn corners(n: [i32; 144], first: u64, w: f32, h: f32, mut xs: [f32; 4], mut ys: [f32; 4]) {
+    let at = 0.0f32
+    for i in 0..4 {
+        if i == 3 { at += HOLD / 386.0 * w }
+        at += (8.0 + (99 - n[first + i]).to_f32() / 99.0 * (STAGE - 8.0)) / 386.0 * w
+        xs[i] = at
+        ys[i] = (1.0 - n[first + 4 + i].to_f32() / 99.0) * h
+    }
+}
+
+/// The height of an envelope at `x`. It starts from where it ends.
+fn trace(xs: [f32; 4], ys: [f32; 4], x: f32, w: f32) -> f32 {
+    let hold = xs[2] + HOLD / 386.0 * w
+    if x < xs[0] { return lean(ys[3], ys[0], x / xs[0]) }
+    if x < xs[1] { return lean(ys[0], ys[1], (x - xs[0]) / (xs[1] - xs[0])) }
+    if x < xs[2] { return lean(ys[1], ys[2], (x - xs[1]) / (xs[2] - xs[1])) }
+    if x < hold { return ys[2] }
+    lean(ys[2], ys[3], std.f32.min((x - hold) / (xs[3] - hold), 1.0))
+}
+
+/// Rises bend, as they do in these voices, and falls are straight.
+fn lean(a: f32, b: f32, q: f32) -> f32 {
+    let k = std.f32.clamp(q, 0.0, 1.0)
+    a + (b - a) * (if b < a { 1.0 - (1.0 - k) * (1.0 - k) } else { k })
+}
+
+fn Panel.fm_first(p: Panel) -> u64 { if p.op == WHOLE { V_RATE } else { op_at(p.op.to_u64(), 0) } }
+
+/// Where an operator sits in the picture of the algorithm.
+fn algo_place(algo: u64) -> ([f32; 6], [f32; 6]) {
+    let row: [i32; 6] = [0; 6]
+    let xs: [f32; 6] = [0.0; 6]
+    place_algorithm(algo, mut row, mut xs)
+    let ys: [f32; 6] = [0.0; 6]
+    for i in 0..6 {
+        xs[i] = ALGO_X + xs[i] * 0.8
+        ys[i] = 352.0 - row[i].to_f32() * 45.0
+    }
+    (xs, ys)
+}
 
 /// A button or an area was pressed. `x` and `y` are where, in units.
-fn Panel.fm_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+fn Panel.fm_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    if i == F_IMPORT { return p.send(EV_OPEN, 0, 0.0) }
+    if i == F_HEAR {
+        p.set(P_MORPH, 0.0)
+        return p.set(P_KIT, 0.0)
+    }
+    if i >= F_START { return p.start_voice_from((i - F_START).to_i32()) }
+    if i == F_BACK { return p.cycle(P_ALGO, -1) }
+    if i == F_NEXT { return p.cycle(P_ALGO, 1) }
+    if i == F_FACTORY { return p.leave_voice() }
+    if i == F_PLAIN { return p.start_voice_from(8) }
+    if i >= F_TILE && i < F_BAR { p.op = (i - F_TILE).to_i32() }
+    if i == F_ALGO {
+        let (xs, ys) = algo_place(ALGORITHMS[choice(p.params[P_ALGO], 32).to_u64()])
+        for op in 0..6 { if (xs[op] - x).abs() < 17.0 && (ys[op] - y).abs() < 21.0 { p.op = op.to_i32() } }
+    }
+    if i == F_ENV {
+        // take the nearest corner, and remember where in it the pointer is
+        let xs: [f32; 4] = [0.0; 4]
+        let ys: [f32; 4] = [0.0; 4]
+        corners(p.voice_now(), p.fm_first(), ENV_W - 24.0, ENV_H - 46.0, mut xs, mut ys)
+        let near = 1000.0f32
+        for k in 0..4 {
+            let dx = ENV_X + 12.0 + xs[k] - x
+            let dy = ENV_Y + 14.0 + ys[k] - y
+            if length(dx, dy) < near {
+                near = length(dx, dy)
+                p.corner = k.to_i32()
+                p.from_value = dx
+                p.from_y = dy
+            }
+        }
+    }
+    if i >= F_CELL && i < F_FACTORY {
+        let id = p.cell_id(i - F_CELL)
+        p.from_value = fm_number(id, p.fm_held(id)).to_f32()
+        if double { p.put_number(id, fm_number(id, p.fm_home(id))) }
+    }
+}
 
 /// An area that is held was dragged.
-fn Panel.fm_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+fn Panel.fm_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
+    if i == F_ENV {
+        let xs: [f32; 4] = [0.0; 4]
+        let ys: [f32; 4] = [0.0; 4]
+        corners(p.voice_now(), p.fm_first(), ENV_W - 24.0, ENV_H - 46.0, mut xs, mut ys)
+        let k = p.corner.to_u64()
+        let from = if k == 0 { 0.0 } else if k == 3 { xs[2] + HOLD } else { xs[k - 1] }
+        let wide = (x + p.from_value - ENV_X - 12.0 - from - 8.0) / (STAGE - 8.0)
+        let tall = 1.0 - (y + p.from_y - ENV_Y - 14.0) / (ENV_H - 46.0)
+        p.put_number(p.fm_first() + k, 99 - std.f32.floor(wide * 99.0 + 0.5).to_i32())
+        p.put_number(p.fm_first() + 4 + k, std.f32.floor(tall * 99.0 + 0.5).to_i32())
+    }
+    if i >= F_CELL && i < F_FACTORY {
+        let id = p.cell_id(i - F_CELL)
+        p.from_value = std.f32.clamp(p.from_value + (p.from_y - y) * (if fine { 0.1 } else { 0.5 }), 0.0, 99.0)
+        p.from_y = y
+        let to = (p.from_value + 0.5).to_i32()
+        if to != fm_number(id, p.fm_held(id)) { p.put_number(id, to) }
+    }
+}
 
 fn Panel.fm_drop(mut p: Panel, i: u64) {}
 
-fn Panel.fm_wheel(mut p: Panel, i: u64, delta: f32) {}
+fn Panel.fm_wheel(mut p: Panel, i: u64, delta: f32) {
+    if i >= F_CELL && i < F_FACTORY {
+        let id = p.cell_id(i - F_CELL)
+        p.put_number(id, fm_number(id, p.fm_held(id)) + (if delta > 0.0 { 1 } else { -1 }))
+    }
+}
+
+/// How many times faster than its key an operator turns, or its own speed when that is the same
+/// for every key.
+fn write_ratio(n: [i32; 144], op: u64, mut l: Label) {
+    let c = n[op_at(op, O_COARSE)]
+    let f = n[op_at(op, O_FINE)]
+    if n[op_at(op, O_FIXED)] == 1 {
+        let hz = std.f32.exp2(((c & 3) * 100 + f).to_f32() * 0.033219281)
+        if hz < 100.0 { hundredths((hz * 100.0 + 0.5).to_i32(), mut l) } else { l.number((hz + 0.5).to_i32()) }
+        return l.add(" hz")
+    }
+    l.add("x ")
+    hundredths(if c == 0 { 50 + f / 2 } else { c * (100 + f) }, mut l)
+}
+
+fn hundredths(n: i32, mut l: Label) {
+    l.number(n / 100)
+    l.add(if n % 100 < 10 { ".0" } else { "." })
+    l.number(n % 100)
+}
+
+const OP_HINTS: [str; 21] = [
+    "speed: how fast it reaches the first corner. 99 is at once",
+    "speed: how fast it moves on to the second corner",
+    "speed: how fast it moves on to where it stays",
+    "speed: how fast it goes once you let go of the key",
+    "level: how high the start gets", "level: where it goes next",
+    "level: where it stays while you hold the key", "level: where it ends, mostly 0",
+    "the key where low and high part ways", "how much the level changes towards low keys",
+    "how much the level changes towards high keys", "how it changes towards low keys", "how it changes towards high keys",
+    "high keys run through their envelope faster, as on a piano", "how much the slow wave shakes its level",
+    "how much more it does when you play hard", "how loud it is, or how strongly it shapes the others",
+    "it sings the same note on every key, good for clicks and drums", "how many times faster than the key it turns. whole numbers sound pure",
+    "a little more than the ratio. crooked numbers sound like metal", "a hair off, so that two of them float",
+]
+const VOICE_HINTS: [str; 17] = [
+    "speed: how fast the pitch bends to the first corner", "speed: on to the second corner", "speed: on to where it stays", "speed: back home once you let go",
+    "pitch: 50 is in tune", "pitch: 50 is in tune", "pitch while you hold the key: 50 is in tune", "pitch where it starts and ends: 50 is in tune",
+    "every key starts all sines from zero, so each hit sounds alike", "how fast the slow wave goes", "how long it waits after a key",
+    "how much the slow wave bends the pitch", "how much it shakes levels, for operators that listen", "every key starts the slow wave again",
+    "the shape of the slow wave", "how far vibrato can bend. at 0 there is none", "moves the whole voice up or down",
+]
+
+/// The deep value under the pointer, or 0.
+fn Panel.fm_over(p: Panel) -> u64 {
+    let at = std.num.max(p.over, p.hand) - O_DIAL
+    if at < 0 || at >= FM_DIALS.to_i32() { return 0 }
+    let i = at.to_u64()
+    if i >= F_CELL && i < F_FACTORY { return p.cell_id(i - F_CELL) }
+    std.num.max(p.dial(i).id, 0).to_u64()
+}
+
+/// Draws words and moves `x` past them.
+fn say(mut fb: [u32], c: Canvas, s: view str, mut x: f32, y: f32, col: Rgb) {
+    text(mut fb, c, s, x, y, 8.6, 1.9, col, 1.0)
+    x += text_width(s, 8.6) + 3.7
+}
+
+/// A line of help: what the pointer is on, or what the picked operator does.
+fn Panel.draw_hint(p: Panel, mut fb: [u32], c: Canvas, z: Palette, n: [i32; 144]) {
+    let x = 304.0f32
+    let y = 428.0f32
+    let id = p.fm_over()
+    if id > 0 && id < V_END { return text(mut fb, c, if id < V_RATE { OP_HINTS[(id - 1) % 21] } else { VOICE_HINTS[id - V_RATE] }, x, y, 8.6, 1.9, z.light, 1.0) }
+    if p.op == WHOLE { return text(mut fb, c, "this bends and shakes all six operators together", x, y, 8.6, 1.9, z.soft, 1.0) }
+    let op = p.op.to_u64()
+    say(mut fb, c, "operator ", mut x, y, z.soft)
+    say(mut fb, c, "123456"[op..op + 1], mut x, y, z.light)
+    if n[op_at(op, O_OUT)] == 0 { return say(mut fb, c, " sleeps. turn its level up to wake it", mut x, y, z.soft) }
+    if p.hears(op) { return say(mut fb, c, " is one you hear. its level is its volume", mut x, y, z.soft) }
+    say(mut fb, c, " shapes ", mut x, y, z.soft)
+    let algo = ALGORITHMS[choice(p.params[P_ALGO], 32).to_u64()]
+    let first = true
+    for to in 0..6 {
+        if (algo_mods(algo, to) >> op) & 1 == 0 || to == op { continue }
+        if !first { say(mut fb, c, " + ", mut x, y, z.soft) }
+        first = false
+        say(mut fb, c, "123456"[to..to + 1], mut x, y, z.light)
+    }
+    say(mut fb, c, ". more level, more bite", mut x, y, z.soft)
+}
+
+/// The number of an operator in a box: full when you hear it, and hollow when it shapes others.
+fn draw_badge(mut fb: [u32], c: Canvas, z: Palette, op: u64, x: f32, y: f32, size: f32, heard: bool, a: f32) {
+    let h = size * 0.5
+    let tone = family_tone(z, if heard { 2 } else { 0 })
+    fill_box(mut fb, c, x - h, y - h, size, size, size * 0.3, tone, a)
+    if !heard { fill_box(mut fb, c, x - h + 2.2, y - h + 2.2, size - 4.4, size - 4.4, size * 0.3 - 1.8, z.ink, 1.0) }
+    text_mid(mut fb, c, "123456"[op..op + 1], x, y + size * 0.19, size * 0.42, size * 0.095, if heard { z.ink } else { tone }, if heard { 1.0 } else { a })
+}
 
 /// What lies below the dials.
-fn Panel.draw_fm(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}
+fn Panel.draw_fm(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    if p.no_voice() {
+        if p.owns_voice() { return text_mid(mut fb, c, "your operators are silent, as the glass is turned all the way down", 600.0, 262.0, 10.0, 2.2, z.light, 1.0) }
+        text_mid(mut fb, c, "this sound works without operators", 600.0, 192.0, 11.5, 2.6, z.light, 1.0)
+        text_mid(mut fb, c, "to build one from six sines, start from one of these", 600.0, 222.0, 9.0, 2.0, z.soft, 1.0)
+        return
+    }
+    let n = p.voice_now()
+    let algo = ALGORITHMS[choice(p.params[P_ALGO], 32).to_u64()]
+
+    // the six at a glance, and what they share
+    for i in 0..7 {
+        let x = 66.0 + i.to_f32() * TILE_STEP
+        let over = p.over == O_DIAL + (F_TILE + i).to_i32()
+        let on = p.op == i.to_i32()
+        if on { fill_box(mut fb, c, x - 2.0, 98.0, TILE_W + 4.0, 80.0, 12.0, z.light, 1.0) }
+        if on { fill_box(mut fb, c, x, 100.0, TILE_W, 76.0, 10.0, z.ink, 1.0) }
+        fill_box(mut fb, c, x, 100.0, TILE_W, 76.0, 10.0, z.deep, if on || over { 0.7 } else { 0.4 })
+        if i == 6 {
+            text(mut fb, c, "whole voice", x + 12.0, 122.0, 9.0, 2.1, z.light, 1.0)
+            wave_line(mut fb, c, n, x + 12.0, 132.0, TILE_W - 24.0, 34.0, 1.0, z.warm)
+            continue
+        }
+        let heard = algo_heard(algo, i)
+        let awake = if n[op_at(i, O_OUT)] > 0 { 1.0 } else { 0.4 }
+        draw_badge(mut fb, c, z, i, x + 21.0, 120.0, 26.0, heard, awake)
+        let l = label()
+        write_ratio(n, i, mut l)
+        l.draw(mut fb, c, x + 42.0, 124.0, 8.6, 1.9, z.light, awake)
+        let xs: [f32; 4] = [0.0; 4]
+        let ys: [f32; 4] = [0.0; 4]
+        corners(n, op_at(i, 0), 102.0, 26.0, mut xs, mut ys)
+        plot(mut fb, c, x + 9.0, 136.0, x + 9.0 + xs[3], 173.0, 2.0, family_tone(z, if heard { 2 } else { 0 }), awake, 0.25, 170.0) { q => 144.0 + trace(xs, ys, q - x - 9.0, 102.0) }
+    }
+
+    // who shapes whom
+    fill_box(mut fb, c, 66.0, 186.0, 224.0, 214.0, 12.0, z.deep, 0.4)
+    let (ax, ay) = algo_place(algo)
+    for op in 0..6 {
+        let mods = algo_mods(algo, op)
+        for m in 0..6 { if (mods >> m) & 1 == 1 && m != op { line(mut fb, c, ax[m], ay[m], ax[op], ay[op], 2.4, z.hot, 0.55) } }
+        // those you hear stand on the ground
+        if algo_heard(algo, op) { line(mut fb, c, ax[op], ay[op], ax[op], 378.0, 2.4, z.cool, 0.8) }
+    }
+    line(mut fb, c, 84.0, 378.0, 272.0, 378.0, 2.4, z.cool, 0.8)
+    text_mid(mut fb, c, "what you hear", ALGO_X, 393.0, 7.2, 1.7, z.soft, 1.0)
+    let loop_to = algo_feedback_to(algo)
+    let loop_from = algo_feedback_from(algo)
+    let feed = p.params[P_FEEDBACK]
+    // the loop of the feedback leaves on the right and comes back in above
+    let side = std.f32.max(ax[loop_to], ax[loop_from]) + 21.0
+    let top = ay[loop_to] - 20.0
+    let a = 0.35 + feed * 0.65
+    let w = 1.4 + feed * 1.8
+    line(mut fb, c, ax[loop_from], ay[loop_from], side, ay[loop_from], w, z.hot, a)
+    line(mut fb, c, side, ay[loop_from], side, top, w, z.hot, a)
+    line(mut fb, c, side, top, ax[loop_to], top, w, z.hot, a)
+    line(mut fb, c, ax[loop_to], top, ax[loop_to], ay[loop_to], w, z.hot, a)
+    for op in 0..6 {
+        if p.op == op.to_i32() { fill_box(mut fb, c, ax[op] - 16.5, ay[op] - 16.5, 33.0, 33.0, 10.5, z.light, 1.0) }
+        fill_box(mut fb, c, ax[op] - 14.0, ay[op] - 14.0, 28.0, 28.0, 8.5, z.ink, 1.0)
+        draw_badge(mut fb, c, z, op, ax[op], ay[op], 26.0, algo_heard(algo, op), if n[op_at(op, O_OUT)] > 0 { 1.0 } else { 0.4 })
+    }
+
+    // the envelope, large
+    let whole = p.op == WHOLE
+    let tone = if whole { z.warm } else { family_tone(z, p.op_tone(p.op.to_u64())) }
+    fill_box(mut fb, c, ENV_X, ENV_Y, ENV_W, ENV_H, 12.0, z.deep, 0.4)
+    let x0 = ENV_X + 12.0
+    let y0 = ENV_Y + 14.0
+    let w0 = ENV_W - 24.0
+    let h0 = ENV_H - 46.0
+    let xs: [f32; 4] = [0.0; 4]
+    let ys: [f32; 4] = [0.0; 4]
+    corners(n, p.fm_first(), w0, h0, mut xs, mut ys)
+    let floor = if whole { y0 + h0 * 49.0 / 99.0 } else { y0 + h0 }
+    line(mut fb, c, x0, floor, x0 + w0, floor, 1.0, z.soft, 0.4)
+    let hold = x0 + xs[2]
+    fill_box(mut fb, c, hold, ENV_Y + 6.0, HOLD, ENV_H - 12.0, 5.0, z.deep, 0.6)
+    text_mid(mut fb, c, "hold", hold + HOLD * 0.5, ENV_Y + ENV_H - 8.0, 6.2, 1.5, z.soft, 1.0)
+    text_end(mut fb, c, if whole { "pitch" } else { "envelope" }, ENV_X + ENV_W - 12.0, ENV_Y + ENV_H - 8.0, 6.2, 1.5, z.soft, 1.0)
+    plot(mut fb, c, x0, ENV_Y + 4.0, x0 + xs[3], ENV_Y + ENV_H - 4.0, 2.8, tone, 1.0, 0.3, floor) { q => y0 + trace(xs, ys, q - x0, w0) }
+    let holds = p.hand == O_DIAL
+    for k in 0..4 {
+        let big = holds && p.corner == k.to_i32()
+        fill_circle(mut fb, c, x0 + xs[k], y0 + ys[k], if big { 8.0 } else { 6.5 }, z.light, 1.0)
+        fill_circle(mut fb, c, x0 + xs[k], y0 + ys[k], if big { 4.5 } else { 3.6 }, z.ink, 1.0)
+    }
+    for k in 0..8 {
+        let id = p.cell_id(k)
+        let x = ENV_X + k.to_f32() * 52.0
+        let over = p.over == O_DIAL + (F_CELL + k).to_i32() || p.hand == O_DIAL + (F_CELL + k).to_i32() || (holds && p.corner == (k / 2).to_i32())
+        fill_box(mut fb, c, x, 366.0, 46.0, 38.0, 8.0, z.deep, if over { 0.95 } else { 0.5 })
+        text_mid(mut fb, c, if k % 2 == 0 { "speed" } else if whole { "pitch" } else { "level" }, x + 23.0, 378.0, 5.4, 1.35, z.soft, 1.0)
+        let l = label()
+        l.number(n[id])
+        l.draw(mut fb, c, x + 23.0 - l.width(9.6) * 0.5, 398.0, 9.6, 2.2, z.light, 1.0)
+    }
+
+    if whole {
+        fill_box(mut fb, c, 876.0, 186.0, 258.0, 76.0, 10.0, z.deep, 0.4)
+        wave_line(mut fb, c, n, 888.0, 200.0, 234.0, 48.0, 2.0, z.cool)
+    } else {
+        let l = label()
+        write_ratio(n, p.op.to_u64(), mut l)
+        fill_box(mut fb, c, 972.0, 186.0, 162.0, 36.0, 10.0, z.deep, 0.4)
+        l.draw(mut fb, c, 1053.0 - l.width(12.0) * 0.5, 209.5, 12.0, 2.8, z.light, 1.0)
+        p.draw_keys(mut fb, c, z, n)
+    }
+    p.draw_hint(mut fb, c, z, n)
+}
+
+/// How an operator's level changes across the keyboard.
+fn Panel.draw_keys(p: Panel, mut fb: [u32], c: Canvas, z: Palette, n: [i32; 144]) {
+    let at = op_at(p.op.to_u64(), 0)
+    let top = 264.0f32
+    fill_box(mut fb, c, 946.0, top, 188.0, 106.0, 10.0, z.deep, 0.4)
+    // the c's
+    for k in 0..8 {
+        let x = 956.0 + (24 + k.to_i32() * 12 - 21).to_f32() / 87.0 * 168.0
+        line(mut fb, c, x, top + 93.0, x, top + 98.0, 1.2, z.soft, 0.5)
+    }
+    let middle = std.f32.min(956.0 + n[at + O_MIDDLE].to_f32() / 87.0 * 168.0, 1124.0)
+    line(mut fb, c, middle, top + 8.0, middle, top + 84.0, 1.2, z.soft, 0.5)
+    let op = NO_OP
+    op.middle = n[at + O_MIDDLE]
+    op.left = n[at + O_LEFT]
+    op.right = n[at + O_RIGHT]
+    op.left_curve = n[at + O_LEFT_CURVE]
+    op.right_curve = n[at + O_RIGHT_CURVE]
+    op.out = n[at + O_OUT]
+    plot(mut fb, c, 956.0, top + 6.0, 1124.0, top + 86.0, 2.4, z.warm, 1.0, 0.25, top + 84.0) { x =>
+        let key = ((x - 956.0) / 168.0 * 87.0 + 21.5).to_i32()
+        top + 84.0 - classic_top(op, key, 0.8).to_f32() / 4100.0 * 72.0
+    }
+}
+
+/// One and a half turns of the slow wave.
+fn wave_line(mut fb: [u32], c: Canvas, n: [i32; 144], x: f32, y: f32, w: f32, h: f32, turns: f32, col: Rgb) {
+    let shape = n[V_WAVE]
+    plot(mut fb, c, x, y - 4.0, x + w, y + h + 4.0, 2.0, col, 1.0, 0.0, y + h) { q =>
+        let at = (q - x) / w * turns * 1.5
+        let u = at - std.f32.floor(at)
+        let v = match shape {
+            0 => if u < 0.5 { u * 2.0 } else { 2.0 - u * 2.0 }
+            1 => 1.0 - u
+            2 => u
+            3 => if u < 0.5 { 1.0 } else { 0.0 }
+            4 => 0.5 + 0.5 * sin_turn(u)
+            _ => [0.6f32, 0.15, 0.85, 0.4, 1.0, 0.25, 0.7, 0.0][(at * 5.0).to_u64() % 8]
+        }
+        y + (1.0 - v) * h
+    }
+}

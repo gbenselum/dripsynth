@@ -44,6 +44,10 @@ pub struct Panel {
     /// What the advanced panel shows, and which of its pages.
     deep: [f32; 640],
     page: i32,
+    /// Which operator the page of operators shows, or 6 for the whole voice, and which corner of
+    /// its envelope a hand is on.
+    op: i32,
+    corner: i32,
     book: Book,
     past: Past,
     /// The MIDI settings, and what the settings screen knows about the keyboard.
@@ -220,6 +224,7 @@ fn Panel.pick(mut p: Panel, index: i32) {
     p.set(P_GATK, 0.0)
     p.set(P_GDEC, 0.5)
     p.set(P_GREL, 0.5)
+    p.put(D_FM, 0.0)
     p.set(P_TONE, 0.0)
     p.set(P_VOICE, choice_value(index, 8))
 }
