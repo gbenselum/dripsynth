@@ -30,6 +30,9 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         8 => types(mut p)
         9 => numbers(mut p)
         10 => fills(mut p)
+        11 => bank_comes(mut p)
+        12 => every_page(mut p)
+        13 => answers_all(mut p)
         _ => { assert false }
     }
 }
@@ -44,6 +47,10 @@ test "a and b are two whole sounds" { provide { std.Unsafe } { provide { Room } 
 test "letters go to the box that waits for them" { provide { std.Unsafe } { provide { Room } { with_panel(8, 0u64) } } }
 test "a number is enough to bring a sound of yours" { provide { std.Unsafe } { provide { Room } { with_panel(9, 0u64) } } }
 test "a full book says so and loses nothing" { provide { std.Unsafe } { provide { Room } { with_panel(10, 0u64) } } }
+
+test "a bank of 32 voices becomes 32 sounds that come back whole" { provide { std.Unsafe } { provide { Room } { with_panel(11, 0u64) } } }
+test "every deep value can be undone, whichever page it is on" { provide { std.Unsafe } { provide { Room } { with_panel(12, 0u64) } } }
+test "a sound takes nothing along from the one before it, however it is picked" { provide { std.Unsafe } { provide { Room } { with_panel(13, 0u64) } } }
 
 fn wait_frames(mut p: Panel, n: i32) {
     for i in 0..n {
@@ -483,4 +490,123 @@ test "a keyboard reaches your own sounds in the ninth and tenth bank" {
     m.byte(0xc0, 0.0)
     m.byte(1, 0.0)
     assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+}
+
+/// A bank as an old keyboard sends it: 32 voices of 128 bytes.
+fn old_bank() -> Vec<u8> {
+    let b = Vec.zeroed_u8(4104)
+    let head: [u8; 6] = [0xf0u8, 0x43u8, 0u8, 9u8, 0x20u8, 0u8]
+    for i in 0..6 { b[i] = head[i] }
+    let sum = 0u64
+    for v in 0..32 {
+        let at = 6 + v * 128
+        for i in 0..118 { b[at + i] = ((v * 7 + i * 3) % 32).to_u8() }
+        for i in 0..10 { b[at + 118 + i] = 32u8 }
+        b[at + 118] = 86u8
+        b[at + 119] = (48 + v / 10).to_u8()
+        b[at + 120] = (48 + v % 10).to_u8()
+    }
+    for i in 6..4102 { sum += b[i].to_u64() }
+    b[4102] = ((128 - sum % 128) % 128).to_u8()
+    b[4103] = 0xf7u8
+    b
+}
+
+fn bank_comes(mut p: Panel) {
+    p.load(20)
+    wait_frames(mut p, 20)
+    count_events(mut p, 0)
+    let bank = old_bank()
+    assert p.take_file(bank) == 32
+    wait_frames(mut p, 20)
+    assert count_events(mut p, EV_BOOK) == 1
+    for k in 0i32..32i32 {
+        assert p.has_sound(OWN_FIRST + k) && p.book.deeps[k.to_u64()][D_FM] == 1.0
+        let l = named("v")
+        if k < 10 { l.number(0) }
+        l.number(k)
+        assert same_name(p.book.names[k.to_u64()], l)
+    }
+    assert !p.has_sound(OWN_FIRST + 32)
+    // the same bank again brings nothing new
+    p.take_file(bank)
+    assert !p.has_sound(OWN_FIRST + 32)
+    // shape an operator, and go back to how the bank had it
+    p.load(OWN_FIRST + 7)
+    let id = op_at(2, 3)
+    p.put(id, if p.deep[id] > 0.5 { 0.0 } else { 1.0 })
+    assert p.deep[id] != p.book.deeps[7][id] && p.fm_home(id) == p.book.deeps[7][id]
+    p.leave_voice()
+    for i in 0..D_PATTERN { assert p.deep[i] == p.book.deeps[7][i] }
+    assert p.playing() == OWN_FIRST + 7 && !p.differs_from_book()
+    // and through the book's own file
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(F_BOOK, mut none).to_u64())
+    p.sounds_file(F_BOOK, mut file)
+    let last = p.book.deeps[31]
+    assert p.restore_book(file) == 32
+    for i in 0..D_PATTERN { assert p.book.deeps[31][i] == last[i] }
+}
+
+fn Panel.differs_from_book(p: Panel) -> bool {
+    let (row, deep) = p.sound_now()
+    !p.same_sound((p.playing() - OWN_FIRST).to_u64(), row, deep)
+}
+
+fn every_page(mut p: Panel) {
+    for id in 0..DEEP {
+        let was = p.deep[id]
+        p.put(id, if was > 0.5 { 0.0 } else { 1.0 })
+        let now = p.deep[id]
+        if now == was { continue }
+        wait_frames(mut p, 10)
+        assert p.can_undo()
+        p.undo()
+        assert p.deep[id] == was
+        p.redo()
+        assert p.deep[id] == now
+        p.undo()
+    }
+}
+
+/// Whether every deep value of the sound is at rest.
+fn at_rest(p: Panel) -> bool {
+    for i in 0..D_PATTERN { if p.deep[i] != deep_rest(i) { return false } }
+    true
+}
+
+fn stir(mut p: Panel) { for i in 0..D_PATTERN { p.put(i, if deep_rest(i) > 0.5 { 0.0 } else { 1.0 }) } }
+
+fn answers_all(mut p: Panel) {
+    stir(mut p)
+    let n = save_as(mut p, "wild")
+    let wild = p.deep
+    p.load(9)
+    assert at_rest(p)
+    p.load(n)
+    for i in 0..D_PATTERN { assert p.deep[i] == wild[i] }
+    // the host moves the number alone
+    p.param(P_PRESET.to_i32(), choice_value(30, SOUND_SLOTS))
+    wait_frames(mut p, 1)
+    assert at_rest(p)
+    p.key(2, 1)
+    p.load(n)
+    p.key(2, 1)
+    assert p.playing() == 0 && at_rest(p)
+}
+
+test "a program change puts the deep values of the sound to rest" {
+    let m = plug()
+    m.byte(0xc0, 0.0)
+    m.byte(5, 0.0)
+    let seen: [bool; 640] = [false; 640]
+    loop {
+        let e = m.poll()
+        if e.kind == 0 { break }
+        if e.kind != M_DEEP { continue }
+        assert e.value == deep_rest(e.id.to_u64())
+        seen[e.id.to_u64()] = true
+    }
+    // those of the song stay as they are
+    for i in 0..DEEP { assert seen[i] == (i < D_PATTERN) }
 }

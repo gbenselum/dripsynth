@@ -1,0 +1,92 @@
+namespace drip
+
+/// Packs the 155 numbers of a single voice into the 128 bytes a bank holds, to try the way back.
+fn pack_voice(v: [i32; 155]) -> [i32; 128] {
+    let b: [i32; 128] = [0; 128]
+    for i in 0..6 {
+        let to = i * 17
+        let from = i * 21
+        for j in 0..11 { b[to + j] = v[from + j] }
+        b[to + 11] = v[from + 11] | (v[from + 12] << 2)
+        b[to + 12] = v[from + 13] | (v[from + 20] << 3)
+        b[to + 13] = v[from + 14] | (v[from + 15] << 2)
+        b[to + 14] = v[from + 16]
+        b[to + 15] = v[from + 17] | (v[from + 18] << 1)
+        b[to + 16] = v[from + 19]
+    }
+    for j in 0..9 { b[102 + j] = v[126 + j] }
+    b[111] = v[135] | (v[136] << 3)
+    for j in 0..4 { b[112 + j] = v[137 + j] }
+    b[116] = v[141] | (v[142] << 1) | (v[143] << 4)
+    for j in 0..11 { b[117 + j] = v[144 + j] }
+    b
+}
+
+test "every classic voice survives as deep values" {
+    let seen = 0i32
+    for slot in 1..PRESET_COUNT {
+        let c: Classic = NO_CLASSIC
+        if !sound_classic(slot, mut c) { continue }
+        seen += 1
+        let n = voice_numbers(c)
+        let back: [i32; 144] = [0; 144]
+        for i in 0..V_END { back[i] = fm_number(i, fm_value(i, n[i])) }
+        let again: Classic = NO_CLASSIC
+        voice_from(back, mut again)
+        let m = voice_numbers(again)
+        let wrong = 0i32
+        for i in 0..V_END { if m[i] != n[i] { wrong += 1 } }
+        assert wrong == 0
+    }
+    assert seen > 200
+}
+
+test "a packed voice unpacks to what it was" {
+    // every number at 0, at its top, and somewhere between
+    for turn in 0i32..40i32 {
+        let v: [i32; 155] = [0; 155]
+        for i in 0..6 { for k in 0..21 { v[i * 21 + k] = (turn * 7 + i.to_i32() * 5 + k.to_i32() * 3) % (fm_top(op_at(i, k)) + 1) } }
+        for k in 0..8 { v[126 + k] = (turn * 11 + k.to_i32()) % 100 }
+        v[134] = turn % 32
+        v[135] = turn % 8
+        for k in 0..9 { v[136 + k] = (turn + k.to_i32()) % (fm_top(V_SYNC + k) + 1) }
+        for k in 0..10 { v[145 + k] = 65 + k.to_i32() }
+        let w = unpack_voice(pack_voice(v))
+        let wrong = 0i32
+        for i in 0..155 { if w[i] != v[i] { wrong += 1 } }
+        assert wrong == 0
+    }
+}
+
+test "no number of an operator leaves its range" {
+    for id in 0..V_END {
+        assert fm_number(id, fm_value(id, 127)) == fm_top(id)
+        assert fm_number(id, fm_value(id, -5)) == 0
+        for k in 0..fm_top(id) + 1 { assert fm_number(id, fm_value(id, k)) == k }
+    }
+}
+
+test "the glass voices have a sensible start in classic numbers" {
+    for i in 0..8 {
+        let n = numbers_near(PATCHES[i])
+        let heard = false
+        let algo = ALGORITHMS[(PATCHES[i].algo - 1).to_u64()]
+        for op in 0..6 { if algo_heard(algo, op) && n[op_at(op, O_OUT)] > 60 { heard = true } }
+        assert heard
+        for id in 0..V_END { assert n[id] >= 0 && n[id] <= fm_top(id) }
+        let f = feedback_near(PATCHES[i], n, PATCHES[i].feedback)
+        assert f >= 0.0 && f <= 1.0
+    }
+}
+
+test "voices keep their names" {
+    let v: [i32; 155] = [32; 155]
+    let name = "E.PIANO  1"
+    for i in 0..10 { v[145 + i] = name.byte(i).to_i32() }
+    let l = voice_name(v)
+    let want = "e.piano 1"
+    assert l.n == want.len()
+    for i in 0..want.len() { assert l.b[i] == want.byte(i) }
+    for i in 145..155 { v[i] = 127 }
+    assert voice_name(v).n > 0
+}

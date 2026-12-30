@@ -50,6 +50,8 @@ pub struct Rack {
     /// Whether to use the chorus of the poly voice.
     poly: bool,
     gain: f32,
+    /// How much the gain grows with each sample.
+    rise: f32,
 }
 
 const DIFFUSE_LEN: [f32; 4] = [142.0, 107.0, 379.0, 277.0]
@@ -227,8 +229,9 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
         l = l * (1.0 - k.space * 0.35) + wl * space
         r = r * (1.0 - k.space * 0.35) + wr * space
 
-        left[i] = soft(l * k.gain)
-        right[i] = soft(r * k.gain)
+        let gain = k.gain + k.rise * i.to_f32()
+        left[i] = soft(l * gain)
+        right[i] = soft(r * gain)
         fx.pos = pos.wrapping_add(1u32)
     }
 }

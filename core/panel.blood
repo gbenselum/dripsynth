@@ -44,6 +44,11 @@ pub struct Panel {
     /// What the advanced panel shows, and which of its pages.
     deep: [f32; 640],
     page: i32,
+    motion: MotionPage,
+    /// Which operator the page of operators shows, or 6 for the whole voice, and which corner of
+    /// its envelope a hand is on.
+    op: i32,
+    corner: i32,
     book: Book,
     past: Past,
     /// The MIDI settings, and what the settings screen knows about the keyboard.
@@ -238,6 +243,7 @@ fn Panel.pick(mut p: Panel, index: i32) {
     p.set(P_GATK, 0.0)
     p.set(P_GDEC, 0.5)
     p.set(P_GREL, 0.5)
+    p.put(D_FM, 0.0)
     p.set(P_TONE, 0.0)
     p.set(P_VOICE, choice_value(index, 8))
 }
@@ -747,6 +753,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     let wants = p.focus >= 0 && (p.time - p.focus_at < 1.5 || (p.held >= 0 && p.held < W_KEY.to_i32()))
     p.focus_in += ((if wants { 1.0 } else { 0.0 }) - p.focus_in) * unit(step * 16.0)
     p.watch()
+    p.watch_motion(tele)
     p.remember()
     if p.open > 0 {
         if fresh || p.stale == 1 {
