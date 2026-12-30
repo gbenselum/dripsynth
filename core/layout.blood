@@ -41,8 +41,8 @@ const W_NEXT: u64 = 67
 const W_POKE: u64 = 68
 const W_KEY: u64 = 70
 const W_SKIN: u64 = 99
-const SKIN_X: [f32; 4] = [445.0, 543.0, 609.0, 687.0]
-const SKIN_W: [f32; 4] = [94.0, 62.0, 74.0, 68.0]
+const SKIN_X: [f32; 4] = [427.0, 525.0, 607.0, 705.0]
+const SKIN_W: [f32; 4] = [94.0, 78.0, 94.0, 68.0]
 
 pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Library, Sheet, Nothing }
 
