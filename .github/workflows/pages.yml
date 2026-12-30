@@ -1,0 +1,36 @@
+# Puts the app of the latest release on the web, at the repository's GitHub Pages address.
+# Runs after every release, or by hand. Pages has to be on: Settings, Pages, Source: GitHub Actions.
+name: web
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.put.outputs.page_url }}
+    concurrency: { group: pages, cancel-in-progress: false }
+    steps:
+      - name: Take the app from the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download --pattern drip.html --pattern SHA256SUMS.txt
+          grep ' [*]\?drip.html$' SHA256SUMS.txt | sha256sum -c -
+          mkdir site
+          mv drip.html site/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: site }
+      - id: put
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -241,3 +241,11 @@ jobs:
           printf '\n' >> notes.md
           cat .github/downloads.md >> notes.md
           gh release create "v$(cat VERSION)" get/* --target "$(git rev-parse HEAD)" --title "drip $(cat VERSION)" --notes-file notes.md
+
+  web:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
