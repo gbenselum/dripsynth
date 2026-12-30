@@ -57,13 +57,19 @@ pub struct Effects {
     /// The order in use, three bits for each stage, and a dip in the sound while it changes.
     order: u32,
     dip: f32,
+    dipped: f32,
     /// How much you hear of each stage: 0 when it is switched off.
     heard: [f32; 7],
+    before: [f32; 7],
     bands: [Band; 6],
+    bent: [Band; 6],
+    /// How far the two cuts have come in.
+    cuts: [f32; 2],
     /// Two numbers for each band, first those on the left.
     tone: [f32; 24],
     /// How far the compressor turns down, in dB.
     pressed: f32,
+    lift: f32,
     /// The ducking: how hard something pulls, the gain that comes of it, and the beat it follows.
     pull: f32,
     duck: f32,
@@ -73,6 +79,8 @@ pub struct Effects {
     kick: i32,
     /// How many times the sample rate the voices play at, or 0 before the first block.
     rate: u64,
+    /// Whether the drive has run with the voices of this block.
+    driven: i32,
     halves: [Half; 56],
     /// Blocks until each drum with its own way out has rung off.
     ringing: [i32; 11],
@@ -144,7 +152,8 @@ fn run_drive(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
     let crushed = k.crush > 0.005
     let hold = std.f32.min(48000.0 / k.sr * std.f32.exp2(-k.crush * 4.6), 1.0)
     let grain = std.f32.exp2(8.5 - k.crush * 6.0)
-    let heard = fx.heard[DRIVE_STAGE]
+    let faded = fx.heard[DRIVE_STAGE] < 1.0 || fx.before[DRIVE_STAGE] < 1.0
+    let step = (fx.heard[DRIVE_STAGE] - fx.before[DRIVE_STAGE]) / n.to_f32()
     for i in 0..n {
         let l = left[i]
         let r = right[i]
@@ -163,9 +172,10 @@ fn run_drive(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
             l += (soft(l * pre + 0.12 * wet) * post * 1.35 - l) * wet
             r += (soft(r * pre + 0.12 * wet) * post * 1.35 - r) * wet
         }
-        if heard < 1.0 {
-            l = left[i] + (l - left[i]) * heard
-            r = right[i] + (r - right[i]) * heard
+        if faded {
+            let w = fx.before[DRIVE_STAGE] + step * (i + 1).to_f32()
+            l = left[i] + (l - left[i]) * w
+            r = right[i] + (r - right[i]) * w
         }
         left[i] = l
         right[i] = r
@@ -363,7 +373,12 @@ pub fn Band.at(b: Band, hz: f32, sr: f32) -> f32 {
 fn run_tone(mut fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
     for i in 0..6 {
         let b = fx.bands[i]
+        // the mix glides from that of the last block
+        let a = fx.bent[i]
+        if a.on == 0 { a = Band { on: 0, g: b.g, k: b.k, m0: 1.0, m1: 0.0, m2: 0.0 } }
+        fx.bent[i] = b
         if b.on == 0 { continue }
+        let step = 1.0 / n.to_f32()
         let a1 = 1.0 / (1.0 + b.g * (b.g + b.k))
         let a2 = b.g * a1
         let a3 = b.g * a2
@@ -379,7 +394,8 @@ fn run_tone(mut fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) 
                 let v2 = s2 + a2 * s1 + a3 * v3
                 s1 = v1 * 2.0 - s1
                 s2 = v2 * 2.0 - s2
-                let y = b.m0 * x + b.m1 * v1 + b.m2 * v2
+                let w = (j + 1).to_f32() * step
+                let y = (a.m0 + (b.m0 - a.m0) * w) * x + (a.m1 + (b.m1 - a.m1) * w) * v1 + (a.m2 + (b.m2 - a.m2) * w) * v2
                 if side == 0 { left[j] = y } else { right[j] = y }
             }
             fx.tone[at] = s1
@@ -387,6 +403,9 @@ fn run_tone(mut fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) 
         }
     }
 }
+
+/// What a filter holds that has yet to hear its first number.
+const NEW: f32 = 1000000000.0
 
 const TINY: f32 = 0.000000000000000001
 
@@ -409,8 +428,9 @@ pub fn press_curve(db: f32, threshold: f32, ratio: f32) -> f32 {
 
 fn run_press(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
     let s = fx.now
-    if s[S_PRESS] >= 1.0 && s[S_MAKEUP] <= 0.0 && fx.pressed < 0.001 {
+    if s[S_PRESS] >= 1.0 && s[S_MAKEUP] <= 0.0 && fx.pressed < 0.001 && fx.lift < 0.001 {
         fx.pressed = 0.0
+        fx.lift = 0.0
         return
     }
     let threshold = press_db(s[S_PRESS])
@@ -419,11 +439,13 @@ fn run_press(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16]
     let up = 1.0 - std.f32.exp2(-1.442695 / (press_attack(s[S_ATTACK]) * k.sr))
     let down = 1.0 - std.f32.exp2(-1.442695 / (press_release(s[S_RELEASE]) * k.sr))
     let makeup = s[S_MAKEUP] * 24.0
+    let soon = 200.0 / k.sr
     for i in 0..n {
         let loud = std.f32.max(left[i].abs(), right[i].abs()) * k.loud
         let want = press_curve(6.0206 * std.f32.log2(loud + 0.000001), threshold, ratio)
         fx.pressed += (want - fx.pressed) * (if want > fx.pressed { up } else { down })
-        let g = 1.0 + (std.f32.exp2((makeup - fx.pressed) / 6.0206) - 1.0) * s[S_MIX]
+        fx.lift += (makeup - fx.lift) * soon
+        let g = 1.0 + (std.f32.exp2((fx.lift - fx.pressed) / 6.0206) - 1.0) * s[S_MIX]
         left[i] *= g
         right[i] *= g
     }
@@ -517,11 +539,22 @@ fn Effects.settle(mut fx: Effects, deep: [f32; 640], sr: f32) {
         fx.now[i] = if first || off.abs() < 0.0005 { to } else { fx.now[i] + off * 0.06 }
         moved = true
     }
+    // a cut that comes in starts from nothing, so give its filter a moment to find its feet
+    for i in 0..2 {
+        let to = if fx.bands[i * 5].on == 1 { std.f32.min(fx.cuts[i] + 0.02, 1.0) } else { 0.0 }
+        if first { to = 1.0 }
+        if to != fx.cuts[i] { moved = true }
+        fx.cuts[i] = to
+    }
     if moved {
         for i in 0..6 {
             fx.bands[i] = band(fx.now, i, sr)
             if fx.bands[i].on == 0 { for k in 0..4 { fx.tone[(k / 2) * 12 + i * 2 + k % 2] = 0.0 } }
         }
+        fx.bands[0].m1 *= fx.cuts[0]
+        fx.bands[0].m2 *= fx.cuts[0]
+        fx.bands[5].m0 = 1.0 - (1.0 - fx.bands[5].m0) * fx.cuts[1]
+        fx.bands[5].m2 *= fx.cuts[1]
     }
     for i in 0..STAGES { fx.heard[i] = 1.0 - fx.now[S_OFF + i] }
     // A new order would jump, so the sound dips for a few thousandths of a second. The same goes
@@ -531,12 +564,23 @@ fn Effects.settle(mut fx: Effects, deep: [f32; 640], sr: f32) {
     if first {
         fx.order = want
         fx.dip = 1.0
+        fx.dipped = 1.0
+        fx.before = fx.heard
     }
     if fx.order != want && fx.dip <= 0.0 {
         fx.order = want
-        for i in 48..56 { fx.halves[i] = Half { s: [0.0; 10] } }
+        for i in 48..56 { fx.halves[i] = Half { s: [NEW; 10] } }
     }
-    fx.dip = if fx.order != want { std.f32.max(fx.dip - 0.1, 0.0) } else { std.f32.min(fx.dip + 0.1, 1.0) }
+    fx.dip = if fx.order != want { std.f32.max(fx.dip - 0.04, 0.0) } else { std.f32.min(fx.dip + 0.04, 1.0) }
+}
+
+fn Effects.dim(fx: Effects, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    if fx.dip >= 1.0 && fx.dipped >= 1.0 { return }
+    for i in 0..n {
+        let g = fx.dipped + (fx.dip - fx.dipped) * (i + 1).to_f32() / n.to_f32()
+        left[i] *= g
+        right[i] *= g
+    }
 }
 
 pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
@@ -544,10 +588,12 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
     if k.scope == DUCK_ALL_BUT_KICK || k.scope == DUCK_NOTES { wet = k.duck }
     for place in 0..STAGES {
         let i = stage_at(fx.order, place)
+        // each stage hears the dip, or the jump would sit in the echo and come back later
+        fx.dim(mut left, mut right, n)
         if i == DRIVE_STAGE {
             // when it comes first it may have run already, at the rate of the voices
             let times = (fx.order >> 24u32).to_u64()
-            if times > 1 { run_fine_drive(mut fx, k, times, mut left, mut right, n) } else if place > 0 || fx.rate < 2 { run_drive(mut fx, k, mut left, mut right, n) }
+            if times > 1 { run_fine_drive(mut fx, k, times, mut left, mut right, n) } else if place > 0 || fx.driven == 0 { run_drive(mut fx, k, mut left, mut right, n) }
             run_level(mut fx, k, mut left, mut right, n)
             continue
         }
@@ -562,21 +608,24 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
             _ => run_press(mut fx, k, mut left, mut right, n)
         }
         // A stage that is off still runs, so that nothing old comes out when it is back.
-        let heard = fx.heard[i]
-        if heard < 1.0 {
+        let from = fx.before[i]
+        if fx.heard[i] < 1.0 || from < 1.0 {
             for j in 0..n {
+                let heard = from + (fx.heard[i] - from) * (j + 1).to_f32() / n.to_f32()
                 left[j] = l[j] + (left[j] - l[j]) * heard
                 right[j] = r[j] + (right[j] - r[j]) * heard
             }
         }
     }
+    fx.dim(mut left, mut right, n)
     for i in 0..n {
         let gain = k.gain
         if k.scope == DUCK_EVERYTHING { gain *= k.duck[i] }
-        if fx.dip < 1.0 { gain *= fx.dip }
         left[i] = soft(left[i] * gain)
         right[i] = soft(right[i] * gain)
     }
+    fx.dipped = fx.dip
+    fx.before = fx.heard
     fx.pos = fx.pos.wrapping_add(n.to_u32())
 }
 
@@ -618,8 +667,12 @@ fn Half.step(mut h: Half, c: [f32; 8], size: u64, mut a: f32, mut b: f32) {
     b = y
 }
 
+/// Fills a new filter with the first number, as if that had been there forever: no jump from nothing.
+fn Half.wake(mut h: Half, x: f32) { if h.s[0] == NEW { h.s = [x; 10] } }
+
 /// Brings `n * times` fine samples back to `n`. `at` is a place in `halves` that is free for this.
 fn thin(mut halves: [Half; 56], at: u64, times: u64, mut x: [f32; 64], mut out: [f32; 16], n: u64) {
+    for i in 0..2 { halves[at + i].wake(x[0]) }
     if times == 4 {
         for i in 0..n * 2 {
             let a = x[i * 2 + 1]
@@ -638,6 +691,7 @@ fn thin(mut halves: [Half; 56], at: u64, times: u64, mut x: [f32; 64], mut out: 
 
 /// The other way round.
 fn thicken(mut halves: [Half; 56], at: u64, times: u64, x: [f32; 16], mut out: [f32; 64], n: u64) {
+    for i in 0..2 { halves[at + i].wake(x[0]) }
     for i in 0..n {
         let a = x[i]
         let b = x[i]
@@ -718,7 +772,7 @@ fn Engine.play_block(mut e: Engine, b: Block, slow: Slow, q: PolyBlock, k: Rack,
     e.fx.held_l = held[0]
     e.fx.held_r = held[1]
     e.fx.held_at = held[2]
-    for i in 0..48 { e.fx.halves[i] = Half { s: [0.0; 10] } }
+    for i in 0..48 { e.fx.halves[i] = Half { s: [NEW; 10] } }
     e.fx.rate = times
     // the filter of a voice remembers a number that depends on the rate
     for i in 0..VOICES { e.voices[i].g *= old.to_f32() / times.to_f32() }
@@ -727,6 +781,7 @@ fn Engine.play_block(mut e: Engine, b: Block, slow: Slow, q: PolyBlock, k: Rack,
     e.play_at(times, b, slow, q, k, coming, mut parts, mut left, mut right)
     for i in 0..b.n {
         let w = (i + 1).to_f32() / b.n.to_f32()
+        w = w * w * (3.0 - 2.0 * w)
         left[i] = l[i] + (left[i] - l[i]) * w
         right[i] = r[i] + (right[i] - r[i]) * w
     }
@@ -751,7 +806,9 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
     let sound = e.classic
     let poly = e.poly
     let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
-    let first = stage_at(e.fx.order, 0) == DRIVE_STAGE
+    // the drive belongs to the fine part, and to both halves of a fade between two rates
+    let drives = stage_at(e.fx.order, 0) == DRIVE_STAGE && (times > 1 || split.from != split.to)
+    e.fx.driven = if drives { 1 } else { 0 }
     let fine_l: [f32; 64] = [0.0; 64]
     let fine_r: [f32; 64] = [0.0; 64]
     for part in 0..times {
@@ -778,11 +835,11 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
                 render_drum(mut e.drums[i], b.sr, tune, b.decay, b.bright, hiss, n, mut l, mut r)
             }
         }
+        if drives { run_drive(mut e.fx, rack, mut l, mut r, n) }
         if times == 1 {
             left = l
             right = r
         } else {
-            if first { run_drive(mut e.fx, rack, mut l, mut r, n) }
             for i in 0..n {
                 fine_l[part * n + i] = l[i]
                 fine_r[part * n + i] = r[i]

@@ -114,6 +114,9 @@ pub struct Panel {
     fall_v: f32,
     swell: f32,
     splash: f32,
+    /// The meters of the effects page, as they were last painted, and when.
+    metered: [f32; 2],
+    metered_at: f32,
     head: u32,
     tail: u32,
     queue: [Event; 4096],
@@ -730,11 +733,13 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     p.watch()
     p.remember()
     if p.open > 0 {
-        if fresh || p.stale == 1 {
-            let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+        let whole = fresh || p.stale == 1
+        if whole || p.meters(tele) {
+            // when only a meter moved, its corner will do
+            let r = if whole { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else { c.clip(694.0, 168.0, 440.0, 298.0) }
             restore(mut fb, back, r)
-            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, c, tele) } else { p.draw_library(mut fb, c) }
-            if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, r, tele) } else { p.draw_library(mut fb, c) }
+            if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
             count = add_rect(mut rects, count, r)
             p.stale = 0
         }

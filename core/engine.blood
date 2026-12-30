@@ -547,6 +547,9 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     out[5] = e.bpm()
     out[6] = e.host_playing.to_f32()
     out[7] = e.lfo
+    out[424] = e.fx.pressed
+    out[425] = 1.0 - e.fx.duck
+    out[426] = e.fx.rate.to_f32()
     let drums = choice(e.target[P_KIT], KIT_COUNT + 1) > 0
     for i in 0..128 { out[8 + i] = if drums && e.keys[i] > 0.0 { 1.0 } else { 0.0 } }
     for i in 0..VOICES {
