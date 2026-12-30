@@ -32,6 +32,8 @@ pub struct Effects {
     echo_r: [f32; 262144],
     diffuse: [f32; 32768],
     tank: [f32; 131072],
+    /// Two filters in a row for each side of the chorus.
+    dark: [f32; 8],
 }
 
 @derive(Copy)
@@ -45,6 +47,8 @@ pub struct Rack {
     echo: f32,
     space: f32,
     size: f32,
+    /// Whether to use the chorus of the poly voice.
+    poly: bool,
     gain: f32,
 }
 
@@ -62,6 +66,21 @@ fn tap(buf: [f32], base: u64, mask: u32, pos: u32, back: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// A steep low pass, whose state starts at `from`.
+fn darken(mut s: [f32; 8], from: u64, x: f32, g: f32) -> f32 {
+    let y = x
+    for i in 0..2 {
+        let at = from + i * 2
+        let k = if i == 0 { 1.8478 } else { 0.7654 }
+        let v1 = (s[at] + g * (y - s[at + 1])) / (1.0 + g * (g + k))
+        let v2 = s[at + 1] + g * v1
+        s[at] = v1 * 2.0 - s[at]
+        s[at + 1] = v2 * 2.0 - s[at + 1]
+        y = v2
+    }
+    y
+}
+
 pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f32; 16], n: u64) {
     let ms = k.sr / 1000.0
     let pre = 1.0 + k.drive * k.drive * 14.0
@@ -69,8 +88,12 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
     let wet = std.f32.min(k.drive * 4.0, 1.0)
     let depth = k.wobble * k.wobble
     let big = std.f32.max(k.sr / 48000.0, 0.5)
-    let chorus_hz = if k.chorus == 1 { 0.513 } else if k.chorus == 2 { 0.863 } else { 9.75 }
-    let chorus_ms = if k.chorus == 3 { 0.2 } else { 1.85 }
+    let two = k.poly && k.chorus < 3
+    let dark = std.f32.tan(3.1415927 * std.f32.min(9660.0 / k.sr, 0.45))
+    let chorus_hz = if two { (if k.chorus == 2 { 0.842 } else { 0.514 }) } else if k.chorus == 1 { 0.513 } else if k.chorus == 2 { 0.863 } else { 9.75 }
+    let chorus_mid = if two { 3.3 } else { 3.5 }
+    let chorus_ms = if two { (if k.chorus == 2 { 1.71 } else { 2.13 }) } else if k.chorus == 3 { 0.2 } else { 1.85 }
+    let lean = if two { -1.0 } else { 1.0 }
     let feedback = k.echo * 0.62 + 0.12
     let decay = 0.72 + 0.265 * std.f32.sqrt(k.size)
     let damping = 0.55 - 0.3 * k.size
@@ -129,16 +152,28 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
         fx.bbd[small] = (l + r) * 0.5
         fx.lfo += chorus_hz / k.sr
         if fx.lfo >= 1.0 { fx.lfo -= 1.0 }
-        let tri = 4.0 * (fx.lfo - 0.5).abs() - 1.0
+        let tri = (4.0 * (fx.lfo - 0.5).abs() - 1.0) * lean
         fx.chorus_mix += ((if k.chorus > 0 { 1.0 } else { 0.0 }) - fx.chorus_mix) * (60.0 / k.sr)
         if fx.chorus_mix > 0.001 {
-            let a = tap(fx.bbd, 0, 8191u32, pos, ms * (3.5 + chorus_ms * tri))
-            let b = tap(fx.bbd, 0, 8191u32, pos, ms * (3.5 - chorus_ms * tri))
-            fx.bbd_l += (a - fx.bbd_l) * bbd_lp
-            fx.bbd_r += (b - fx.bbd_r) * bbd_lp
+            let near = chorus_mid + chorus_ms * tri
+            let far = chorus_mid - chorus_ms * tri
+            if two {
+                // no two chips are quite alike
+                near *= 0.985
+                far *= 1.015
+            }
+            let a = tap(fx.bbd, 0, 8191u32, pos, ms * near)
+            let b = tap(fx.bbd, 0, 8191u32, pos, ms * far)
             let m = fx.chorus_mix
-            l = l * (1.0 - 0.28 * m) + fx.bbd_l * 0.72 * m
-            r = r * (1.0 - 0.28 * m) + fx.bbd_r * 0.72 * m
+            if two {
+                l = l * (1.0 - 0.137 * m) + darken(mut fx.dark, 0, a, dark) * (1.453 - 0.0456 * near) * m
+                r = r * (1.0 - 0.137 * m) + darken(mut fx.dark, 4, b, dark) * (1.341 - 0.0421 * far) * m
+            } else {
+                fx.bbd_l += (a - fx.bbd_l) * bbd_lp
+                fx.bbd_r += (b - fx.bbd_r) * bbd_lp
+                l = l * (1.0 - 0.28 * m) + fx.bbd_l * 0.72 * m
+                r = r * (1.0 - 0.28 * m) + fx.bbd_r * 0.72 * m
+            }
         }
 
         // echo: left, right, left, each one darker

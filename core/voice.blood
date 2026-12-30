@@ -24,6 +24,12 @@ pub struct Voice {
     level: [f32; 6],
     gain: [f32; 6],
     stage: [i32; 6],
+    /// For classic voices: samples an envelope still waits, below 0 when a stage begins, and
+    /// whether it rises. Then the pitch envelope.
+    wait: [f32; 6],
+    rising: [i32; 6],
+    bend_level: f32,
+    bend_stage: i32,
     fb1: f32,
     fb2: f32,
     dco: f32,
@@ -47,6 +53,12 @@ pub struct Voice {
     extra: [f32; 4],
     bits: u32,
     bits_at: f32,
+    /// For poly voices: seconds since the last tick, which way the sub points,
+    /// its hiss, and the filter's code.
+    tick: f32,
+    flop: f32,
+    hiss: f32,
+    code: f32,
 }
 
 /// What every voice needs to know for one block.
@@ -64,6 +76,9 @@ pub struct Block {
     bright: f32,
     feedback: f32,
     warp: f32,
+    /// Steps of 1/256 octave added to the operators you don't hear, for classic voices.
+    tilt: f32,
+    back: f32,
     attack: f32,
     decay: f32,
     release: f32,
@@ -175,7 +190,7 @@ const BENT: [f32; 6] = [0.0, 0.618, 0.0, 0.414, 0.27, 0.732]
 /// 40 dB, as a power of two.
 const FALL: f32 = -6.6438562
 
-fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f32, glide: bool) {
+fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f32, glide: bool, keep: bool) {
     let fresh = v.active == 0
     v.active = 1
     v.note = note
@@ -188,8 +203,13 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
     v.seed = v.seed.wrapping_mul(31u32).wrapping_add(age.wrapping_mul(2654435761u32)) | 1u32
     v.drift = noise(mut v.seed) * 0.03
     v.pan = noise(mut v.seed) * 0.28
-    for i in 0..6 { v.stage[i] = 0 }
+    for i in 0..6 {
+        v.stage[i] = 0
+        v.wait[i] = -1.0
+    }
+    v.bend_stage = -1
     v.env_stage = 0
+    v.tick = TICK
     v.time = 0.0
     v.slide = 1.0
     if fresh {
@@ -198,7 +218,7 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
         v.bits_at = 0.0
         for i in 0..4 { v.extra[i] = noise(mut v.seed) * 0.5 + 0.5 }
         for i in 0..6 {
-            v.phase[i] = 0.0
+            if !keep { v.phase[i] = 0.0 }
             v.level[i] = 0.0
             v.gain[i] = 0.0
         }
@@ -226,7 +246,11 @@ fn slur_voice(mut v: Voice, note: i32, glide: bool) {
 
 fn release_voice(mut v: Voice) {
     v.held = 0
-    for i in 0..6 { v.stage[i] = 3 }
+    for i in 0..6 {
+        v.stage[i] = 3
+        v.wait[i] = -1.0
+    }
+    if v.bend_stage >= 0 { v.bend_stage = 3 }
     v.env_stage = 3
 }
 
@@ -259,11 +283,13 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
 }
 
 /// Adds one block of this voice to `left` and `right`.
-fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, mut two: [f32; 32], mut left: [f32; 16], mut right: [f32; 16]) {
     v.pitch += (v.target - v.pitch) * b.glide
     let base = v.pitch + b.range
     let vib = if b.late > 0.01 { b.vib * std.f32.clamp((v.time - b.late * 1.4) * 2.5, 0.0, 1.0) } else { b.vib }
-    let semis = base + v.drift + b.bend + vib + b.slide * v.slide
+    let classic = c.on == 1 && b.glass > 0.001
+    let even = classic || poly.on == 1
+    let semis = base + (if even { 0.0 } else { v.drift }) + b.bend + (if poly.on == 1 { q.vib } else { vib }) + b.slide * v.slide
     if b.trill > 0 {
         let at = (v.time * b.trill_hz).to_u32() % TRILL_LEN[b.trill.to_u64()]
         semis += TRILLS[b.trill.to_u64()][at.to_u64()]
@@ -275,7 +301,9 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
 
     // glass
     let glass: [f32; 16] = [0.0; 16]
-    if b.glass > 0.001 {
+    if classic {
+        loudest = render_classic(mut v, c, slow, b, (base - 69.0) / 12.0 + 8.7813597, (semis - base) / 12.0, mut glass)
+    } else if b.glass > 0.001 {
         let incs: [f32; 6] = [0.0; 6]
         let gains: [f32; 6] = [0.0; 6]
         let slope: [f32; 6] = [0.0; 6]
@@ -335,6 +363,19 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
         }
     }
 
+    let uses_filter = b.velvet > 0.001 || b.blend > 0.001
+    if poly.on == 1 && uses_filter {
+        let heard = render_poly(mut v, q, b, inc, glass, mut two)
+        for i in 0..b.n { glass[i] = glass[i] * (1.0 - b.blend) }
+        loudest = std.f32.max(loudest * (1.0 - b.blend), heard)
+        for i in 0..b.n {
+            left[i] += glass[i]
+            right[i] += glass[i]
+        }
+        if loudest < 0.00004 && (v.held == 0 || v.env_stage >= 1) { v.active = 0 }
+        return
+    }
+
     // velvet
     let st = v.env_stage
     if st == 0 {
@@ -348,7 +389,6 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
     } else {
         v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
     }
-    let uses_filter = b.velvet > 0.001 || b.blend > 0.001
     if uses_filter {
         if v.held == 1 { v.gate += (1.0 - v.gate) * std.f32.min(b.dt * 500.0, 1.0) } else { v.gate = v.gate * std.f32.exp2(FALL * b.dt / b.er) }
         let amp_to = (if b.gated { v.gate } else { v.env }) * (0.45 + 0.55 * v.vel)
@@ -441,8 +481,9 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
         v.amp = amp_to
     }
 
-    let l = (1.0 - std.f32.max(v.pan, 0.0)) * b.trem
-    let r = (1.0 + std.f32.min(v.pan, 0.0)) * b.trem
+    let pan = if classic { 0.0 } else { v.pan }
+    let l = (1.0 - std.f32.max(pan, 0.0)) * b.trem
+    let r = (1.0 + std.f32.min(pan, 0.0)) * b.trem
     for i in 0..b.n {
         left[i] += glass[i] * l
         right[i] += glass[i] * r

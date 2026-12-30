@@ -33,6 +33,11 @@ pub struct Engine {
     order: [u32; 128],
     /// The six operators the glass plays.
     patch: Patch,
+    classic: Classic,
+    slow: Slow,
+    poly: Poly,
+    sway: Sway,
+    desk: Desk,
     drums: [Hit; 16],
     hits: u32,
     level: f32,
@@ -72,7 +77,9 @@ pub fn Engine.set(mut e: Engine, id: i32, value: f32) {
 fn Engine.find_patch(mut e: Engine) {
     let from = choice(e.target[P_TONE], SOUND_SLOTS)
     let own: Patch = PATCHES[choice(e.target[P_VOICE], 8).to_u64()]
-    if from > 0 { sound_patch(from, mut own) }
+    e.classic.on = 0
+    e.poly.on = 0
+    if from > 0 && !sound_classic(from, mut e.classic) && !sound_poly(from, mut e.poly) { sound_patch(from, mut own) }
     e.patch = own
 }
 
@@ -80,6 +87,12 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     if note < 0 || note > 127 { return }
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
     if kit > 0 { return e.strike(kit, note, vel) }
+    let sound = e.classic
+    e.slow.key(sound)
+    let first = true
+    for i in 0..VOICES { if e.voices[i].active == 1 && e.voices[i].held == 1 { first = false } }
+    if first { e.sway.key(e.target[P_LATE]) }
+    let keep = sound.on == 1 && sound.sync == 0
     let mono = choice(e.target[P_MONO], 3)
     let glide = e.target[P_GLIDE] > 0.01
     if mono > 0 {
@@ -91,7 +104,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
                 slur_voice(mut e.voices[i], note, glide)
             } else {
                 let from = e.voices[i].pitch
-                start_voice(mut e.voices[i], note, vel, source, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1))
+                start_voice(mut e.voices[i], note, vel, source, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1), keep)
             }
             e.last_pitch = note.to_f32()
             return
@@ -121,7 +134,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
         }
     }
     e.clock = e.clock.wrapping_add(1u32)
-    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, glide)
+    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, glide, keep)
     e.last_pitch = note.to_f32()
     e.hits = e.hits.wrapping_add(1u32)
 }
@@ -390,6 +403,8 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         bright: std.f32.exp2((p[P_BRIGHT] - 0.5) * 5.0),
         feedback: feedback * feedback * 0.32,
         warp: p[P_WARP],
+        tilt: (p[P_BRIGHT] - 0.5) * 1280.0,
+        back: if feedback < 0.03 { 0.0 } else { std.f32.exp2(feedback * 7.0 - 9.0) },
         attack: late * late * 2.5,
         decay: std.f32.exp2((p[P_GDEC] - 0.5) * 6.0),
         release: std.f32.exp2((p[P_GREL] - 0.5) * 6.0),
@@ -432,11 +447,19 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         let n = std.num.min(BLOCK, total - done)
         e.advance(n)
         let b = e.block(n)
+        let sound = e.classic
+        e.slow.step(sound, b.dt)
+        let slow = e.slow
+        let poly = e.poly
+        let now = e.now
+        let q = poly_block(mut e.sway, poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
+        let two: [f32; 32] = [0.0; 32]
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         for i in 0..VOICES {
-            if e.voices[i].active == 1 { render_voice(mut e.voices[i], b, mut l, mut r) }
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, mut two, mut l, mut r) }
         }
+        if poly.on == 1 { e.desk.run(e.now[P_HPF], e.sr, n, two, mut l, mut r) }
         let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
         for i in 0..16 {
             if e.drums[i].active == 1 { render_drum(mut e.drums[i], e.sr, tune, b.decay, b.bright, n, mut l, mut r) }
@@ -453,6 +476,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             echo: e.now[P_ECHO],
             space: e.now[P_SPACE],
             size: e.now[P_SIZE],
+            poly: poly.on == 1,
             gain: volume * volume * 1.9 * std.f32.exp2((e.now[P_TRIM] - 0.5) * 8.0),
         }
         run_effects(mut e.fx, rack, mut l, mut r, n)

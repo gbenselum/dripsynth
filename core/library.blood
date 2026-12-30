@@ -16,7 +16,7 @@ pub const SOUND_SLOTS: i32 = 1024
 
 pub const FAMILIES: [str; 12] = ["bass", "lead", "pad", "keys", "pluck", "strings", "brass", "bell", "organ", "arp", "fx", "drum"]
 pub const BANK_COUNT: i32 = 7
-pub const BANK_NAMES: [str; 7] = ["drip", "dx", "juno", "pocket", "chip", "neon", "beats"]
+pub const BANK_NAMES: [str; 7] = ["drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats"]
 /// The first slot of each bank, and the end. New sounds only ever go at the end of the last bank.
 pub const BANK_START: [i32; 8] = [0, 16, 144, 272, 320, 384, 432, 480]
 pub const PRESET_COUNT: i32 = 480
@@ -25,8 +25,8 @@ pub const PRESET_COUNT: i32 = 480
 pub fn sound_line(slot: i32) -> str {
     if slot < 0 || slot >= PRESET_COUNT { return "-|fx||" }
     if slot < 16 { return DRIP_BANK[slot.to_u64()] }
-    if slot < 144 { return DX_BANK[(slot - 16).to_u64()] }
-    if slot < 272 { return JUNO_BANK[(slot - 144).to_u64()] }
+    if slot < 144 { return FM_BANK[(slot - 16).to_u64()] }
+    if slot < 272 { return POLY_BANK[(slot - 144).to_u64()] }
     if slot < 320 { return POCKET_BANK[(slot - 272).to_u64()] }
     if slot < 384 { return CHIP_BANK[(slot - 320).to_u64()] }
     if slot < 432 { return NEON_BANK[(slot - 384).to_u64()] }
@@ -152,7 +152,7 @@ pub fn preset(slot: i32, mut out: [f32]) -> bool {
     let line = sound_line(slot)
     let (ops, ops_end) = part(line, 3)
     if ops < ops_end {
-        out[P_MORPH] = 0.0
+        if line.byte(ops) != '~' { out[P_MORPH] = 0.0 }
         out[P_TONE] = choice_value(slot, SOUND_SLOTS)
     }
     let (at, end) = part(line, 2)
@@ -182,11 +182,20 @@ pub fn preset(slot: i32, mut out: [f32]) -> bool {
     fine
 }
 
+/// Reads the classic voice of sound `slot` into `out`, if it has one.
+pub fn sound_classic(slot: i32, mut out: Classic) -> bool {
+    let line = sound_line(slot)
+    let (at, end) = part(line, 3)
+    if at >= end || line.byte(at) != '=' { return false }
+    at += 1
+    read_classic(line, mut at, end, mut out)
+}
+
 /// Reads the operators of sound `slot` into `out`. A sound without any leaves it as it is.
 pub fn sound_patch(slot: i32, mut out: Patch) -> bool {
     let line = sound_line(slot)
     let (at, end) = part(line, 3)
-    if at >= end { return true }
+    if at >= end || line.byte(at) == '=' || line.byte(at) == '~' { return true }
     let algo = ALGORITHMS[0]
     let row: [f32; 74] = [0.0; 74]
     preset(slot, mut row)

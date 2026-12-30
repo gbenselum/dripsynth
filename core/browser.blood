@@ -15,7 +15,7 @@ const COLUMN_W: f32 = 178.0
 
 const TABS: i32 = 9
 const T_MORE: i32 = 8
-const TAB_NAMES: [str; 9] = ["all", "drip", "dx", "juno", "pocket", "chip", "neon", "beats", "more knobs"]
+const TAB_NAMES: [str; 9] = ["all", "drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more knobs"]
 const TAB_X: [f32; 10] = [66.0, 122.0, 196.0, 256.0, 338.0, 440.0, 522.0, 606.0, 700.0, 852.0]
 const CHIP_X: [f32; 14] = [66.0, 112.0, 174.0, 234.0, 291.0, 352.0, 420.0, 502.0, 570.0, 622.0, 695.0, 744.0, 786.0, 852.0]
 

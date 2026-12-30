@@ -8,7 +8,7 @@ pub const JUNO: i32 = 2
 pub const DRIP: i32 = 3
 pub const SKIN_COUNT: i32 = 4
 
-const SKIN_NAMES: [str; 4] = ["plastic", "dx", "juno", "drip"]
+const SKIN_NAMES: [str; 4] = ["plastic", "fm 83", "poly 84", "drip"]
 
 fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r: r, g: g, b: b } }
 
