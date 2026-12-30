@@ -84,9 +84,7 @@ jobs:
         run: ./build.sh ${{ matrix.make }}
       - name: The app must start in a browser
         if: matrix.part == 'app'
-        run: |
-          google-chrome --headless --no-sandbox --virtual-time-budget=4000 --window-size=1280,860 --dump-dom "file://$PWD/out/drip.html" > page.txt
-          grep -q '<canvas[^>]* width=' page.txt # the panel gets its size once the sound code runs
+        run: node .github/starts.mjs google-chrome out/drip.html
       - name: Systems from 2021 on must be able to load it
         if: matrix.make == 'linux'
         run: |
