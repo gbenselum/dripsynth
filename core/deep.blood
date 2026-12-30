@@ -64,6 +64,7 @@ pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
     if id < 0 || id >= 640 || !std.f32.is_finite(value) { return }
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == p.deep[id.to_u64()] { return }
+    p.follow(74 + id.to_u64(), v)
     p.deep[id.to_u64()] = v
     if p.open >= ADVANCED { p.stale = 1 }
 }
@@ -74,6 +75,7 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     let n = deep_choices(id)
     if n > 1 { v = choice_value(choice(v, n), n) }
     if v == p.deep[id] { return }
+    p.touch(74 + id)
     p.deep[id] = v
     if p.open >= ADVANCED { p.stale = 1 }
     p.send(EV_DEEP, id.to_i32(), v)

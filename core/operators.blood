@@ -347,6 +347,7 @@ fn Panel.fm_held(p: Panel, id: u64) -> f32 {
 
 /// Where a double click takes an operator's value: to what the sound came with.
 fn Panel.fm_home(p: Panel, id: u64) -> f32 {
+    if p.has_sound(p.playing()) && p.deep_home(D_FM) >= 0.5 { return p.deep_home(id) }
     if id == D_FM || id >= V_END { return 0.0 }
     let (n, near) = p.factory_voice()
     fm_value(id, n[id])

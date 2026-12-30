@@ -1,0 +1,612 @@
+/// Tests for your own sounds and for going back.
+namespace drip;
+
+extern service Room {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<Panel>> = "calloc";
+    fn free(p: std.ffi.MutPtr<Panel>) = "free";
+    @c_symbol("drip_test_room") fn door() -> std.ffi.CFn<u64>;
+    @indirect fn enter(f: u64, p: std.ffi.MutPtr<Panel>, which: i32, seed: u64);
+}
+
+/// Hands a fresh panel to a test. It is too big for the stack, and hosts give it zeros as well.
+fn with_panel(which: i32, seed: u64) needs { std.Unsafe, Room } {
+    let Option.Some(p) = Room.calloc(std.ffi.CSize.from_u64(1u64), std.ffi.CSize.from_u64(std.mem.size_of<Panel>())) else { assert false; return }
+    Room.enter(Room.door().raw(), p, which, seed)
+    Room.free(p)
+}
+
+@c_fn("drip_test_room")
+fn test_room(mut p: Panel, which: i32, seed: u64) {
+    p.init()
+    wait_frames(mut p, 1)
+    match which {
+        1 => keeps(mut p)
+        2 => files(mut p)
+        3 => broken(mut p, seed)
+        4 => restores(mut p)
+        5 => goes_back(mut p)
+        6 => host_moves(mut p)
+        7 => two_sides(mut p)
+        8 => types(mut p)
+        9 => numbers(mut p)
+        10 => fills(mut p)
+        11 => bank_comes(mut p)
+        12 => every_page(mut p)
+        13 => answers_all(mut p)
+        _ => { assert false }
+    }
+}
+
+test "a sound is kept, renamed, changed, liked and deleted" { provide { std.Unsafe } { provide { Room } { with_panel(1, 0u64) } } }
+test "a file brings back every sound exactly" { provide { std.Unsafe } { provide { Room } { with_panel(2, 0u64) } } }
+test "a broken file does no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(3, seed) } } }
+test "the book comes back into the same slots, in silence" { provide { std.Unsafe } { provide { Room } { with_panel(4, 0u64) } } }
+test "undo and redo go one gesture at a time" { provide { std.Unsafe } { provide { Room } { with_panel(5, 0u64) } } }
+test "what the host moves makes no step" { provide { std.Unsafe } { provide { Room } { with_panel(6, 0u64) } } }
+test "a and b are two whole sounds" { provide { std.Unsafe } { provide { Room } { with_panel(7, 0u64) } } }
+test "letters go to the box that waits for them" { provide { std.Unsafe } { provide { Room } { with_panel(8, 0u64) } } }
+test "a number is enough to bring a sound of yours" { provide { std.Unsafe } { provide { Room } { with_panel(9, 0u64) } } }
+test "a full book says so and loses nothing" { provide { std.Unsafe } { provide { Room } { with_panel(10, 0u64) } } }
+
+test "a bank of 32 voices becomes 32 sounds that come back whole" { provide { std.Unsafe } { provide { Room } { with_panel(11, 0u64) } } }
+test "every deep value can be undone, whichever page it is on" { provide { std.Unsafe } { provide { Room } { with_panel(12, 0u64) } } }
+test "a sound takes nothing along from the one before it, however it is picked" { provide { std.Unsafe } { provide { Room } { with_panel(13, 0u64) } } }
+
+fn wait_frames(mut p: Panel, n: i32) {
+    for i in 0..n {
+        p.time += 0.05
+        p.remember()
+    }
+}
+
+/// Takes all events off the queue and counts those of one kind.
+fn count_events(mut p: Panel, kind: i32) -> i32 {
+    let count = 0i32
+    loop {
+        let e = p.poll()
+        if e.kind == 0 { return count }
+        if e.kind == kind { count += 1 }
+    }
+}
+
+/// A deep value of the song.
+const SONG_ID: u64 = D_PATTERN + 3
+
+/// One of the deep values that move smoothly, so that a test can give it any number.
+fn smooth(k: u64) -> u64 {
+    let left = k
+    for id in 0..D_PATTERN {
+        if deep_choices(id) > 1 { continue }
+        if left == 0 { return id }
+        left -= 1
+    }
+    0
+}
+
+fn named(text: str) -> Label { let l = label(); l.add(text); l }
+
+fn type_all(mut p: Panel, text: str) { for i in 0..text.len() { assert p.sounds_type(text.byte(i).to_i32()) == 1 } }
+
+/// Keeps what plays under a name.
+fn save_as(mut p: Panel, text: str) -> i32 {
+    p.book.name = named(text)
+    p.book.kind = 5
+    p.save_new()
+    wait_frames(mut p, 1)
+    p.playing()
+}
+
+fn keeps(mut p: Panel) {
+    p.load(20)
+    p.set(P_CUTOFF, 0.31)
+    p.put(smooth(3), 0.77)
+    wait_frames(mut p, 20)
+    count_events(mut p, 0)
+    let n = save_as(mut p, "Rain on tin")
+    assert n == OWN_FIRST && p.has_sound(n) && p.kind_of(n) == 5
+    assert count_events(mut p, EV_BOOK) == 1
+    let l = label()
+    p.sound_label(n, mut l)
+    assert same_name(l, named("rain on tin"))
+    // off to another one and back
+    p.load(3)
+    assert p.deep[smooth(3)] == deep_rest(smooth(3))
+    p.load(n)
+    assert p.params[P_CUTOFF] == 0.31 && p.deep[smooth(3)] == 0.77 && p.playing() == n
+    // the same again takes no second slot
+    assert save_as(mut p, "rain on tin") == n && !p.has_sound(n + 1)
+    p.put(smooth(3), 0.5)
+    p.book.name = named("rain on tin")
+    assert p.differs()
+    p.update_sound()
+    assert p.book.deeps[0][smooth(3)] == 0.5 && !p.differs()
+    p.book.name = named("sun")
+    p.rename()
+    assert same_name(p.book.names[0], named("sun"))
+    p.like(n, true)
+    p.like(7, true)
+    assert p.likes(n) && p.likes(7) && !p.likes(8)
+    p.drop_sound(n)
+    assert !p.has_sound(n) && !p.likes(n) && p.deep[smooth(3)] == 0.5
+    // a deleted one is a name on the screen and no more
+    p.load(n)
+    p.load(4)
+    p.load(n)
+    assert p.playing() == 4
+}
+
+fn files(mut p: Panel) {
+    for i in 0i32..40i32 {
+        p.load(i * 13)
+        for k in 0..9 { p.put((i.to_u64() * 37 + k * 11) % D_PATTERN, k.to_f32() / 8.0) }
+        p.set(P_CUTOFF, i.to_f32() / 40.0)
+        let l = label()
+        l.add("sound ")
+        l.number(i)
+        p.book.name = l
+        p.book.kind = i % 12
+        p.save_new()
+        if i % 3 == 0 { p.like(p.playing(), true) }
+    }
+    p.like(5, true)
+    p.like(556, true)
+    let none: [u8; 0] = []
+    let size = p.sounds_file(F_BOOK, mut none).to_u64()
+    let file = Vec.zeroed_u8(size)
+    // one byte too few and nothing is written
+    assert p.sounds_file(F_BOOK, mut file[0..size - 1]).to_u64() == size && file[0] == 0u8
+    assert p.sounds_file(F_BOOK, mut file).to_u64() == size
+    let rows = p.book.rows
+    let kinds = p.book.kinds
+    let liked = p.book.liked
+    let deep = Vec.filled<[f32; 384]>(40, [0.0; 384])
+    for k in 0..40 { deep[k] = p.book.deeps[k] }
+    // what is here already isn't taken twice
+    assert p.take_sounds(file) == 40 && !p.has_sound(OWN_FIRST + 40)
+    for k in 0i32..40i32 { p.drop_sound(OWN_FIRST + k) }
+    p.like(5, false)
+    p.like(556, false)
+    assert p.take_sounds(file) == 40
+    for k in 0..40 {
+        assert p.book.kinds[k] == kinds[k]
+        for i in 0..74 { assert p.book.rows[k][i] == rows[k][i] }
+        for i in 0..D_PATTERN { assert p.book.deeps[k][i] == deep[k][i] }
+    }
+    for i in 0..32 { assert p.book.liked[i] == liked[i] }
+    // a single sound plays once it is in
+    p.load(9)
+    p.put(smooth(100), 0.123)
+    let one = p.sounds_file(F_SOUND, mut none).to_u64()
+    assert one > 300 && one < 500
+    let small = Vec.zeroed_u8(one)
+    p.sounds_file(F_SOUND, mut small)
+    p.load(2)
+    assert p.take_sounds(small) == 1 && p.playing() == OWN_FIRST + 40 && p.deep[smooth(100)] == 0.123
+}
+
+fn next(mut s: u64) -> u64 {
+    s ^= s << 13u32
+    s ^= s >> 7u32
+    s ^= s << 17u32
+    s
+}
+
+fn all_fine(p: Panel) {
+    for k in 0..256 {
+        if p.book.kinds[k] == 0 { continue }
+        assert p.book.kinds[k] > 0 && p.book.kinds[k] <= 12 && p.book.names[k].n > 0 && p.book.names[k].n <= NAME_LENGTH
+        for i in 0..74 { assert p.book.rows[k][i] >= 0.0 && p.book.rows[k][i] <= 1.0 }
+        for i in 0..D_PATTERN { assert p.book.deeps[k][i] >= 0.0 && p.book.deeps[k][i] <= 1.0 }
+    }
+}
+
+fn broken(mut p: Panel, seed: u64) {
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    p.put(smooth(9), 0.9)
+    save_as(mut p, "one")
+    p.put(smooth(8), 0.3)
+    save_as(mut p, "two")
+    p.like(3, true)
+    let none: [u8; 0] = []
+    let size = p.sounds_file(F_BOOK, mut none).to_u64()
+    let good = Vec.zeroed_u8(size)
+    p.sounds_file(F_BOOK, mut good)
+    // cut short anywhere inside a field it is refused, and nothing changes
+    let whole = 0i32
+    for n in 0..size {
+        if whole_file(good[0..n]) { whole += 1 } else { assert p.restore_book(good[0..n]) == -1 && p.has_sound(OWN_FIRST + 1) }
+    }
+    // only between two fields does a shorter file make sense
+    assert whole == 3
+    for turn in 0..400 {
+        let bad = good.clone()
+        for k in 0..1 + next(mut s) % 6 { bad[next(mut s) % size] = (next(mut s) % 256).to_u8() }
+        let to = if turn % 3 == 0 { next(mut s) % size } else { size }
+        if turn % 2 == 0 { p.take_sounds(bad[0..to]) } else { p.restore_book(bad[0..to]) }
+        wait_frames(mut p, 1)
+    }
+    for turn in 0..400 {
+        let noise = Vec.zeroed_u8(next(mut s) % 700)
+        for i in 0..noise.len() { noise[i] = (next(mut s) % 256).to_u8() }
+        // half of them look right at the start
+        if turn % 2 == 0 { for i in 0..std.num.min(noise.len(), 6) { noise[i] = good[i] } }
+        p.take_sounds(noise)
+        p.restore_book(noise)
+    }
+    all_fine(p)
+    assert p.restore_book(good) == 2
+}
+
+fn restores(mut p: Panel) {
+    for i in 0..4 {
+        p.set(P_CUTOFF, i.to_f32() * 0.2)
+        save_as(mut p, "same")
+    }
+    p.drop_sound(OWN_FIRST + 1)
+    p.like(OWN_FIRST + 3, true)
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(F_BOOK, mut none).to_u64())
+    p.sounds_file(F_BOOK, mut file)
+    save_as(mut p, "newer")
+    p.load(30)
+    wait_frames(mut p, 20)
+    count_events(mut p, 0)
+    for twice in 0..2 {
+        assert p.restore_book(file) == 3
+        assert p.has_sound(OWN_FIRST) && !p.has_sound(OWN_FIRST + 1) && p.has_sound(OWN_FIRST + 3) && !p.has_sound(OWN_FIRST + 4)
+        assert p.likes(OWN_FIRST + 3) && p.book.rows[3][P_CUTOFF] == p.book.rows[2][P_CUTOFF] + 0.2
+        wait_frames(mut p, 20)
+        assert p.playing() == 30 && p.head == p.tail
+    }
+    // an empty book is a book too
+    let empty = Vec.zeroed_u8(6)
+    for i in 0..6 { empty[i] = file[i] }
+    assert p.restore_book(empty) == 0 && !p.has_sound(OWN_FIRST)
+}
+
+fn goes_back(mut p: Panel) {
+    let rest = p.params[P_CUTOFF]
+    assert !p.can_undo() && !p.can_redo()
+    // one turn of a knob is many moves and one step
+    for i in 0..30 {
+        p.set(P_CUTOFF, 0.2 + i.to_f32() * 0.01)
+        wait_frames(mut p, 1)
+    }
+    let turned = p.params[P_CUTOFF]
+    wait_frames(mut p, 12)
+    p.put(SONG_ID, 1.0)
+    wait_frames(mut p, 12)
+    p.load(44)
+    wait_frames(mut p, 12)
+    assert p.past.count == 3
+    let there = p.params
+    count_events(mut p, 0)
+    p.undo()
+    assert p.playing() == 0 && p.params[P_CUTOFF] == turned && p.deep[SONG_ID] == 1.0
+    let begun = 0i32
+    let ended = 0i32
+    let moved = 0i32
+    loop {
+        let e = p.poll()
+        if e.kind == 0 { break }
+        if e.kind == EV_BEGIN || e.kind == EV_DEEP_BEGIN { begun += 1 }
+        if e.kind == EV_END || e.kind == EV_DEEP_END { ended += 1 }
+        if e.kind == EV_PARAM || e.kind == EV_DEEP { moved += 1 }
+    }
+    assert moved > 5 && begun == moved && ended == moved
+    p.undo()
+    assert p.deep[SONG_ID] == deep_rest(SONG_ID) && p.params[P_CUTOFF] == turned
+    p.undo()
+    assert p.params[P_CUTOFF] == rest && !p.can_undo() && p.can_redo()
+    p.undo()
+    for i in 0..3 { p.redo() }
+    for i in 0..74 { assert p.params[i] == there[i] }
+    assert !p.can_redo()
+    // something new forgets what was undone
+    p.undo()
+    p.set(P_CUTOFF, 0.99)
+    wait_frames(mut p, 12)
+    assert !p.can_redo() && p.past.count == 3
+    // a long day keeps the last steps
+    for i in 0..60 {
+        p.set(P_CUTOFF, i.to_f32() / 60.0)
+        wait_frames(mut p, 12)
+    }
+    assert p.past.count == STEPS
+    for i in 0..60 { p.undo() }
+    assert !p.can_undo() && (p.params[P_CUTOFF] - 11.0 / 60.0).abs() < 0.0001
+}
+
+fn host_moves(mut p: Panel) {
+    for i in 0..40 {
+        p.param(P_CUTOFF.to_i32(), i.to_f32() / 40.0)
+        p.dive(smooth(12).to_i32(), i.to_f32() / 40.0)
+        wait_frames(mut p, 1)
+    }
+    wait_frames(mut p, 20)
+    assert !p.can_undo()
+    // a step of yours leaves alone what the host moves meanwhile
+    p.set(P_SPACE, 0.9)
+    p.param(P_CUTOFF.to_i32(), 0.25)
+    wait_frames(mut p, 20)
+    assert p.past.count == 1
+    p.undo()
+    assert p.params[P_CUTOFF] == 0.25 && p.params[P_SPACE] != 0.9
+    // a song that is opened is a new start
+    p.set(P_SPACE, 0.8)
+    wait_frames(mut p, 20)
+    for i in 0i32..74i32 { p.param(i, 0.5) }
+    wait_frames(mut p, 1)
+    assert !p.can_undo() && !p.can_redo() && p.params[P_SPACE] == 0.5
+}
+
+fn two_sides(mut p: Panel) {
+    p.load(33)
+    p.put(smooth(2), 0.8)
+    p.set(P_BPM, 0.4)
+    wait_frames(mut p, 12)
+    let a = p.params
+    p.swap_sides()
+    // the other side starts out the same
+    assert p.side() == 1 && p.params[P_CUTOFF] == a[P_CUTOFF]
+    p.load(50)
+    p.set(P_BPM, 0.7)
+    p.put(SONG_ID, 1.0)
+    wait_frames(mut p, 12)
+    let b = p.params
+    p.swap_sides()
+    assert p.side() == 0 && p.playing() == 33 && p.deep[smooth(2)] == 0.8
+    for i in 0..74 { assert p.params[i] == if of_song(i) { b[i] } else { a[i] } }
+    assert p.deep[SONG_ID] == 1.0
+    p.swap_sides()
+    for i in 0..74 { assert p.params[i] == b[i] }
+    // a change of sides can be undone like anything else
+    p.undo()
+    assert p.side() == 0 && p.playing() == 33
+    p.redo()
+    assert p.side() == 1 && p.playing() == 50
+    p.copy_side()
+    p.swap_sides()
+    assert p.playing() == 50
+}
+
+fn types(mut p: Panel) {
+    assert p.sounds_type(0) == 0 && p.sounds_type(97) == 0
+    p.open_advanced(ADVANCED)
+    p.page = G_SOUNDS
+    wait_frames(mut p, 2)
+    assert p.book.found == PRESET_COUNT
+    p.book.typing = 1
+    assert p.sounds_type(0) == 1 && p.book.query.n == 0
+    type_all(mut p, "Bass")
+    assert p.book.found > 5 && p.book.found < 200
+    for i in 0..p.book.found {
+        let l = label()
+        p.sound_label(p.book.hits[i.to_u64()], mut l)
+        assert holds(l, named("bass"), 0, 4) || p.kind_of(p.book.hits[i.to_u64()]) == 0
+    }
+    type_all(mut p, " zzz")
+    assert p.book.found == 0
+    // odd codes are swallowed, and rubbing out never runs past the start
+    p.sounds_type(-5)
+    p.sounds_type(100000)
+    for i in 0..40 { p.sounds_type(8) }
+    assert p.book.found == PRESET_COUNT && p.book.query.n == 0
+    for i in 0..60 { p.sounds_type(97) }
+    assert p.book.query.n == NAME_LENGTH
+    assert p.sounds_type(27) == 1 && p.sounds_type(0) == 0 && p.book.query.n == 0
+    // a name that ends with enter is kept
+    p.book.typing = 2
+    for i in 0..20 { p.sounds_type(8) }
+    type_all(mut p, "kitten")
+    p.sounds_type(13)
+    assert p.playing() == OWN_FIRST && same_name(p.book.names[0], named("kitten"))
+    p.book.only = 1
+    p.look_up()
+    assert p.book.found == 1
+    p.book.only = 2
+    p.look_up()
+    assert p.book.found == 0
+    p.like(8, true)
+    wait_frames(mut p, 1)
+    assert p.book.found == 1 && p.book.hits[0] == 8
+    p.book.typing = 1
+    p.blur()
+    assert p.sounds_type(0) == 0
+}
+
+fn numbers(mut p: Panel) {
+    p.put(smooth(5), 0.9)
+    p.set(P_CUTOFF, 0.11)
+    let n = save_as(mut p, "mine")
+    p.load(12)
+    wait_frames(mut p, 12)
+    let steps = p.past.count
+    // as a keyboard or automation does it
+    p.param(P_PRESET.to_i32(), choice_value(n, SOUND_SLOTS))
+    wait_frames(mut p, 1)
+    assert p.deep[smooth(5)] == 0.9 && p.params[P_CUTOFF] == 0.11 && p.past.count == steps
+    // an empty slot goes nowhere
+    p.param(P_PRESET.to_i32(), choice_value(n + 77, SOUND_SLOTS))
+    wait_frames(mut p, 1)
+    assert p.playing() == n && p.deep[smooth(5)] == 0.9
+    // the arrows go round through all of them
+    assert p.beside(n, 1) == 0 && p.beside(0, -1) == n && p.beside(PRESET_COUNT - 1, 1) == n && p.beside(n, -1) == PRESET_COUNT - 1
+    // a song that is opened with this number keeps what it says itself
+    let row = p.params
+    p.load(12)
+    wait_frames(mut p, 12)
+    for i in 0i32..74i32 { p.param(i, if i.to_u64() == P_CUTOFF { 0.66 } else { row[i.to_u64()] }) }
+    p.dive(smooth(5).to_i32(), 0.2)
+    wait_frames(mut p, 12)
+    assert p.playing() == n && p.params[P_CUTOFF] == 0.66 && p.deep[smooth(5)] == 0.2
+}
+
+fn fills(mut p: Panel) {
+    let (row, deep) = p.sound_now()
+    wait_frames(mut p, 1)
+    count_events(mut p, 0)
+    for i in 0i32..256i32 {
+        deep[smooth(7)] = i.to_f32() / 256.0
+        assert p.keep_sound(named("Glass Piano"), row, deep) == OWN_FIRST + i
+    }
+    deep[smooth(7)] = 1.0
+    assert p.keep_sound(named("late"), row, deep) == -1
+    assert p.kind_of(OWN_FIRST) == 3
+    wait_frames(mut p, 5)
+    assert count_events(mut p, EV_BOOK) == 1
+    assert p.playing() == 0 && !p.can_undo()
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(F_BOOK, mut none).to_u64())
+    p.sounds_file(F_BOOK, mut file)
+    p.drop_sound(OWN_FIRST + 9)
+    assert p.keep_sound(named("late"), row, deep) == OWN_FIRST + 9
+    assert p.restore_book(file) == 256 && p.book.deeps[9][smooth(7)] == 9.0 / 256.0
+}
+
+test "a keyboard reaches your own sounds in the ninth and tenth bank" {
+    let m = plug()
+    m.three(0xb0, 0, 8)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(5, 0.0)
+    // only the number goes out, as the panel has the rest
+    assert m.says(M_LOAD, P_PRESET.to_i32(), choice_value(OWN_FIRST + 5, SOUND_SLOTS))
+    m.empty()
+    m.step(1)
+    assert m.values[P_PRESET] == choice_value(OWN_FIRST + 6, SOUND_SLOTS)
+    m.three(0xb0, 0, 9)
+    m.byte(0xc0, 0.0)
+    m.byte(127, 0.0)
+    assert m.values[P_PRESET] == 1.0
+    m.step(1)
+    assert m.values[P_PRESET] == 0.0
+    m.load(OWN_FIRST)
+    m.step(-1)
+    assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+    m.empty()
+    m.three(0xb0, 0, 10)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(1, 0.0)
+    assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+}
+
+/// A bank as an old keyboard sends it: 32 voices of 128 bytes.
+fn old_bank() -> Vec<u8> {
+    let b = Vec.zeroed_u8(4104)
+    let head: [u8; 6] = [0xf0u8, 0x43u8, 0u8, 9u8, 0x20u8, 0u8]
+    for i in 0..6 { b[i] = head[i] }
+    let sum = 0u64
+    for v in 0..32 {
+        let at = 6 + v * 128
+        for i in 0..118 { b[at + i] = ((v * 7 + i * 3) % 32).to_u8() }
+        for i in 0..10 { b[at + 118 + i] = 32u8 }
+        b[at + 118] = 86u8
+        b[at + 119] = (48 + v / 10).to_u8()
+        b[at + 120] = (48 + v % 10).to_u8()
+    }
+    for i in 6..4102 { sum += b[i].to_u64() }
+    b[4102] = ((128 - sum % 128) % 128).to_u8()
+    b[4103] = 0xf7u8
+    b
+}
+
+fn bank_comes(mut p: Panel) {
+    p.load(20)
+    wait_frames(mut p, 20)
+    count_events(mut p, 0)
+    let bank = old_bank()
+    assert p.take_file(bank) == 32
+    wait_frames(mut p, 20)
+    assert count_events(mut p, EV_BOOK) == 1
+    for k in 0i32..32i32 {
+        assert p.has_sound(OWN_FIRST + k) && p.book.deeps[k.to_u64()][D_FM] == 1.0
+        let l = named("v")
+        if k < 10 { l.number(0) }
+        l.number(k)
+        assert same_name(p.book.names[k.to_u64()], l)
+    }
+    assert !p.has_sound(OWN_FIRST + 32)
+    // the same bank again brings nothing new
+    p.take_file(bank)
+    assert !p.has_sound(OWN_FIRST + 32)
+    // shape an operator, and go back to how the bank had it
+    p.load(OWN_FIRST + 7)
+    let id = op_at(2, 3)
+    p.put(id, if p.deep[id] > 0.5 { 0.0 } else { 1.0 })
+    assert p.deep[id] != p.book.deeps[7][id] && p.fm_home(id) == p.book.deeps[7][id]
+    p.leave_voice()
+    for i in 0..D_PATTERN { assert p.deep[i] == p.book.deeps[7][i] }
+    assert p.playing() == OWN_FIRST + 7 && !p.differs_from_book()
+    // and through the book's own file
+    let none: [u8; 0] = []
+    let file = Vec.zeroed_u8(p.sounds_file(F_BOOK, mut none).to_u64())
+    p.sounds_file(F_BOOK, mut file)
+    let last = p.book.deeps[31]
+    assert p.restore_book(file) == 32
+    for i in 0..D_PATTERN { assert p.book.deeps[31][i] == last[i] }
+}
+
+fn Panel.differs_from_book(p: Panel) -> bool {
+    let (row, deep) = p.sound_now()
+    !p.same_sound((p.playing() - OWN_FIRST).to_u64(), row, deep)
+}
+
+fn every_page(mut p: Panel) {
+    for id in 0..DEEP {
+        let was = p.deep[id]
+        p.put(id, if was > 0.5 { 0.0 } else { 1.0 })
+        let now = p.deep[id]
+        if now == was { continue }
+        wait_frames(mut p, 10)
+        assert p.can_undo()
+        p.undo()
+        assert p.deep[id] == was
+        p.redo()
+        assert p.deep[id] == now
+        p.undo()
+    }
+}
+
+/// Whether every deep value of the sound is at rest.
+fn at_rest(p: Panel) -> bool {
+    for i in 0..D_PATTERN { if p.deep[i] != deep_rest(i) { return false } }
+    true
+}
+
+fn stir(mut p: Panel) { for i in 0..D_PATTERN { p.put(i, if deep_rest(i) > 0.5 { 0.0 } else { 1.0 }) } }
+
+fn answers_all(mut p: Panel) {
+    stir(mut p)
+    let n = save_as(mut p, "wild")
+    let wild = p.deep
+    p.load(9)
+    assert at_rest(p)
+    p.load(n)
+    for i in 0..D_PATTERN { assert p.deep[i] == wild[i] }
+    // the host moves the number alone
+    p.param(P_PRESET.to_i32(), choice_value(30, SOUND_SLOTS))
+    wait_frames(mut p, 1)
+    assert at_rest(p)
+    p.key(2, 1)
+    p.load(n)
+    p.key(2, 1)
+    assert p.playing() == 0 && at_rest(p)
+}
+
+test "a program change puts the deep values of the sound to rest" {
+    let m = plug()
+    m.byte(0xc0, 0.0)
+    m.byte(5, 0.0)
+    let seen: [bool; 640] = [false; 640]
+    loop {
+        let e = m.poll()
+        if e.kind == 0 { break }
+        if e.kind != M_DEEP { continue }
+        assert e.value == deep_rest(e.id.to_u64())
+        seen[e.id.to_u64()] = true
+    }
+    // those of the song stay as they are
+    for i in 0..DEEP { assert seen[i] == (i < D_PATTERN) }
+}

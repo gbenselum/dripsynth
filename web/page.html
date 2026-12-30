@@ -41,7 +41,7 @@ const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.s
 // the kinds of files, to match core/files.blood, and more bytes than any file of sounds has
 const F_BOOK = 2, BIGGEST = 4 << 20;
 // a setting and the answers of the MIDI side, to match core/midi.blood
-const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11;
+const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14;
 // the table and the ink of each skin, to match core/skins.blood
 const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
 
@@ -103,7 +103,12 @@ const start = async () => {
   const restoreBook = () => {
     try {
       const text = localStorage.getItem(BOOK);
-      if (text) takeBytes(Uint8Array.from(atob(text), c => c.charCodeAt(0)));
+      if (!text) return;
+      const data = Uint8Array.from(atob(text), c => c.charCodeAt(0)), at = block(data.length);
+      new Uint8Array(w.memory.buffer, at, data.length).set(data);
+      // one that can't be read is put aside, not written over
+      if (w.drip_panel_restore(panel, at, data.length) < 0) localStorage.setItem(BOOK + '.old', text);
+      w.blood_free(at, data.length, 16);
     } catch {}
     while (w.drip_panel_poll(panel, out, 2) !== 0); // nothing changed that needs telling
   };
@@ -435,6 +440,10 @@ const start = async () => {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
       if (kind === M_SET) { rule(id, value); continue; }
       if (kind === M_PARAM || kind === M_LOAD) { values[id] = value; w.drip_panel_param(panel, id, value); save(); }
+      if (kind === M_DEEP) {
+        if (deep[id] !== value) { deep[id] = value; w.drip_panel_deep(panel, id, value); post(T_DEEP, id, value); save(); }
+        continue;
+      }
       post(T_MIDI, kind, id, value);
     }
     flush();

@@ -163,7 +163,12 @@ pub fn Panel.param(mut p: Panel, id: i32, value: f32) {
     if id < 0 || id >= 74 || !std.f32.is_finite(value) { return }
     let i = id.to_u64()
     let v = std.f32.clamp(value, 0.0, 1.0)
-    if v != p.params[i] && (i == P_PRESET || i >= P_TONE) { p.stale = 1 }
+    if i == P_MASTER { p.past.whole |= 1 }
+    if i == P_PLAY { p.past.whole |= 2 }
+    if v == p.params[i] { return }
+    if i == P_PRESET && p.book.asked == 0 { p.book.asked = p.playing() + 1 }
+    if i == P_PRESET || i >= P_TONE { p.stale = 1 }
+    p.follow(i, v)
     p.params[i] = v
 }
 
@@ -185,6 +190,7 @@ fn Panel.set(mut p: Panel, id: u64, value: f32) {
     p.focus = id.to_i32()
     p.focus_at = p.time
     if v == p.params[id] { return }
+    p.touch(id)
     p.params[id] = v
     if id == P_PRESET || id >= P_TONE { p.stale = 1 }
     p.send(EV_PARAM, id.to_i32(), v)
@@ -200,11 +206,19 @@ fn Panel.cycle(mut p: Panel, id: u64, by: i32) {
 /// Loads a sound. The volume and the play button stay as they are, and so does your tune, unless
 /// the sound is one of the first sixteen, which each bring their own.
 pub fn Panel.load(mut p: Panel, index: i32) {
-    let n = (index % PRESET_COUNT + PRESET_COUNT) % PRESET_COUNT
+    let own = index >= OWN_FIRST && index < SOUND_SLOTS
+    if own && !p.has_sound(index) { return }
     let row: [f32; 74] = [0.0; 74]
-    sound_row(n, p.params, mut row)
+    if own {
+        let k = (index - OWN_FIRST).to_u64()
+        for i in 0..74 { row[i] = if of_song(i) { p.params[i] } else { p.book.rows[k][i] } }
+        row[P_PRESET] = choice_value(index, SOUND_SLOTS)
+        for i in 0..D_PATTERN { p.put(i, p.book.deeps[k][i]) }
+    } else {
+        sound_row(index, p.params, mut row)
+        p.calm()
+    }
     for i in 0..74 { p.set(i, row[i]) }
-    p.calm()
     if p.open == 1 { p.find() }
     p.focus = -1
     p.focus_at = -10.0
@@ -213,7 +227,11 @@ pub fn Panel.load(mut p: Panel, index: i32) {
 }
 
 /// The name of a sound of the library, or of one of your own.
-fn Panel.sound_label(p: Panel, n: i32, mut l: Label) { sound_name(n, mut l) }
+fn Panel.sound_label(p: Panel, n: i32, mut l: Label) {
+    if n < OWN_FIRST { return sound_name(n, mut l) }
+    // one that was deleted may still play
+    if p.has_sound(n) { l = p.book.names[(n - OWN_FIRST).to_u64()] } else { l.add("my sound") }
+}
 
 /// Picks a glass voice, with the settings it was made for.
 fn Panel.pick(mut p: Panel, index: i32) {
@@ -312,7 +330,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             if double {
                 // back to how the sound had it
                 let row: [f32; 74] = [0.0; 74]
-                preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
+                p.sound_rest(mut row)
                 p.set(w.param, row[w.param])
                 p.from_value = row[w.param]
             }
@@ -344,7 +362,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
         }
         .Preset => {
             let now = choice(p.params[P_PRESET], SOUND_SLOTS)
-            p.load(now + w.index)
+            p.load(p.beside(now, w.index))
         }
         .Poke => {
             p.poked_at = p.time
@@ -443,8 +461,8 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
     if down == 1 {
         let now = choice(p.params[P_PRESET], SOUND_SLOTS)
         let oct = choice(p.params[P_OCT], 5)
-        if code == 1 { p.load(now - 1) }
-        if code == 2 { p.load(now + 1) }
+        if code == 1 { p.load(p.beside(now, -1)) }
+        if code == 2 { p.load(p.beside(now, 1)) }
         if code == 32 { p.cycle(P_PLAY, 1) }
         if code == 122 { p.set(P_OCT, choice_value(std.num.max(oct - 1, 0), 5)) }
         if code == 120 { p.set(P_OCT, choice_value(std.num.min(oct + 1, 4), 5)) }
@@ -455,6 +473,7 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
 /// Lets go of everything, for when the window loses the keyboard.
 pub fn Panel.blur(mut p: Panel) {
     p.let_go()
+    p.stop_typing()
     if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
     p.release_key()
@@ -563,7 +582,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         tag.draw(mut fb, c, VIEW_X, 95.0, 7.4, 1.9, z.hot, a)
         let name = label()
         p.sound_label(n, mut name)
-        let x = VIEW_X + if n < 99 { 30.0 } else { 38.0 }
+        let x = VIEW_X + if n < 99 { 30.0 } else if n < 999 { 38.0 } else { 46.0 }
         // a long name is a little smaller, so that it stops before the arrows
         let size = std.f32.min(13.0, 13.0 * (520.0 - 34.0 - x) / std.f32.max(name.width(13.0), 1.0))
         name.draw(mut fb, c, x, 97.0, size, 0.6 + size * 0.19, col, a)

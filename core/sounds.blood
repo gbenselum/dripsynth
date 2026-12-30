@@ -4,59 +4,1113 @@ namespace drip
 /// Your sounds take the slots of the library that the factory leaves free.
 pub const OWN_FIRST: i32 = 768
 pub const OWN_COUNT: i32 = 256
+const NAME_LENGTH: u64 = 20
 
+/// Everything you kept. A panel starts out as zeros, so 0 always means nothing here.
 @repr(C)
-pub struct Book { count: i32 }
+pub struct Book {
+    names: [Label; 256],
+    /// The family of each sound, counting from 1. 0 is an empty slot.
+    kinds: [i32; 256],
+    rows: [[f32; 74]; 256],
+    deeps: [[f32; 384]; 256],
+    /// A bit for each slot of the library.
+    liked: [u32; 32],
+    /// Whether the host still has to hear that the book changed, and how many sounds came in.
+    told: i32,
+    came: i32,
+    /// The slot that was left when the host chose another, plus one.
+    asked: i32,
+    // the list
+    query: Label,
+    only: i32,
+    hits: [i32; 1024],
+    found: i32,
+    sought: i32,
+    first: i32,
+    over: i32,
+    // the finger on it
+    wait: i32,
+    wait_at: f32,
+    from_x: f32,
+    from_first: i32,
+    slid: i32,
+    // the name you type, and the slot it was made for, plus one
+    name: Label,
+    kind: i32,
+    name_of: i32,
+    /// Which box has the keys: 1 for the search, 2 for the name.
+    typing: i32,
+    caret: i32,
+    /// When a press on delete stops counting.
+    sure_until: f32,
+    note: i32,
+    note_n: i32,
+    note_until: f32,
+}
 
-@repr(C)
-pub struct Past { count: i32 }
+// ---- the book
+
+fn Panel.has_sound(p: Panel, n: i32) -> bool { n >= OWN_FIRST && n < SOUND_SLOTS && p.book.kinds[(n - OWN_FIRST).to_u64()] > 0 }
+
+fn Panel.playing(p: Panel) -> i32 { choice(p.params[P_PRESET], SOUND_SLOTS) }
+
+/// The number of the family of any sound, or -1.
+fn Panel.kind_of(p: Panel, n: i32) -> i32 { if n >= OWN_FIRST { p.book.kinds[(n - OWN_FIRST).to_u64()] - 1 } else { sound_family(n) } }
+
+/// Where a sound has its knobs, and where it has a deep value.
+fn Panel.sound_rest(p: Panel, mut row: [f32; 74]) {
+    let n = p.playing()
+    if p.has_sound(n) { row = p.book.rows[(n - OWN_FIRST).to_u64()] } else { let _ = preset(n, mut row) }
+}
+
+fn Panel.deep_home(p: Panel, id: u64) -> f32 {
+    let n = p.playing()
+    if id < D_PATTERN && p.has_sound(n) { p.book.deeps[(n - OWN_FIRST).to_u64()][id] } else { deep_rest(id) }
+}
+
+/// What belongs to your song rather than to a sound.
+fn of_song(id: u64) -> bool { id == P_MASTER || id == P_PLAY || id == P_BPM || id == P_SWING || (id >= P_STEP0 && id < P_TONE) }
+
+/// The sound before or after another one: first the factory's, then yours, then round again.
+fn Panel.beside(p: Panel, n: i32, by: i32) -> i32 {
+    let at = n
+    for k in 0..SOUND_SLOTS {
+        at = (at + by + SOUND_SLOTS) % SOUND_SLOTS
+        if at < PRESET_COUNT || p.has_sound(at) { return at }
+    }
+    0
+}
+
+/// The host chose a sound by its number alone, as a keyboard does. The rest of one of yours is
+/// only written in the book, so it comes from here.
+fn Panel.answer(mut p: Panel, was: i32) {
+    let n = p.playing()
+    if n == was { return }
+    p.flush()
+    if n < OWN_FIRST { p.calm() } else if p.has_sound(n) { p.load(n) } else if (n - was).abs() == 1 { p.load(p.beside(was, n - was)) } else { p.set(P_PRESET, choice_value(was, SOUND_SLOTS)) }
+    p.settle()
+}
+
+fn Panel.likes(p: Panel, n: i32) -> bool { p.book.liked[(n / 32).to_u64()] >> (n % 32).to_u32() & 1u32 == 1u32 }
+
+fn Panel.like(mut p: Panel, n: i32, on: bool) {
+    let bit = 1u32 << (n % 32).to_u32()
+    let i = (n / 32).to_u64()
+    if on { p.book.liked[i] |= bit } else { p.book.liked[i] &= ~bit }
+    p.changed()
+}
+
+/// The book is different now. However much changes at once, the host hears of it once.
+fn Panel.changed(mut p: Panel) {
+    p.book.told = 1
+    p.book.sought = 0
+    p.stale = 1
+}
+
+const LETTERS: str = "abcdefghijklmnopqrstuvwxyz0123456789 .,:;'-+/%#<>=!"
+
+/// The letter drip can draw for a code, or 0.
+fn letter(code: i32) -> u8 {
+    let c = if code >= 65 && code <= 90 { code + 32 } else { code }
+    for i in 0..LETTERS.len() { if LETTERS.byte(i).to_i32() == c { return LETTERS.byte(i) } }
+    0u8
+}
+
+/// A name with only letters drip has, and no space around it.
+fn neat(name: [u8]) -> Label {
+    let l = label()
+    let end = 0u64
+    for i in 0..name.len() {
+        let b = letter(name[i].to_i32())
+        if b == 0u8 { b = 32u8 }
+        if l.n == NAME_LENGTH || (l.n == 0 && b == 32u8) { continue }
+        l.b[l.n] = b
+        l.n += 1
+        if b != 32u8 { end = l.n }
+    }
+    l.n = end
+    if end == 0 { l.add("my sound") }
+    l
+}
+
+/// Whether some letters of one label stand anywhere in another.
+fn holds(l: Label, find: Label, from: u64, to: u64) -> bool {
+    let size = to - from
+    if size > l.n { return false }
+    for i in 0..l.n - size + 1 {
+        let same = true
+        for k in 0..size { if l.b[i + k] != find.b[from + k] { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+/// Words that tell what a sound is, for those that come without a family.
+const TELLS: [str; 12] = ["piano", "clav", "harp", "guitar", "marimba", "vibe", "tub", "gong", "choir", "voice", "flute", "timp"]
+const TELLS_KIND: [i32; 12] = [3, 3, 4, 4, 4, 7, 7, 7, 2, 2, 1, 11]
+
+fn guess_kind(name: Label) -> i32 {
+    for f in 0..12 {
+        let w = words(FAMILIES[f])
+        if holds(name, w, 0, w.n) { return f.to_i32() }
+    }
+    for i in 0..12 {
+        let w = words(TELLS[i])
+        if holds(name, w, 0, w.n) { return TELLS_KIND[i] }
+    }
+    3
+}
+
+/// The knobs of a sound, without what is only true for the moment.
+fn tidy(row: [f32; 74]) -> [f32; 74] {
+    let r: [f32; 74] = [0.0; 74]
+    preset(OWN_FIRST, mut r)
+    for i in 0..74 {
+        if i == P_PRESET || i == P_PLAY || i == P_MASTER || !std.f32.is_finite(row[i]) { continue }
+        let n = param_choices(i)
+        let v = std.f32.clamp(row[i], 0.0, 1.0)
+        r[i] = if n > 0 { choice_value(choice(v, n), n) } else { v }
+    }
+    r
+}
+
+/// A deep value that a sound can have.
+fn tidy_deep(id: u64, v: f32) -> f32 {
+    if !std.f32.is_finite(v) { return deep_rest(id) }
+    let n = deep_choices(id)
+    if n > 1 { choice_value(choice(std.f32.clamp(v, 0.0, 1.0), n), n) } else { std.f32.clamp(v, 0.0, 1.0) }
+}
+
+fn Panel.same_sound(p: Panel, k: u64, row: [f32; 74], deep: [f32; 384]) -> bool {
+    for i in 0..74 { if !of_song(i) && i != P_PRESET && (p.book.rows[k][i] - row[i]).abs() > 0.0001 { return false } }
+    for i in 0..D_PATTERN { if (p.book.deeps[k][i] - deep[i]).abs() > 0.0001 { return false } }
+    true
+}
+
+fn same_name(a: Label, b: Label) -> bool { a.n == b.n && holds(a, b, 0, b.n) }
+
+fn Panel.write_sound(mut p: Panel, k: u64, name: Label, kind: i32, row: [f32; 74], deep: [f32; 384]) {
+    p.book.names[k] = name
+    p.book.kinds[k] = std.num.clamp(kind, 0, 11) + 1
+    p.book.rows[k] = row
+    p.book.deeps[k] = deep
+}
+
+/// Keeps a sound in a free slot, or finds the one that is just like it.
+fn Panel.add_sound(mut p: Panel, name: Label, kind: i32, row: [f32; 74], deep: [f32; 384]) -> i32 {
+    let last = 0u64
+    for k in 0..256 {
+        if p.book.kinds[k] == 0 { continue }
+        if same_name(p.book.names[k], name) && p.same_sound(k, row, deep) { return OWN_FIRST + k.to_i32() }
+        last = k + 1
+    }
+    // a slot that was emptied comes last, as an old song may still point at it
+    for i in 0..256 {
+        let k = (last + i) % 256
+        if p.book.kinds[k] > 0 { continue }
+        p.write_sound(k, name, kind, row, deep)
+        p.changed()
+        return OWN_FIRST + k.to_i32()
+    }
+    -1
+}
 
 /// Keeps a sound as one of yours. Returns its slot from `OWN_FIRST`, or -1 when all are taken.
-fn Panel.keep_sound(mut p: Panel, name: Label, row: [f32; 74], deep: [f32; 384]) -> i32 { -1 }
+fn Panel.keep_sound(mut p: Panel, name: Label, row: [f32; 74], deep: [f32; 384]) -> i32 {
+    let tidied = neat(name.b[0..name.n])
+    let clean: [f32; 384] = [0.0; 384]
+    for i in 0..D_PATTERN { clean[i] = tidy_deep(i, deep[i]) }
+    let n = p.add_sound(tidied, guess_kind(tidied), tidy(row), clean)
+    if n < 0 { p.say(N_FULL, 0) } else { p.book.came += 1 }
+    n
+}
 
-/// Reads a file of sounds. Returns how many it found.
-fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 { 0 }
+fn Panel.sound_now(p: Panel) -> ([f32; 74], [f32; 384]) {
+    let deep: [f32; 384] = [0.0; 384]
+    for i in 0..D_PATTERN { deep[i] = p.deep[i] }
+    (tidy(p.params), deep)
+}
+
+/// Points at a slot without moving anything else, and without a step to go back to.
+fn Panel.point_at(mut p: Panel, n: i32) {
+    p.flush()
+    p.set(P_PRESET, choice_value(n, SOUND_SLOTS))
+    p.focus = -1
+    p.settle()
+}
+
+fn Panel.save_new(mut p: Panel) {
+    let (row, deep) = p.sound_now()
+    let name = neat(p.book.name.b[0..p.book.name.n])
+    p.book.told = 0
+    let n = p.add_sound(name, p.book.kind, row, deep)
+    if n < 0 { return p.say(N_FULL, 0) }
+    p.say(if p.book.told == 1 { N_KEPT } else { N_THERE }, 0)
+    p.book.told = 1
+    p.point_at(n)
+    p.book.name_of = 0
+    p.happy_at = p.time + 1.1
+}
+
+/// Writes the name and the family over those of a sound of yours.
+fn Panel.rename(mut p: Panel) {
+    let k = (p.playing() - OWN_FIRST).to_u64()
+    p.book.names[k] = neat(p.book.name.b[0..p.book.name.n])
+    p.book.kinds[k] = p.book.kind + 1
+    p.book.name_of = 0
+    p.changed()
+}
+
+fn Panel.update_sound(mut p: Panel) {
+    let k = (p.playing() - OWN_FIRST).to_u64()
+    let (row, deep) = p.sound_now()
+    p.rename()
+    p.book.rows[k] = row
+    p.book.deeps[k] = deep
+    p.say(N_UPDATED, 0)
+}
+
+/// Forgets a sound of yours. What you hear stays as it is.
+fn Panel.drop_sound(mut p: Panel, n: i32) {
+    p.book.kinds[(n - OWN_FIRST).to_u64()] = 0
+    p.like(n, false)
+    p.book.name_of = 0
+    p.say(N_GONE, 0)
+}
+
+/// Whether the sound that plays is not as it is in the book, or its name isn't.
+fn Panel.differs(p: Panel) -> bool {
+    let k = (p.playing() - OWN_FIRST).to_u64()
+    let (row, deep) = p.sound_now()
+    p.book.kind != p.book.kinds[k] - 1 || !same_name(p.book.name, p.book.names[k]) || !p.same_sound(k, row, deep)
+}
+
+// ---- files
+//
+// A file starts with "drip", its version and its kind. Then come fields: a tag, the length in four
+// bytes, and that many bytes. A sound is a field with fields inside. Who meets a tag they don't
+// know steps over it, so files can grow without anyone having to throw old ones away.
+
+const FILE_VERSION: u8 = 1u8
+const FILE_LIMIT: u64 = 4000000
+// what is in a file
+const A_SOUND: i32 = 1
+const A_LIKED: i32 = 2
+// what is in a sound
+const A_NAME: i32 = 1
+const A_KIND: i32 = 2
+const A_KNOBS: i32 = 3
+const A_DEEP: i32 = 4
+const A_SLOT: i32 = 5
+const A_FAVOURITE: i32 = 6
+
+/// Writes as long as there is room, and counts in any case.
+fn ink(mut out: [u8], mut at: u64, b: u32) {
+    if at < out.len() { out[at] = (b & 255u32).to_u8() }
+    at += 1
+}
+
+fn ink2(mut out: [u8], mut at: u64, v: u32) {
+    ink(mut out, mut at, v)
+    ink(mut out, mut at, v >> 8u32)
+}
+
+fn ink4(mut out: [u8], mut at: u64, v: u32) {
+    ink2(mut out, mut at, v)
+    ink2(mut out, mut at, v >> 16u32)
+}
+
+fn ink_field(mut out: [u8], mut at: u64, tag: i32, size: u64) {
+    ink(mut out, mut at, tag.to_u32())
+    ink4(mut out, mut at, size.to_u32())
+}
+
+fn ink_sound(mut out: [u8], mut at: u64, name: Label, kind: i32, slot: i32, liked: bool, row: [f32; 74], deep: [f32; 384]) {
+    let moved = 0u64
+    for i in 0..D_PATTERN { if deep[i] != deep_rest(i) { moved += 1 } }
+    ink_field(mut out, mut at, A_SOUND, 5 + name.n + 6 + 5 + 296 + 5 + moved * 6 + 7 + (if liked { 5u64 } else { 0u64 }))
+    ink_field(mut out, mut at, A_NAME, name.n)
+    for i in 0..name.n { ink(mut out, mut at, name.b[i].to_u32()) }
+    ink_field(mut out, mut at, A_KIND, 1)
+    ink(mut out, mut at, kind.to_u32())
+    ink_field(mut out, mut at, A_KNOBS, 296)
+    for i in 0..74 { ink4(mut out, mut at, row[i].to_bits()) }
+    ink_field(mut out, mut at, A_DEEP, moved * 6)
+    for i in 0..D_PATTERN {
+        if deep[i] == deep_rest(i) { continue }
+        ink2(mut out, mut at, i.to_u32())
+        ink4(mut out, mut at, deep[i].to_bits())
+    }
+    ink_field(mut out, mut at, A_SLOT, 2)
+    ink2(mut out, mut at, slot.to_u32())
+    if liked { ink_field(mut out, mut at, A_FAVOURITE, 0) }
+}
+
+fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
+    let at = 0u64
+    let magic = "drip"
+    for i in 0..4 { ink(mut out, mut at, magic.byte(i).to_u32()) }
+    ink(mut out, mut at, FILE_VERSION.to_u32())
+    ink(mut out, mut at, kind.to_u32())
+    if kind == F_SOUND {
+        let name = label()
+        p.sound_label(p.playing(), mut name)
+        let (row, deep) = p.sound_now()
+        ink_sound(mut out, mut at, name, std.num.max(p.kind_of(p.playing()), 0), 0, false, row, deep)
+        return at
+    }
+    for k in 0..256 {
+        if p.book.kinds[k] == 0 { continue }
+        let n = OWN_FIRST + k.to_i32()
+        ink_sound(mut out, mut at, p.book.names[k], p.book.kinds[k] - 1, n, p.likes(n), p.book.rows[k], p.book.deeps[k])
+    }
+    let count = 0u64
+    for n in 0..PRESET_COUNT { if p.likes(n) { count += 1 } }
+    ink_field(mut out, mut at, A_LIKED, count * 2)
+    for n in 0..PRESET_COUNT { if p.likes(n) { ink2(mut out, mut at, n.to_u32()) } }
+    at
+}
 
 /// Writes a file: the sound that plays (`F_SOUND`), or all of yours (`F_BOOK`). Returns its
 /// length, and writes nothing where it doesn't fit.
-fn Panel.sounds_file(p: Panel, kind: i32, mut out: [u8]) -> u32 { 0u32 }
+fn Panel.sounds_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
+    let scrap: [u8; 1] = [0u8; 1]
+    let size = p.ink_file(kind, mut scrap)
+    if size <= out.len() { p.ink_file(kind, mut out) }
+    size.to_u32()
+}
 
-/// A letter was typed while the search or a name has the keys. Returns 1 when it was used.
-fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 { 0 }
+fn read2(b: [u8], at: u64) -> u32 { b[at].to_u32() | b[at + 1].to_u32() << 8u32 }
+
+fn read4(b: [u8], at: u64) -> u32 { read2(b, at) | read2(b, at + 2) << 16u32 }
+
+/// The tag of the field at a place, and where its bytes start and end. The tag is -1 when the
+/// field runs past the end.
+fn read_field(b: [u8], at: u64) -> (i32, u64, u64) {
+    if at + 5 > b.len() { return (-1, 0, 0) }
+    let end = at + 5 + read4(b, at + 1).to_u64()
+    if end > b.len() { return (-1, 0, 0) }
+    (b[at].to_i32(), at + 5, end)
+}
+
+struct Found { ok: bool, name: Label, kind: i32, slot: i32, liked: bool, row: [f32; 74], deep: [f32; 384] }
+
+fn read_sound(b: [u8]) -> Found {
+    let row: [f32; 74] = [0.0; 74]
+    preset(OWN_FIRST, mut row)
+    let f = Found { ok: false, name: label(), kind: -1, slot: -1, liked: false, row: row, deep: [0.0; 384] }
+    for i in 0..D_PATTERN { f.deep[i] = deep_rest(i) }
+    let knobs = false
+    let at = 0u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return f }
+        at = to
+        let size = to - from
+        if tag == A_NAME { f.name = neat(b[from..to]) }
+        if tag == A_KIND && size > 0 { f.kind = std.num.min(b[from].to_i32(), 11) }
+        if tag == A_SLOT && size > 1 { f.slot = read2(b, from).to_i32() }
+        if tag == A_FAVOURITE { f.liked = true }
+        if tag == A_KNOBS {
+            if size % 4 != 0 || size == 0 { return f }
+            knobs = true
+            for i in 0..std.num.min(size / 4, 74) {
+                let v = std.f32.from_bits(read4(b, from + i * 4))
+                if !std.f32.is_finite(v) { return f }
+                f.row[i] = v
+            }
+        }
+        if tag == A_DEEP {
+            if size % 6 != 0 { return f }
+            for i in 0..size / 6 {
+                let id = read2(b, from + i * 6).to_u64()
+                let v = std.f32.from_bits(read4(b, from + i * 6 + 2))
+                if !std.f32.is_finite(v) { return f }
+                if id < D_PATTERN { f.deep[id] = tidy_deep(id, v) }
+            }
+        }
+    }
+    f.row = tidy(f.row)
+    f.ok = knobs && f.name.n > 0
+    if f.kind < 0 { f.kind = guess_kind(f.name) }
+    f
+}
+
+/// Whether a file is whole, from its first byte to its last. A broken one is not taken at all.
+fn whole_file(b: [u8]) -> bool {
+    if b.len() < 6 || b.len() > FILE_LIMIT { return false }
+    let magic = "drip"
+    for i in 0..4 { if b[i] != magic.byte(i) { return false } }
+    if b[4] == 0u8 || (b[5].to_i32() != F_SOUND && b[5].to_i32() != F_BOOK) { return false }
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 || (tag == A_LIKED && (to - from) % 2 != 0) { return false }
+        if tag == A_SOUND && !read_sound(b[from..to]).ok { return false }
+        at = to
+    }
+    true
+}
+
+/// Reads the sounds of a file that is whole. `home` puts each back into its old slot. Returns how
+/// many there were, and where the last one went, or -1 when some had no room.
+fn Panel.read_sounds(mut p: Panel, b: [u8], home: bool) -> (i32, i32) {
+    let count = 0i32
+    let last = -1i32
+    let full = false
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        at = to
+        if tag == A_LIKED {
+            for i in 0..(to - from) / 2 {
+                let n = read2(b, from + i * 2).to_i32()
+                if n < PRESET_COUNT { p.like(n, true) }
+            }
+        }
+        if tag != A_SOUND { continue }
+        let f = read_sound(b[from..to])
+        count += 1
+        if home && f.slot >= OWN_FIRST && f.slot < SOUND_SLOTS && !p.has_sound(f.slot) {
+            last = f.slot
+            p.write_sound((last - OWN_FIRST).to_u64(), f.name, f.kind, f.row, f.deep)
+        } else {
+            last = p.add_sound(f.name, f.kind, f.row, f.deep)
+        }
+        if last < 0 { full = true } else if f.liked { p.like(last, true) }
+    }
+    (count, if full { -1 } else { last })
+}
+
+/// Takes in a file of sounds next to those you have, and plays it when it is a single one.
+/// Returns how many it found.
+fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 {
+    if !whole_file(bytes) {
+        p.say(N_STRANGE, 0)
+        return 0
+    }
+    let (count, last) = p.read_sounds(bytes, false)
+    if last < 0 && count > 0 { p.say(N_FULL, 0) } else { p.say(N_CAME, count) }
+    if count == 1 && last >= 0 && bytes[5].to_i32() == F_SOUND { p.load(last) }
+    count
+}
+
+/// Puts back the book the host kept, in place of the one that is here. Nothing plays, and the host
+/// hears nothing of it. Returns how many sounds it has, or -1 when the file is broken, and then
+/// nothing has changed.
+pub fn Panel.restore_book(mut p: Panel, bytes: [u8]) -> i32 {
+    if !whole_file(bytes) || bytes[5].to_i32() != F_BOOK { return -1 }
+    for k in 0..256 { p.book.kinds[k] = 0 }
+    for i in 0..32 { p.book.liked[i] = 0u32 }
+    let (count, last) = p.read_sounds(bytes, true)
+    p.changed()
+    p.book.told = 0
+    p.book.name_of = 0
+    count
+}
+
+// ---- letters
+
+/// A letter was typed while the search or a name has the keys. Returns 1 when it was used. 0 only
+/// asks whether a box waits for letters.
+fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 {
+    let box = p.book.typing
+    if box == 0 { return 0 }
+    if code == 0 { return 1 }
+    p.stale = 1
+    if code == 27 {
+        if box == 1 {
+            p.book.query = label()
+            p.look_up()
+        } else { p.book.name_of = 0 }
+        p.stop_typing()
+        return 1
+    }
+    if code == 13 {
+        p.stop_typing()
+        if box == 1 {
+            if p.book.found > 0 { p.hear(p.book.hits[0]) }
+            p.hush_at = p.time + 0.45
+        } else if p.has_sound(p.playing()) {
+            p.rename()
+            p.say(N_RENAMED, 0)
+        } else { p.save_new() }
+        return 1
+    }
+    let l = if box == 1 { p.book.query } else { p.book.name }
+    if code == 8 {
+        if l.n > 0 { l.n -= 1 }
+    } else {
+        let b = letter(code)
+        if b == 0u8 || l.n >= NAME_LENGTH { return 1 }
+        l.b[l.n] = b
+        l.n += 1
+    }
+    if box == 1 {
+        p.book.query = l
+        p.look_up()
+    } else { p.book.name = l }
+    1
+}
+
+fn Panel.stop_typing(mut p: Panel) {
+    if p.book.typing == 0 { return }
+    p.book.typing = 0
+    p.stale = 1
+}
+
+// ---- the list
+
+const LIST_ROWS: i32 = 14
+const LIST_COLUMNS: i32 = 4
+const LX: f32 = 424.0
+const LY: f32 = 102.0
+const LW: f32 = 178.0
+const LH: f32 = 24.4
+
+/// Whether a sound has every word of the search in its name or its family.
+fn Panel.wanted(p: Panel, n: i32) -> bool {
+    if p.book.only == 1 && n < OWN_FIRST { return false }
+    if p.book.only == 2 && !p.likes(n) { return false }
+    let q = p.book.query
+    if q.n == 0 { return true }
+    let name = label()
+    p.sound_label(n, mut name)
+    let kind = p.kind_of(n)
+    let family = words(if kind >= 0 { FAMILIES[kind.to_u64()] } else { "" })
+    let from = 0u64
+    for i in 0..q.n + 1 {
+        if i < q.n && q.b[i] != 32u8 { continue }
+        if i > from && !holds(name, q, from, i) && !holds(family, q, from, i) { return false }
+        from = i + 1
+    }
+    true
+}
+
+/// Makes the list again, with yours first.
+fn Panel.seek(mut p: Panel) {
+    let count = 0i32
+    for k in 0..OWN_COUNT + PRESET_COUNT {
+        let n = if k < OWN_COUNT { OWN_FIRST + k } else { k - OWN_COUNT }
+        if (n < OWN_FIRST || p.has_sound(n)) && p.wanted(n) {
+            p.book.hits[count.to_u64()] = n
+            count += 1
+        }
+    }
+    p.book.found = count
+    p.book.sought = 1
+    p.slide(p.book.first)
+}
+
+/// A new search starts at the front.
+fn Panel.look_up(mut p: Panel) {
+    p.book.first = 0
+    p.seek()
+}
+
+fn Panel.last_first(p: Panel) -> i32 { std.num.max((p.book.found + LIST_ROWS - 1) / LIST_ROWS - LIST_COLUMNS, 0) }
+
+fn Panel.slide(mut p: Panel, to: i32) {
+    p.book.first = std.num.clamp(to, 0, p.last_first())
+    p.stale = 1
+}
+
+/// Moves the list so that the sound that plays can be seen.
+fn Panel.show_playing(mut p: Panel) {
+    let n = p.playing()
+    for i in 0..p.book.found {
+        if p.book.hits[i.to_u64()] != n { continue }
+        let column = i / LIST_ROWS
+        if column < p.book.first { p.slide(column) }
+        if column >= p.book.first + LIST_COLUMNS { p.slide(column - LIST_COLUMNS + 1) }
+        return
+    }
+}
+
+/// The place in the list under a point, or -1.
+fn Panel.place_at(p: Panel, x: f32, y: f32) -> i32 {
+    if !within(x, y, LX, LY, LW * LIST_COLUMNS.to_f32(), LH * LIST_ROWS.to_f32()) { return -1 }
+    let at = (((x - LX) / LW).to_i32() + p.book.first) * LIST_ROWS + ((y - LY) / LH).to_i32()
+    if at < p.book.found { at } else { -1 }
+}
+
+/// Plays the sound that was pressed, once it is clear that the list isn't being dragged.
+fn Panel.play_waiting(mut p: Panel) {
+    let at = p.book.wait - 1
+    p.book.wait = 0
+    p.book.note = 0
+    if at >= 0 && at < p.book.found { p.hear(p.book.hits[at.to_u64()]) }
+}
+
+/// What the page does by itself, every frame that it shows.
+fn Panel.tend_sounds(mut p: Panel) {
+    if p.book.sought == 0 { p.seek() }
+    let n = p.playing()
+    if p.book.name_of != n + 1 {
+        p.book.name_of = n + 1
+        let name = label()
+        p.sound_label(n, mut name)
+        p.book.name = name
+        p.book.kind = std.num.max(p.kind_of(n), 0)
+        p.book.sure_until = 0.0
+        if p.book.typing == 2 { p.stop_typing() }
+        p.show_playing()
+        p.stale = 1
+    }
+    if p.book.wait > 0 && p.time > p.book.wait_at + 0.09 { p.play_waiting() }
+    let over = if p.over == O_DIAL || p.hand == O_DIAL { p.place_at(p.x, p.y) + 1 } else { 0 }
+    if over != p.book.over {
+        p.book.over = over
+        p.stale = 1
+    }
+    let caret = if p.book.typing > 0 { (p.time * 2.0).to_i32() % 2 + 1 } else { 0 }
+    if caret != p.book.caret {
+        p.book.caret = caret
+        p.stale = 1
+    }
+    if p.book.sure_until > 0.0 && p.time > p.book.sure_until {
+        p.book.sure_until = 0.0
+        p.stale = 1
+    }
+    if p.book.note > 0 && p.time > p.book.note_until {
+        p.book.note = 0
+        p.stale = 1
+    }
+}
+
+const N_KEPT: i32 = 1
+const N_UPDATED: i32 = 2
+const N_RENAMED: i32 = 3
+const N_GONE: i32 = 4
+const N_CAME: i32 = 5
+const N_FULL: i32 = 6
+const N_STRANGE: i32 = 7
+const N_THERE: i32 = 8
+const N_COPIED: i32 = 9
+const NOTES: [str; 10] = ["", "kept!", "updated", "renamed", "deleted", "", "all 256 are taken", "can't read that file", "you have it already", "copied"]
+
+/// Says something on the page for a while.
+fn Panel.say(mut p: Panel, note: i32, n: i32) {
+    p.book.note = note
+    p.book.note_n = n
+    p.book.note_until = p.time + 3.0
+    p.stale = 1
+}
 
 // ---- going back
 
+const STEPS: u64 = 48
+/// Every parameter, then every deep value.
+const ALL: u64 = 714
+const SOUND_PART: u64 = 458
+
+/// One thing you did: where all was before and after. `swap` is 1 for a change between A and B.
+@repr(C)
+struct Step { before: [f32; 714], after: [f32; 714], swap: i32 }
+
+@repr(C)
+pub struct Past {
+    steps: [Step; 48],
+    /// How many steps there are, and how many of them are done rather than undone.
+    count: u64,
+    at: u64,
+    /// Where all was when your hands were last still, and what they have moved since.
+    base: [f32; 714],
+    mine: [u8; 714],
+    dirty: i32,
+    moved_at: f32,
+    begun: i32,
+    /// Has a bit for the volume and one for the play button, when the host has set them.
+    whole: i32,
+    /// The side you don't hear, once there is one.
+    other: [f32; 458],
+    side: i32,
+    paired: i32,
+}
+
+fn Panel.value_at(p: Panel, i: u64) -> f32 { if i < 74 { p.params[i] } else { p.deep[i - 74] } }
+
+/// A hand is about to move something. The play button is not worth a step.
+fn Panel.touch(mut p: Panel, i: u64) {
+    if i == P_PLAY { return }
+    p.past.mine[i] = 1u8
+    p.past.moved_at = p.time
+    if p.past.dirty == 0 && p.open >= ADVANCED { p.stale = 1 }
+    p.past.dirty = 1
+}
+
+/// The host moved something. That makes no step.
+fn Panel.follow(mut p: Panel, i: u64, v: f32) { if p.past.mine[i] == 0u8 { p.past.base[i] = v } }
+
+/// Takes everything as it is now for the place to start from.
+fn Panel.settle(mut p: Panel) {
+    for i in 0..ALL {
+        p.past.base[i] = p.value_at(i)
+        p.past.mine[i] = 0u8
+    }
+    p.past.dirty = 0
+}
+
+fn Panel.push_step(mut p: Panel, swap: i32) {
+    if p.past.at == STEPS {
+        for i in 1..STEPS { p.past.steps[i - 1] = p.past.steps[i] }
+        p.past.at -= 1
+    }
+    let k = p.past.at
+    for i in 0..ALL {
+        p.past.steps[k].before[i] = p.past.base[i]
+        p.past.steps[k].after[i] = if p.past.mine[i] == 1u8 { p.value_at(i) } else { p.past.base[i] }
+    }
+    p.past.steps[k].swap = swap
+    p.past.at = k + 1
+    p.past.count = k + 1
+    if p.open >= ADVANCED { p.stale = 1 }
+}
+
+/// Makes a step of what your hands have done, if anything is different now.
+fn Panel.flush(mut p: Panel) {
+    if p.past.dirty == 0 { return }
+    let any = false
+    for i in 0..ALL { if p.past.mine[i] == 1u8 && p.value_at(i) != p.past.base[i] { any = true } }
+    if any { p.push_step(0) } else if p.open >= ADVANCED { p.stale = 1 }
+    p.settle()
+}
+
 /// Called for every frame: notes what changed once your hands are still.
-fn Panel.remember(mut p: Panel) {}
+fn Panel.remember(mut p: Panel) {
+    if p.past.begun == 0 || p.past.whole == 3 {
+        // a song sets even what no sound does. It is a new start, and all it says stands.
+        p.past.begun = 1
+        p.past.at = 0
+        p.past.count = 0
+        p.past.side = 0
+        p.past.paired = 0
+        p.settle()
+    } else if p.book.asked > 0 { p.answer(p.book.asked - 1) }
+    p.past.whole = 0
+    p.book.asked = 0
+    if p.past.dirty == 1 && p.held < 0 && p.hand == 0 && p.time > p.past.moved_at + 0.4 { p.flush() }
+    if p.book.told == 1 {
+        p.book.told = 0
+        p.send(EV_BOOK, 0, 0.0)
+    }
+    if p.book.came > 0 {
+        if p.book.note != N_FULL { p.say(N_CAME, p.book.came) }
+        p.book.came = 0
+    }
+    if p.open == ADVANCED && p.page == G_SOUNDS { p.tend_sounds() }
+}
 
-fn Panel.can_undo(p: Panel) -> bool { false }
+fn Panel.can_undo(p: Panel) -> bool { p.past.at > 0 || p.past.dirty == 1 }
 
-fn Panel.can_redo(p: Panel) -> bool { false }
+fn Panel.can_redo(p: Panel) -> bool { p.past.at < p.past.count && p.past.dirty == 0 }
 
-fn Panel.undo(mut p: Panel) {}
+/// Moves one value the way a hand does, so that a host can write it down.
+fn Panel.place(mut p: Panel, i: u64, v: f32) {
+    if p.value_at(i) == v { return }
+    let deep = i >= 74
+    let id = (if deep { i - 74 } else { i }).to_i32()
+    p.send(if deep { EV_DEEP_BEGIN } else { EV_BEGIN }, id, 0.0)
+    if deep { p.put(i - 74, v) } else { p.set(i, v) }
+    p.send(if deep { EV_DEEP_END } else { EV_END }, id, 0.0)
+}
 
-fn Panel.redo(mut p: Panel) {}
+fn Panel.go(mut p: Panel, k: u64, back: bool) {
+    if p.past.steps[k].swap == 1 { p.trade() } else {
+        for i in 0..ALL {
+            let a = p.past.steps[k].before[i]
+            let b = p.past.steps[k].after[i]
+            if a != b { p.place(i, if back { a } else { b }) }
+        }
+    }
+    p.settle()
+    p.focus = -1
+    p.stale = 1
+    if p.open == 1 { p.find() }
+}
+
+fn Panel.undo(mut p: Panel) {
+    p.flush()
+    if p.past.at == 0 { return }
+    p.past.at -= 1
+    p.go(p.past.at, true)
+}
+
+fn Panel.redo(mut p: Panel) {
+    p.flush()
+    if p.past.at >= p.past.count { return }
+    p.past.at += 1
+    p.go(p.past.at - 1, false)
+}
 
 /// 0 while you hear A, and 1 for B.
-fn Panel.side(p: Panel) -> i32 { 0 }
+fn Panel.side(p: Panel) -> i32 { p.past.side }
 
-fn Panel.swap_sides(mut p: Panel) {}
+/// Puts the sound you hear on the other side as well.
+fn Panel.copy_side(mut p: Panel) {
+    for i in 0..SOUND_PART { p.past.other[i] = p.value_at(i) }
+    p.past.paired = 1
+}
+
+/// Changes sides. The song goes on as it is.
+fn Panel.trade(mut p: Panel) {
+    if p.past.paired == 0 { p.copy_side() }
+    for i in 0..SOUND_PART {
+        if i < 74 && of_song(i) { continue }
+        let v = p.past.other[i]
+        p.past.other[i] = p.value_at(i)
+        p.place(i, v)
+    }
+    p.past.side = 1 - p.past.side
+}
+
+fn Panel.swap_sides(mut p: Panel) {
+    p.flush()
+    p.push_step(1)
+    p.go(p.past.at - 1, false)
+}
 
 // ---- the page
 
-pub const SOUNDS_DIALS: u64 = 0
+const B_LIST: u64 = 0
+const B_SLIDE: u64 = 1
+const B_SEARCH: u64 = 2
+const B_ALL: u64 = 3
+const B_NAME: u64 = 6
+const B_KIND: u64 = 7
+const B_LIKE: u64 = 8
+const B_NEW: u64 = 9
+const B_UPDATE: u64 = 10
+const B_DELETE: u64 = 11
+const B_IMPORT: u64 = 12
+const B_EXPORT: u64 = 13
+const B_EXPORT_ALL: u64 = 14
+const B_COPY: u64 = 15
+pub const SOUNDS_DIALS: u64 = 16
+const ONLY_X: [f32; 4] = [66.0, 124.0, 194.0, 310.0]
+const ONLY_NAMES: [str; 3] = ["all", "mine", "favourites"]
 
-pub fn sounds_dial(p: Panel, i: u64) -> Dial { no_dial() }
+fn spot(shape: Shape, x: f32, y: f32, w: f32, h: f32, name: str) -> Dial { Dial { shape: shape, id: 0, x: x, y: y, w: w, h: h, name: name.clone(), tone: 1 } }
+
+pub fn sounds_dial(p: Panel, i: u64) -> Dial {
+    match i {
+        B_LIST => spot(.Area, LX, LY, LW * 4.0, LH * 14.0, "")
+        B_SLIDE => spot(.Area, LX, 446.0, LW * 4.0 - 8.0, 18.0, "")
+        B_SEARCH => spot(.Area, 66.0, 102.0, 338.0, 32.0, "")
+        B_NAME => spot(.Area, 78.0, 192.0, 270.0, 34.0, "")
+        B_KIND => spot(.Area, 78.0, 234.0, 108.0, 26.0, "")
+        B_LIKE => spot(.Area, 354.0, 192.0, 38.0, 34.0, "")
+        B_NEW => spot(.Button, 78.0, 270.0, 122.0, 28.0, "save as new")
+        B_UPDATE => if p.has_sound(p.playing()) && p.differs() { spot(.Button, 206.0, 270.0, 90.0, 28.0, "update") } else { no_dial() }
+        B_DELETE => if p.has_sound(p.playing()) { spot(.Button, 302.0, 270.0, 90.0, 28.0, if p.book.sure_until > 0.0 { "sure?" } else { "delete" }) } else { no_dial() }
+        B_IMPORT => spot(.Button, 66.0, 356.0, 100.0, 28.0, "import")
+        B_EXPORT => spot(.Button, 172.0, 356.0, 100.0, 28.0, "export")
+        B_EXPORT_ALL => spot(.Button, 278.0, 356.0, 126.0, 28.0, "export all")
+        B_COPY => spot(.Button, 66.0, 418.0, 140.0, 28.0, if p.side() == 0 { "copy a to b" } else { "copy b to a" })
+        _ => {
+            let k = i - B_ALL
+            spot(.Area, ONLY_X[k], 142.0, ONLY_X[k + 1] - ONLY_X[k] - 6.0, 26.0, "")
+        }
+    }
+}
 
 /// A button or an area was pressed. `x` and `y` are where, in units.
-fn Panel.sounds_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+fn Panel.sounds_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    let n = p.playing()
+    p.book.slid = 0
+    p.book.from_x = x
+    p.book.from_first = p.book.first
+    let sure = p.book.sure_until > 0.0
+    p.book.sure_until = 0.0
+    match i {
+        B_LIST => {
+            let at = p.place_at(x, y)
+            if at < 0 { return }
+            if (x - LX) % LW > LW - 34.0 {
+                let k = p.book.hits[at.to_u64()]
+                p.like(k, !p.likes(k))
+                return
+            }
+            p.book.wait = at + 1
+            p.book.wait_at = p.time
+        }
+        B_SLIDE => p.slide_to(x)
+        B_SEARCH => {
+            if x > 376.0 {
+                p.book.query = label()
+                p.look_up()
+            }
+            p.book.typing = 1
+        }
+        B_NAME => { p.book.typing = 2 }
+        B_KIND => { p.book.kind = (p.book.kind + 1) % 12 }
+        B_LIKE => { if n < PRESET_COUNT || p.has_sound(n) { p.like(n, !p.likes(n)) } }
+        B_NEW => p.save_new()
+        B_UPDATE => p.update_sound()
+        B_DELETE => { if sure { p.drop_sound(n) } else { p.book.sure_until = p.time + 3.0 } }
+        B_IMPORT => p.send(EV_OPEN, 0, 0.0)
+        B_EXPORT | B_EXPORT_ALL => {}
+        B_COPY => {
+            p.copy_side()
+            p.say(N_COPIED, 0)
+        }
+        _ => {
+            p.book.only = (i - B_ALL).to_i32()
+            p.look_up()
+            p.show_playing()
+        }
+    }
+}
+
+/// Moves the bar below the list so that its middle is under the finger.
+fn Panel.slide_to(mut p: Panel, x: f32) {
+    let columns = (p.last_first() + LIST_COLUMNS).to_f32()
+    p.slide(((x - LX) / (LW * 4.0 - 8.0) * columns - LIST_COLUMNS.to_f32() * 0.5 + 0.5).to_i32())
+}
 
 /// An area that is held was dragged.
-fn Panel.sounds_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+fn Panel.sounds_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
+    let away = p.book.from_x - x
+    if away.abs() > 9.0 || p.moved == 1 {
+        p.book.slid = 1
+        p.book.wait = 0
+    }
+    if i == B_SLIDE { p.slide_to(x) }
+    if i == B_LIST && p.book.slid == 1 {
+        let to = p.book.from_first + (away / LW + (if away > 0.0 { 0.5 } else { -0.5 })).to_i32()
+        if to != p.book.first { p.slide(to) }
+    }
+    // out of the panel and onto the desk
+    if (i == B_EXPORT || i == B_EXPORT_ALL) && p.book.slid == 1 && p.book.wait_at >= 0.0 && !within(x, y, SHEET_X, SHEET_Y, SHEET_W, SHEET_H) {
+        p.book.wait_at = -1.0
+        p.send(EV_DRAG, if i == B_EXPORT { F_SOUND } else { F_BOOK }, 0.0)
+    }
+}
 
-fn Panel.sounds_drop(mut p: Panel, i: u64) {}
+fn Panel.sounds_drop(mut p: Panel, i: u64) {
+    if i == B_LIST {
+        if p.book.wait > 0 { p.play_waiting() }
+        if p.key_note >= 0 { p.hush_at = std.f32.max(p.time, p.heard_at + 0.45) }
+    }
+    if (i == B_EXPORT || i == B_EXPORT_ALL) && p.book.slid == 0 { p.send(EV_SAVE, if i == B_EXPORT { F_SOUND } else { F_BOOK }, 0.0) }
+    p.book.wait_at = 0.0
+}
 
-fn Panel.sounds_wheel(mut p: Panel, i: u64, delta: f32) {}
+fn Panel.sounds_wheel(mut p: Panel, i: u64, delta: f32) {
+    if i > B_SLIDE { return }
+    // a trackpad sends many small steps
+    p.roll -= std.f32.clamp(delta, -1.0, 1.0)
+    let whole = p.roll.to_i32()
+    if whole != 0 {
+        p.roll -= whole.to_f32()
+        p.slide(p.book.first + whole)
+    }
+}
+
+fn heart(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb) {
+    fill_circle(mut fb, c, x - r * 0.48, y - r * 0.3, r * 0.56, col, 1.0)
+    fill_circle(mut fb, c, x + r * 0.48, y - r * 0.3, r * 0.56, col, 1.0)
+    line(mut fb, c, x - r * 0.5, y - r * 0.18, x, y + r * 0.52, r * 0.9, col, 1.0)
+    line(mut fb, c, x + r * 0.5, y - r * 0.18, x, y + r * 0.52, r * 0.9, col, 1.0)
+}
+
+/// A box to type in: bright around the edge while it has the keys.
+fn Panel.draw_box(p: Panel, mut fb: [u32], c: Canvas, z: Palette, d: Dial, l: Label, empty: str, x: f32, size: f32, which: i32, over: bool) {
+    let on = p.book.typing == which
+    if on { fill_box(mut fb, c, d.x - 2.0, d.y - 2.0, d.w + 4.0, d.h + 4.0, 11.0, z.warm, 1.0) }
+    fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, z.ink, 1.0)
+    fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, z.deep, if on || over { 0.95 } else { 0.6 })
+    let base = d.y + d.h * 0.5 + size * 0.47
+    if l.n == 0 && !on { text(mut fb, c, empty, x, base, size, size * 0.21, z.soft, 0.9) }
+    l.draw(mut fb, c, x, base, size, size * 0.23, z.light, 1.0)
+    if on && p.book.caret == 1 {
+        // a space at the end has no width of its own
+        let end = l
+        if end.n > 0 { end.add("!") }
+        let to = x + (if l.n > 0 { end.width(size) - size * 0.1 } else { 0.0 })
+        fill_box(mut fb, c, to, d.y + 8.0, 2.2, d.h - 16.0, 1.0, z.warm, 1.0)
+    }
+}
 
 /// What lies below the dials.
-fn Panel.draw_sounds(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}
+fn Panel.draw_sounds(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    let now = p.playing()
+    let own = p.has_sound(now)
+    let over = p.over - O_DIAL
+
+    // looking for one
+    p.draw_box(mut fb, c, z, p.dial(B_SEARCH), p.book.query, "search", 100.0, 9.6, 1, over == B_SEARCH.to_i32())
+    ring(mut fb, c, 83.0, 116.0, 5.6, 2.2, z.soft, 1.0)
+    line(mut fb, c, 87.4, 120.4, 91.0, 124.0, 2.6, z.soft, 1.0)
+    if p.book.query.n > 0 {
+        line(mut fb, c, 385.0, 113.0, 395.0, 123.0, 2.4, z.light, 0.8)
+        line(mut fb, c, 395.0, 113.0, 385.0, 123.0, 2.4, z.light, 0.8)
+    }
+    for k in 0..3 {
+        let d = p.dial(B_ALL + k)
+        pill(mut fb, c, z, d.x, d.y, d.w, d.h, words(ONLY_NAMES[k]), p.book.only == k.to_i32(), over == (B_ALL + k).to_i32(), z.light)
+    }
+    let count = label()
+    count.number(p.book.found)
+    count.draw(mut fb, c, 402.0 - count.width(8.6), 159.0, 8.6, 1.9, z.soft, 1.0)
+
+    // the one that plays
+    fill_box(mut fb, c, 66.0, 180.0, 338.0, 144.0, 13.0, z.deep, 0.35)
+    p.draw_box(mut fb, c, z, p.dial(B_NAME), p.book.name, "a name", 90.0, 11.0, 2, over == B_NAME.to_i32())
+    let liked = p.likes(now)
+    heart(mut fb, c, 373.0, 210.0, 10.0, if liked { z.hot } else { mix(z.deep, z.soft, if over == B_LIKE.to_i32() { 0.8 } else { 0.4 }) })
+    let kind = std.num.clamp(p.book.kind, 0, 11)
+    fill_box(mut fb, c, 78.0, 234.0, 108.0, 26.0, 9.0, z.deep, if over == B_KIND.to_i32() { 0.95 } else { 0.6 })
+    fill_circle(mut fb, c, 92.0, 247.0, 3.8, family_tone(z, kind), 1.0)
+    text(mut fb, c, FAMILIES[kind.to_u64()], 103.0, 251.3, 9.2, 2.1, z.light, 1.0)
+    let differs = own && p.differs()
+    text(mut fb, c, if !own { "from the library" } else if differs { "yours, but changed" } else { "one of yours" }, 198.0, 251.0, 8.4, 1.9, if differs { z.warm } else { z.soft }, 1.0)
+    // there is nothing to update or delete yet
+    if !differs { faint_pill(mut fb, c, z, 206.0, 270.0, 90.0, 28.0, "update") }
+    if !own { faint_pill(mut fb, c, z, 302.0, 270.0, 90.0, 28.0, "delete") }
+    let l = label()
+    if p.book.note == N_CAME {
+        l.number(p.book.note_n)
+        l.add(if p.book.note_n == 1 { " sound came in" } else { " sounds came in" })
+    } else { l.add(NOTES[p.book.note.to_u64()]) }
+    l.draw(mut fb, c, 80.0, 314.6, 8.6, 1.9, z.warm, 1.0)
+
+    text(mut fb, c, "files", 68.0, 347.0, 8.4, 1.9, z.soft, 1.0)
+    text(mut fb, c, "two sides", 68.0, 409.0, 8.4, 1.9, z.soft, 1.0)
+    text(mut fb, c, if p.side() == 0 { "you hear a" } else { "you hear b" }, 218.0, 436.3, 8.6, 1.9, z.soft, 1.0)
+
+    // the list
+    if p.book.found == 0 {
+        let empty = if p.book.query.n > 0 { "no sound is called that" } else if p.book.only == 1 { "save a sound, and it will be here" } else { "press a heart, and it will be here" }
+        text_mid(mut fb, c, empty, LX + LW * 2.0 - 4.0, 270.0, 10.0, 2.2, z.soft, 1.0)
+    }
+    let first = p.book.first * LIST_ROWS
+    for i in first..std.num.min(first + LIST_ROWS * LIST_COLUMNS, p.book.found) {
+        let cell = i - first
+        let n = p.book.hits[i.to_u64()]
+        let x = LX + (cell / LIST_ROWS).to_f32() * LW
+        let y = LY + (cell % LIST_ROWS).to_f32() * LH
+        let on = n == now
+        let under = p.book.over == i + 1
+        if on || under { fill_box(mut fb, c, x, y + 0.6, LW - 8.0, LH - 1.6, 7.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
+        fill_circle(mut fb, c, x + 11.0, y + LH * 0.5, 3.4, if on { z.ink } else { family_tone(z, std.num.max(p.kind_of(n), 0)) }, 1.0)
+        let name = label()
+        p.sound_label(n, mut name)
+        let size = std.f32.min(8.8, 8.8 * (LW - 58.0) / std.f32.max(name.width(8.8), 1.0))
+        name.draw(mut fb, c, x + 21.0, y + LH * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || under { 1.0 } else { 0.86 })
+        let loved = p.likes(n)
+        if loved || under { heart(mut fb, c, x + LW - 21.0, y + LH * 0.5, 6.0, if on { mix(z.light, z.ink, if loved { 1.0 } else { 0.35 }) } else if loved { z.hot } else { mix(z.deep, z.soft, 0.5) }) }
+    }
+    if p.last_first() == 0 { return }
+    let columns = (p.last_first() + LIST_COLUMNS).to_f32()
+    let w = LW * 4.0 - 8.0
+    fill_box(mut fb, c, LX, 453.0, w, 4.0, 2.0, z.deep, 0.6)
+    fill_box(mut fb, c, LX + w * p.book.first.to_f32() / columns, 453.0, w * 4.0 / columns, 4.0, 2.0, z.light, if over == B_SLIDE.to_i32() { 1.0 } else { 0.85 })
+}
+
+/// A button that has nothing to do yet.
+fn faint_pill(mut fb: [u32], c: Canvas, z: Palette, x: f32, y: f32, w: f32, h: f32, name: str) {
+    fill_box(mut fb, c, x, y, w, h, 9.0, z.deep, 0.3)
+    text_mid(mut fb, c, name, x + w * 0.5, y + h * 0.5 + 4.3, 9.2, 2.1, z.soft, 0.4)
+}

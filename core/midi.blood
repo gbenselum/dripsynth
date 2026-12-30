@@ -85,6 +85,8 @@ pub const M_SET: i32 = 11
 pub const M_TEMPO: i32 = 12
 /// The clock's place in quarter notes. The id is 1 while it runs.
 pub const M_PLACE: i32 = 13
+/// A deep value, which goes back to rest when a sound of the factory is picked.
+pub const M_DEEP: i32 = 14
 
 @repr(C)
 pub struct Midi {
@@ -127,7 +129,7 @@ pub struct Midi {
     tick_at: f64,
     head: u32,
     tail: u32,
-    queue: [Event; 512],
+    queue: [Event; 4096],
 }
 
 /// Gets a zeroed `Midi` ready to use.
@@ -181,13 +183,13 @@ pub fn Midi.param(mut m: Midi, id: i32, value: f32) {
 }
 
 fn Midi.send(mut m: Midi, kind: i32, id: i32, value: f32) {
-    m.queue[(m.head & 511u32).to_u64()] = Event { kind: kind, id: id, value: value }
+    m.queue[(m.head & 4095u32).to_u64()] = Event { kind: kind, id: id, value: value }
     m.head = m.head.wrapping_add(1u32)
 }
 
 pub fn Midi.poll(mut m: Midi) -> Event {
     if m.tail == m.head { return Event { kind: 0, id: 0, value: 0.0 } }
-    let e = m.queue[(m.tail & 511u32).to_u64()]
+    let e = m.queue[(m.tail & 4095u32).to_u64()]
     m.tail = m.tail.wrapping_add(1u32)
     e
 }
@@ -492,8 +494,8 @@ pub fn Midi.control(mut m: Midi, channel: i32, cc: i32, value: f32) {
             }
             if v >= 64 && now <= 0.01 { m.give(P_GLIDE, m.slide) }
         }
-        T_NEXT => { if pushed { m.load(choice(m.values[P_PRESET], SOUND_SLOTS) + 1) } }
-        T_BACK => { if pushed { m.load(choice(m.values[P_PRESET], SOUND_SLOTS) - 1) } }
+        T_NEXT => { if pushed { m.step(1) } }
+        T_BACK => { if pushed { m.step(-1) } }
         T_PLAY => { if v >= 64 { m.give(P_PLAY, 1.0) } }
         T_STOP => { if v >= 64 { m.give(P_PLAY, 0.0) } }
         _ => m.turn(target, cc, before, v, pushed)
@@ -550,12 +552,30 @@ fn Midi.give(mut m: Midi, id: u64, value: f32) {
 /// bank goes on into the next.
 fn Midi.program(mut m: Midi, n: i32) {
     let bank = if m.bank > 0 { m.bank } else { std.num.max(m.bank_low, 0) }
-    if bank >= BANK_COUNT { return }
+    // your own sounds follow in two banks
+    if bank == BANK_COUNT || bank == BANK_COUNT + 1 { return m.load(OWN_FIRST + (bank - BANK_COUNT) * 128 + n) }
+    if bank > BANK_COUNT { return }
     let at = BANK_START[bank.to_u64()] + n
     if at < PRESET_COUNT { m.load(at) }
 }
 
+/// The next sound or the one before it, round among the factory's or on among yours.
+fn Midi.step(mut m: Midi, by: i32) {
+    let now = choice(m.values[P_PRESET], SOUND_SLOTS)
+    let to = now + by
+    if now >= OWN_FIRST { to = if to >= SOUND_SLOTS { 0 } else if to < OWN_FIRST { PRESET_COUNT - 1 } else { to } }
+    m.load(to)
+}
+
+/// A sound of the factory has every deep value at rest, whatever the one before it did. Yours are
+/// written in the panel's book, so only their number goes out, and it brings the rest.
 fn Midi.load(mut m: Midi, index: i32) {
+    if index >= OWN_FIRST && index < SOUND_SLOTS {
+        let v = choice_value(index, SOUND_SLOTS)
+        if v == m.values[P_PRESET] { return }
+        m.values[P_PRESET] = v
+        return m.send(M_LOAD, P_PRESET.to_i32(), v)
+    }
     let row: [f32; 74] = [0.0; 74]
     sound_row(index, m.values, mut row)
     for i in 0..74 {
@@ -563,6 +583,7 @@ fn Midi.load(mut m: Midi, index: i32) {
         m.values[i] = row[i]
         m.send(M_LOAD, i.to_i32(), row[i])
     }
+    for i in 0..D_PATTERN { m.send(M_DEEP, i.to_i32(), deep_rest(i)) }
 }
 
 /// Where the knobs go for a sound. The volume and the play button stay as they are, and so does
@@ -704,6 +725,7 @@ pub fn Engine.midi(mut e: Engine, kind: i32, id: i32, value: f32) {
     let part = std.f32.clamp(value, 0.0, 1.0)
     match kind {
         M_PARAM | M_LOAD => e.set(id, value)
+        M_DEEP => e.go_deep(id, value)
         M_ON => e.note_on(id, value)
         M_OFF => e.note_off(id)
         M_BEND => { e.bend = std.f32.clamp(value, -24.0, 24.0) }

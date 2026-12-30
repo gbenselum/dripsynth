@@ -1,4 +1,4 @@
 Package {
     name: "drip"
-    ffi: Ffi { symbols: ["drip_*"] }
+    ffi: Ffi { symbols: ["drip_*", "calloc", "free", "@indirect"] }
 }
