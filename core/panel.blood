@@ -199,6 +199,7 @@ pub fn Panel.load(mut p: Panel, index: i32) {
     let n = (index % PRESET_COUNT + PRESET_COUNT) % PRESET_COUNT
     let row: [f32; 74] = [0.0; 74]
     sound_row(n, p.params, mut row)
+    p.new_tune(row)
     for i in 0..74 { p.set(i, row[i]) }
     p.calm()
     if p.open == 1 { p.find() }
@@ -739,7 +740,10 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
             count = add_rect(mut rects, count, r)
             p.stale = 0
+        } else if p.roll_view.hop == 1 {
+            count = p.move_playhead(mut fb, back, c, tele, mut rects, count)
         }
+        p.roll_view.hop = 0
     } else {
         let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
         restore(mut fb, back, r)

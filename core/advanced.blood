@@ -37,7 +37,7 @@ pub struct Dial { shape: Shape, id: i32, x: f32, y: f32, w: f32, h: f32, name: s
 pub fn no_dial() -> Dial { Dial { shape: .None, id: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, name: "", tone: 0 } }
 
 /// A knob whose ring is centred on a point.
-pub fn knob(id: i32, x: f32, y: f32, name: str, tone: i32) -> Dial { Dial { shape: .Knob, id: id, x: x - 26.0, y: y - 26.0, w: 52.0, h: 68.0, name: name, tone: tone } }
+pub fn knob(id: i32, x: f32, y: f32, move name: str, tone: i32) -> Dial { Dial { shape: .Knob, id: id, x: x - 26.0, y: y - 26.0, w: 52.0, h: 68.0, name: name, tone: tone } }
 
 /// The `id` that makes a dial move a parameter.
 pub fn of_param(id: u64) -> i32 { -1 - id.to_i32() }

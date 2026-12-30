@@ -42,6 +42,7 @@ pub struct Engine {
     keys: [f32; 128],
     /// When each key went down, to find the last one.
     order: [u32; 128],
+    fingers: Fingers,
     /// The six operators the glass plays.
     patch: Patch,
     classic: Classic,
@@ -204,26 +205,6 @@ fn Engine.key(mut e: Engine, note: i32, vel: f32) {
     if !arp { e.start(note, vel, LIVE) }
 }
 
-/// Plays a note, and the rest of its chord.
-pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
-    let mode = choice(e.target[P_CHORD], 4)
-    let v = std.f32.clamp(vel, 0.05, 1.0)
-    e.key(note, v)
-    for i in 0..3 {
-        let add = chord_note(mode, note, i)
-        if add > 0 { e.key(note + add, v * 0.85) }
-    }
-}
-
-pub fn Engine.note_off(mut e: Engine, note: i32) {
-    let mode = choice(e.target[P_CHORD], 4)
-    e.lift(note)
-    for i in 0..3 {
-        let add = chord_note(mode, note, i)
-        if add > 0 { e.lift(note + add) }
-    }
-}
-
 fn Engine.lift(mut e: Engine, note: i32) {
     if note < 0 || note > 127 { return }
     e.keys[note.to_u64()] = 0.0
@@ -253,6 +234,7 @@ fn Engine.lift(mut e: Engine, note: i32) {
 /// Lets go of every note.
 pub fn Engine.all_off(mut e: Engine) {
     for i in 0..128 { e.keys[i] = 0.0 }
+    e.open_hands()
     for i in 0..VOICES { if e.voices[i].active == 1 { release_voice(mut e.voices[i]) } }
     for i in 0..16 { e.drums[i].choke = 1 }
     e.seq_note = -1
@@ -331,6 +313,7 @@ pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
 }
 
 fn Engine.advance(mut e: Engine, n: u64) {
+    e.strum(n)
     let arp = choice(e.target[P_ARP], 4) > 0
     let wants = e.target[P_PLAY] >= 0.5 || (arp && e.clock_wanted())
     if wants && e.running == 0 {
