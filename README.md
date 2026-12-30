@@ -7,11 +7,37 @@ It has two engines and one big slider that morphs between them:
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
 
-Around them are 16 sounds, a 16-step pattern, an arpeggiator, chords, echo, reverb, and a drop called Drip who sings along.
+Around them are 480 sounds, 12 drum kits, a 16-step pattern, an arpeggiator, chords, echo, reverb, and a drop called Drip who sings along.
 
 ## Play
 
 The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` change octave, and the space bar starts the pattern.
+
+## The library
+
+Click the name on the screen to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
+
+| Bank | Sounds | What is in it |
+|---|---|---|
+| **drip** | 16 | drip's own, each with a pattern |
+| **dx** | 128 | One for each factory sound of the DX7: pianos, basses, bells, brass, effects |
+| **juno** | 128 | One for each factory sound of the Juno-106: strings, pads, brass, sweeps |
+| **pocket** | 48 | Small, odd and friendly, like a toy you keep in a coat |
+| **chip** | 64 | Old consoles and home computers: square leads, fast arps, coins and jumps |
+| **neon** | 48 | Chiptune meets synthwave: big leads, rolling basses, glitches, city pads |
+| **beats** | 48 | 12 drum kits and 36 single drums and effects |
+
+The dx and juno sounds follow the original names and order, but they are new sounds made for drip. They hold no data from the originals and will not match them exactly.
+
+A sound keeps its place in the list for good, so songs you save keep working.
+
+## Make a whole song
+
+Put one drip on each track and give each its own sound. A start: a kit from **beats**, a bass from **neon**, strings from **juno**, an electric piano from **dx**, and a lead from **chip**.
+
+Kits put their drums where most drum machines do: 36 kick, 38 snare, 39 clap, 42 closed hat, 46 open hat, 49 crash. Keys below 35 play the kick as a bass.
+
+The pattern plays only when you press play on drip. Arpeggios, echoes and the pattern follow the tempo of your song.
 
 ## Skins
 

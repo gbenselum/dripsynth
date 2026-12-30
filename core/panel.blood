@@ -21,16 +21,32 @@ struct Mote { x: f32, y: f32, vx: f32, vy: f32, life: f32, tone: f32 }
 
 @repr(C)
 pub struct Panel {
-    params: [f32; 58],
-    shown: [f32; 103],
-    press: [f32; 103],
-    hover: [f32; 103],
-    lit: [f32; 103],
+    params: [f32; 74],
+    shown: [f32; 104],
+    press: [f32; 104],
+    hover: [f32; 104],
+    lit: [f32; 104],
     /// The look each control had when it was last painted.
-    seen: [[f32; 4]; 103],
+    seen: [[f32; 4]; 104],
     /// Which skin it wears, and which one is in `back`, plus one.
     skin: i32,
     worn: i32,
+    // the library, when it is open
+    open: i32,
+    tab: i32,
+    /// The family it shows, counting from 1, or 0 for every one.
+    family: i32,
+    /// The first column of names in sight.
+    column: i32,
+    /// What the pointer is over, and what it holds.
+    over: i32,
+    hand: i32,
+    /// Whether the sheet has to be painted again.
+    stale: i32,
+    roll: f32,
+    heard_at: f32,
+    /// When to let go of the note a sound was tried with, or 0.
+    hush_at: f32,
     time: f32,
     w: i32,
     h: i32,
@@ -110,8 +126,11 @@ pub fn Panel.poll(mut p: Panel) -> Event {
 
 /// A parameter moved somewhere else, such as in a host.
 pub fn Panel.param(mut p: Panel, id: i32, value: f32) {
-    if id < 0 || id >= 58 || !std.f32.is_finite(value) { return }
-    p.params[id.to_u64()] = std.f32.clamp(value, 0.0, 1.0)
+    if id < 0 || id >= 74 || !std.f32.is_finite(value) { return }
+    let i = id.to_u64()
+    let v = std.f32.clamp(value, 0.0, 1.0)
+    if v != p.params[i] && (i == P_PRESET || i >= P_TONE) { p.stale = 1 }
+    p.params[i] = v
 }
 
 /// Puts on another skin. The sound stays as it is.
@@ -133,6 +152,7 @@ fn Panel.set(mut p: Panel, id: u64, value: f32) {
     p.focus_at = p.time
     if v == p.params[id] { return }
     p.params[id] = v
+    if id == P_PRESET || id >= P_TONE { p.stale = 1 }
     p.send(EV_PARAM, id.to_i32(), v)
 }
 
@@ -143,15 +163,22 @@ fn Panel.cycle(mut p: Panel, id: u64, by: i32) {
     p.set(id, choice_value(at, n))
 }
 
-/// Loads a sound. The volume and the play button stay as they are.
+/// Loads a sound. The volume and the play button stay as they are, and so does your tune, unless
+/// the sound is one of the first sixteen, which each bring their own.
 pub fn Panel.load(mut p: Panel, index: i32) {
     let n = (index % PRESET_COUNT + PRESET_COUNT) % PRESET_COUNT
-    let row: [f32; 58] = [0.0; 58]
+    let row: [f32; 74] = [0.0; 74]
     preset(n, mut row)
     row[P_MASTER] = p.params[P_MASTER]
     row[P_PLAY] = p.params[P_PLAY]
-    row[P_PRESET] = choice_value(n, PRESET_COUNT)
-    for i in 0..58 { p.set(i, row[i]) }
+    row[P_PRESET] = choice_value(n, SOUND_SLOTS)
+    if n >= 16 {
+        row[P_BPM] = p.params[P_BPM]
+        row[P_SWING] = p.params[P_SWING]
+        for i in P_STEP0..P_TONE { row[i] = p.params[i] }
+    }
+    for i in 0..74 { p.set(i, row[i]) }
+    if p.open == 1 { p.find() }
     p.focus = -1
     p.focus_at = -10.0
     p.happy_at = p.time + 1.1
@@ -168,6 +195,7 @@ fn Panel.pick(mut p: Panel, index: i32) {
     p.set(P_GATK, 0.0)
     p.set(P_GDEC, 0.5)
     p.set(P_GREL, 0.5)
+    p.set(P_TONE, 0.0)
     p.set(P_VOICE, choice_value(index, 8))
 }
 
@@ -185,6 +213,7 @@ fn Panel.release_key(mut p: Panel) {
         let note = p.key_note
         p.send(EV_OFF, note, 0.0)
         p.key_note = -1
+        p.hush_at = 0.0
     }
 }
 
@@ -200,6 +229,14 @@ pub fn Panel.pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: 
     p.x = x
     p.y = y
     p.awake_at = p.time
+    if p.open == 1 && p.held < 0 {
+        // a finger that went down on the library belongs to it until it is lifted
+        if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 { return p.browse(kind, x, y, delta, fine) }
+        if p.over > 0 {
+            p.over = 0
+            p.stale = 1
+        }
+    }
     if p.held < 0 || kind == DOWN || kind == DOUBLE { p.hot = widget_at(x, y, p.skin) }
     if kind == DOWN || kind == DOUBLE {
         if p.held >= 0 { p.let_go() }
@@ -239,8 +276,8 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.focus_at = p.time
             if double {
                 // back to how the sound had it
-                let row: [f32; 58] = [0.0; 58]
-                preset(choice(p.params[P_PRESET], PRESET_COUNT), mut row)
+                let row: [f32; 74] = [0.0; 74]
+                preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
                 p.set(w.param, row[w.param])
                 p.from_value = row[w.param]
             }
@@ -271,7 +308,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.set(P_OCT, choice_value(std.num.clamp(now + w.index, 0, 4), 5))
         }
         .Preset => {
-            let now = choice(p.params[P_PRESET], PRESET_COUNT)
+            let now = choice(p.params[P_PRESET], SOUND_SLOTS)
             p.load(now + w.index)
         }
         .Poke => {
@@ -279,6 +316,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.squash_v += 16.0
             p.lean_v += if p.x > MASCOT_X { -260.0 } else { 260.0 }
         }
+        .Library => p.open_library()
         .Key => p.play_key(w.index)
         .Skin => {
             p.wear(w.index)
@@ -306,7 +344,7 @@ fn Panel.drag(mut p: Panel, fine: bool) {
                     p.from_value = to
                     p.from_y = p.y
                 }
-                if w.param >= P_STEP0 { to = std.f32.max(to, 0.04) }
+                if w.param >= P_STEP0 && w.param < P_TONE { to = std.f32.max(to, 0.04) }
                 p.set(w.param, to)
             }
         }
@@ -366,7 +404,7 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
     }
     if code != 1 && code != 2 && code != 32 && code != 122 && code != 120 { return 0 }
     if down == 1 {
-        let now = choice(p.params[P_PRESET], PRESET_COUNT)
+        let now = choice(p.params[P_PRESET], SOUND_SLOTS)
         let oct = choice(p.params[P_OCT], 5)
         if code == 1 { p.load(now - 1) }
         if code == 2 { p.load(now + 1) }
@@ -380,6 +418,9 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
 /// Lets go of everything, for when the window loses the keyboard.
 pub fn Panel.blur(mut p: Panel) {
     p.let_go()
+    if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
+    p.hand = 0
+    p.release_key()
     for i in 0..128 {
         if p.keys[i] > 0 {
             let note = p.keys[i] - 1
@@ -478,13 +519,23 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     let col = z.light
     if resting > 0.01 {
         let a = resting
-        let n = choice(p.params[P_PRESET], PRESET_COUNT)
+        let n = choice(p.params[P_PRESET], SOUND_SLOTS)
         let tag = label()
         if n < 9 { tag.add("0") }
         tag.number(n + 1)
         tag.draw(mut fb, c, VIEW_X, 95.0, 7.4, 1.9, z.hot, a)
-        text(mut fb, c, PRESET_NAMES[n.to_u64()], VIEW_X + 30.0, 97.0, 13.0, 3.1, col, a)
+        let name = label()
+        sound_name(n, mut name)
+        let x = VIEW_X + if n < 99 { 30.0 } else { 38.0 }
+        // a long name is a little smaller, so that it stops before the arrows
+        let size = std.f32.min(13.0, 13.0 * (520.0 - 34.0 - x) / std.f32.max(name.width(13.0), 1.0))
+        name.draw(mut fb, c, x, 97.0, size, 0.6 + size * 0.19, col, a)
         draw_scope(mut fb, c, tele, p.shown[W_MORPH], a)
+    }
+    if resting > 0.01 {
+        // three lines: there is a whole list behind this name
+        let a = (0.5 + p.hover[W_LIB] * 0.5) * resting
+        for k in 0..3 { line(mut fb, c, 495.0, 82.0 + k.to_f32() * 6.0, 509.0, 82.0 + k.to_f32() * 6.0, 2.4, col, a) }
     }
     // the arrows
     for side in 0..2 {
@@ -559,6 +610,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         count = 1
     }
     p.move_mascot(tele, step)
+    if p.hush_at > 0.0 && p.time >= p.hush_at { p.release_key() }
 
     let quick = unit(step * 28.0)
     let shift = p.shift()
@@ -571,10 +623,11 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         let down = p.held == i.to_i32()
         let lit = 0.0f32
         match d.kind {
-            .Voice => { if choice(v, 8) == d.index { lit = 1.0 } }
+            // a sound of the library can bring a glass of its own
+            .Voice => { if choice(v, 8) == d.index && choice(p.params[P_TONE], SOUND_SLOTS) == 0 { lit = 1.0 } }
             .Chorus => { if choice(v, 4) & d.index != 0 { lit = 1.0 } }
             .Skin => { if d.index == p.skin { lit = 1.0 } }
-            .Play => { if v >= 0.5 || tele[6] > 0.5 { lit = 1.0 } }
+            .Play => { if v >= 0.5 { lit = 1.0 } }
             .Step => { if tele[1] >= 0.0 && tele[1].to_i32() == d.index { lit = 1.0 } }
             .Key => {
                 let note = 48 + d.index + shift
@@ -594,10 +647,10 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         if (v - p.shown[i]).abs() < 0.0015 { p.shown[i] = v }
 
         let quiet = match d.kind {
-            .Preset | .Poke | .Nothing => true
+            .Preset | .Library | .Poke | .Nothing => true
             _ => false
         }
-        if quiet { continue }
+        if quiet || (p.open == 1 && i < W_PLAY) { continue }
         let k = p.look(i)
         let s = p.seen[i]
         let same = (s[0] - k.value).abs() < 0.0012 && (s[1] - k.press).abs() < 0.03 && (s[2] - k.hover).abs() < 0.04 && s[3] == k.lit
@@ -641,11 +694,22 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     // the screen comes alive every frame
     let wants = p.focus >= 0 && (p.time - p.focus_at < 1.5 || (p.held >= 0 && p.held < W_KEY.to_i32()))
     p.focus_in += ((if wants { 1.0 } else { 0.0 }) - p.focus_in) * unit(step * 16.0)
-    let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
-    restore(mut fb, back, r)
-    p.draw_screen(mut fb, c, tele)
-    if p.skin == DX { draw_crystals(mut fb, c.clip(SCREEN_X + 6.0, SCREEN_Y + 6.0, SCREEN_W - 12.0, SCREEN_H - 12.0)) }
-    count = add_rect(mut rects, count, r)
+    if p.open == 1 {
+        if fresh || p.stale == 1 {
+            let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+            restore(mut fb, back, r)
+            p.draw_library(mut fb, c)
+            if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+            count = add_rect(mut rects, count, r)
+            p.stale = 0
+        }
+    } else {
+        let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
+        restore(mut fb, back, r)
+        p.draw_screen(mut fb, c, tele)
+        if p.skin == DX { draw_crystals(mut fb, c.clip(SCREEN_X + 6.0, SCREEN_Y + 6.0, SCREEN_W - 12.0, SCREEN_H - 12.0)) }
+        count = add_rect(mut rects, count, r)
+    }
 
     if p.skin != DRIP { return count }
 

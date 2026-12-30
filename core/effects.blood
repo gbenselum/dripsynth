@@ -1,4 +1,4 @@
-/// What the voices run through: drive, wobble, chorus, echo and space.
+/// What the voices run through: crush, drive, wobble, chorus, echo and space.
 namespace drip
 
 @repr(C)
@@ -21,6 +21,9 @@ pub struct Effects {
     dc_l: f32,
     dc_r: f32,
     room_hp: f32,
+    held_l: f32,
+    held_r: f32,
+    held_at: f32,
     damp: [f32; 8],
     tape_l: [f32; 8192],
     tape_r: [f32; 8192],
@@ -34,6 +37,7 @@ pub struct Effects {
 @derive(Copy)
 pub struct Rack {
     sr: f32,
+    crush: f32,
     drive: f32,
     wobble: f32,
     chorus: i32,
@@ -76,10 +80,26 @@ pub fn run_effects(mut fx: Effects, k: Rack, mut left: [f32; 16], mut right: [f3
     let dc = 6.2831853 * 6.0 / k.sr
     let slew = 1.0 / (k.sr * 0.12)
 
+    let crushed = k.crush > 0.005
+    let hold = std.f32.min(48000.0 / k.sr * std.f32.exp2(-k.crush * 4.6), 1.0)
+    let grain = std.f32.exp2(8.5 - k.crush * 6.0)
+
     for i in 0..n {
         let pos = fx.pos
         let l = left[i]
         let r = right[i]
+
+        // crush: fewer samples, fewer steps
+        if crushed {
+            fx.held_at += hold
+            if fx.held_at >= 1.0 {
+                fx.held_at -= 1.0
+                fx.held_l = std.f32.floor(l * grain + 0.5) / grain
+                fx.held_r = std.f32.floor(r * grain + 0.5) / grain
+            }
+            l = fx.held_l
+            r = fx.held_r
+        }
 
         if wet > 0.0 {
             l += (soft(l * pre + 0.12 * wet) * post * 1.35 - l) * wet

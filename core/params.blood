@@ -44,7 +44,23 @@ pub const P_PRESET: u64 = 39
 pub const P_GATE: u64 = 40
 pub const P_CHORD: u64 = 41
 pub const P_STEP0: u64 = 42
-pub const P_COUNT: u64 = 58
+pub const P_TONE: u64 = 58
+pub const P_KIT: u64 = 59
+pub const P_SHAPE: u64 = 60
+pub const P_PWMODE: u64 = 61
+pub const P_STACK: u64 = 62
+pub const P_BEND: u64 = 63
+pub const P_FALL: u64 = 64
+pub const P_TRILL: u64 = 65
+pub const P_TRATE: u64 = 66
+pub const P_CRUSH: u64 = 67
+pub const P_MONO: u64 = 68
+pub const P_RANGE: u64 = 69
+pub const P_LATE: u64 = 70
+pub const P_TREM: u64 = 71
+pub const P_TRIM: u64 = 72
+pub const P_VCA: u64 = 73
+pub const P_COUNT: u64 = 74
 
 /// How many choices a stepped parameter has. 0 means it moves smoothly.
 pub fn param_choices(id: u64) -> i32 {
@@ -54,10 +70,18 @@ pub fn param_choices(id: u64) -> i32 {
     if id == P_PLAY { return 2 }
     if id == P_ARP { return 4 }
     if id == P_OCT { return 5 }
-    if id == P_PRESET { return PRESET_COUNT }
+    if id == P_PRESET { return SOUND_SLOTS }
     if id == P_CHORD { return 4 }
     if id == P_TIME { return 6 }
-    if id >= P_STEP0 { return 26 }
+    if id >= P_STEP0 && id < P_TONE { return 26 }
+    if id == P_TONE { return SOUND_SLOTS }
+    if id == P_KIT { return KIT_COUNT + 1 }
+    if id == P_SHAPE { return 6 }
+    if id == P_PWMODE { return 2 }
+    if id == P_TRILL { return 12 }
+    if id == P_MONO { return 3 }
+    if id == P_RANGE { return 5 }
+    if id == P_VCA { return 4 }
     0
 }
 
@@ -72,11 +96,16 @@ pub fn choice_value(index: i32, choices: i32) -> f32 {
     index.to_f32() / (choices - 1).to_f32()
 }
 
-pub const PARAM_NAMES: [str; 58] = [
+pub const PARAM_NAMES: [str; 74] = [
     "volume", "morph", "voice", "algorithm", "bright", "feedback", "warp", "attack", "decay", "release",
     "saw", "pulse", "sub", "noise", "pulse width", "cutoff", "resonance", "envelope", "high pass", "attack",
     "decay", "sustain", "release", "lfo rate", "vibrato", "wah", "chorus", "drive", "echo time", "echo",
     "space", "size", "glide", "wobble", "play", "tempo", "swing", "arp", "octave", "sound", "gate", "chord",
     "step 1", "step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8",
     "step 9", "step 10", "step 11", "step 12", "step 13", "step 14", "step 15", "step 16",
+    "glass from", "drums", "shape", "pulse mode", "stack", "pitch bend", "bend time", "trill", "trill rate", "crush",
+    "mono", "range", "vibrato delay", "tremolo", "level", "envelope to",
 ]
+
+/// Whether a parameter's value glides to where it is sent.
+pub fn is_smooth(id: u64) -> bool { id < P_STEP0 || id >= P_TONE }

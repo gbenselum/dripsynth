@@ -29,7 +29,7 @@ typedef Steinberg_tresult Result;
 typedef Steinberg_int32 i32;
 
 enum {
-    PARAMS = 58, P_PRESET = 39, P_VIBRATO = 24,
+    PARAMS = 74, OLD_PARAMS = 58, P_PRESET = 39, P_VIBRATO = 24,
     // These only carry MIDI controllers to the sound, so hosts hide them.
     MIDI_BEND = 100, MIDI_PEDAL, MIDI_OFF, MIDI_END,
     ALL_PARAMS = PARAMS + (MIDI_END - MIDI_BEND),
@@ -256,6 +256,17 @@ static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
         atomic_store(&d->values[i], clean(v));
         atomic_store(&d->dirty[i], true);
         editor_param(d->editor, (int)i, clean(v));
+    }
+    if (all == OLD_PARAMS) {
+        // Before the library there were 16 sounds and fewer parameters. The new ones rest.
+        float rest[PARAMS];
+        drip_preset(0, rest, PARAMS);
+        rest[P_PRESET] = floorf(atomic_load(&d->values[P_PRESET]) * 15 + 0.5f) / 1023;
+        for (int i = P_PRESET; i < PARAMS; i = i < OLD_PARAMS ? OLD_PARAMS : i + 1) {
+            atomic_store(&d->values[i], rest[i]);
+            atomic_store(&d->dirty[i], true);
+            editor_param(d->editor, i, rest[i]);
+        }
     }
     // The first drip had no skins, so its projects end here.
     unsigned char skin[4];

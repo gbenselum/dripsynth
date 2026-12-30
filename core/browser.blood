@@ -1,0 +1,356 @@
+/// The library: a sheet over the top of the panel with every sound on it, and a page of knobs for
+/// the finer things that have no place on the case.
+namespace drip
+
+const SHEET_X: f32 = 48.0
+const SHEET_Y: f32 = 44.0
+const SHEET_W: f32 = 1104.0
+const SHEET_H: f32 = 430.0
+const LIST_X: f32 = 66.0
+const LIST_Y: f32 = 144.0
+const ROWS: i32 = 12
+const COLUMNS: i32 = 6
+const ROW_H: f32 = 24.4
+const COLUMN_W: f32 = 178.0
+
+const TABS: i32 = 9
+const T_MORE: i32 = 8
+const TAB_NAMES: [str; 9] = ["all", "drip", "dx", "juno", "pocket", "chip", "neon", "beats", "more knobs"]
+const TAB_X: [f32; 10] = [66.0, 122.0, 196.0, 256.0, 338.0, 440.0, 522.0, 606.0, 700.0, 852.0]
+const CHIP_X: [f32; 14] = [66.0, 112.0, 174.0, 234.0, 291.0, 352.0, 420.0, 502.0, 570.0, 622.0, 695.0, 744.0, 786.0, 852.0]
+
+/// The parameters on the last tab.
+const MORE: [u64; 15] = [60, 61, 62, 59, 73, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]
+const MORE_COUNT: i32 = 15
+
+// What the pointer can be over.
+const O_CLOSE: i32 = 1
+const O_BACK: i32 = 2
+const O_ON: i32 = 3
+const O_TAB: i32 = 10
+const O_CHIP: i32 = 30
+const O_SOUND: i32 = 100
+const O_KNOB: i32 = 200
+
+fn Panel.fits(p: Panel, n: i32) -> bool {
+    (p.tab == 0 || sound_bank(n) == p.tab - 1) && (p.family == 0 || sound_family(n) == p.family - 1)
+}
+
+/// How many sounds are on this tab.
+fn Panel.listed(p: Panel) -> i32 {
+    let count = 0i32
+    for n in 0..PRESET_COUNT { if p.fits(n) { count += 1 } }
+    count
+}
+
+/// The sound at a place in the list, or -1.
+fn Panel.sound_at(p: Panel, place: i32) -> i32 {
+    let at = 0i32
+    for n in 0..PRESET_COUNT {
+        if p.fits(n) {
+            if at == place { return n }
+            at += 1
+        }
+    }
+    -1
+}
+
+fn Panel.last_column(p: Panel) -> i32 { std.num.max((p.listed() + ROWS - 1) / ROWS - COLUMNS, 0) }
+
+fn Panel.scroll_by(mut p: Panel, columns: i32) {
+    p.column = std.num.clamp(p.column + columns, 0, p.last_column())
+    p.stale = 1
+}
+
+/// Moves the list so that the chosen sound can be seen.
+fn Panel.find(mut p: Panel) {
+    let now = choice(p.params[P_PRESET], SOUND_SLOTS)
+    let place = 0i32
+    let there = false
+    for n in 0..PRESET_COUNT {
+        if n == now && p.fits(n) { there = true }
+        if n < now && p.fits(n) { place += 1 }
+    }
+    if !there { return }
+    let column = place / ROWS
+    if column < p.column { p.column = column }
+    if column >= p.column + COLUMNS { p.column = column - COLUMNS + 1 }
+    p.scroll_by(0)
+}
+
+fn Panel.open_library(mut p: Panel) {
+    p.open = 1
+    p.over = 0
+    p.hand = 0
+    p.stale = 1
+    p.focus = -1
+    p.find()
+}
+
+fn Panel.shut_library(mut p: Panel) {
+    if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
+    if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
+    p.open = 0
+    p.over = 0
+    p.hand = 0
+    p.focus = -1
+    // everything under the sheet has to be painted again
+    p.worn = 0
+}
+
+fn knob_place(k: i32) -> (f32, f32) {
+    (150.0 + (k % 8).to_f32() * 129.0 + (if k >= 8 { 64.0 } else { 0.0 }), if k < 8 { 196.0 } else { 346.0 })
+}
+
+fn within(x: f32, y: f32, bx: f32, by: f32, w: f32, h: f32) -> bool { x >= bx && x < bx + w && y >= by && y < by + h }
+
+fn Panel.under(p: Panel, x: f32, y: f32) -> i32 {
+    if within(x, y, 1104.0, 50.0, 44.0, 40.0) { return O_CLOSE }
+    for k in 0..TABS {
+        let i = k.to_u64()
+        if within(x, y, TAB_X[i], 54.0, TAB_X[i + 1] - TAB_X[i], 36.0) { return O_TAB + k }
+    }
+    if p.tab == T_MORE {
+        for k in 0..MORE_COUNT {
+            let (cx, cy) = knob_place(k)
+            if within(x, y, cx - 56.0, cy - 40.0, 112.0, 122.0) { return O_KNOB + k }
+        }
+        return 0
+    }
+    for k in 0..13 {
+        if within(x, y, CHIP_X[k], 98.0, CHIP_X[k + 1] - CHIP_X[k], 32.0) { return O_CHIP + k.to_i32() }
+    }
+    if within(x, y, 1030.0, 98.0, 50.0, 34.0) { return O_BACK }
+    if within(x, y, 1080.0, 98.0, 50.0, 34.0) { return O_ON }
+    if within(x, y, LIST_X, LIST_Y, COLUMN_W * 6.0, ROW_H * 12.0) {
+        let cell = ((x - LIST_X) / COLUMN_W).to_i32() * ROWS + ((y - LIST_Y) / ROW_H).to_i32()
+        if cell < ROWS * COLUMNS && p.sound_at(p.column * ROWS + cell) >= 0 { return O_SOUND + cell }
+    }
+    0
+}
+
+/// Loads the sound under the pointer and lets you hear it.
+fn Panel.try_sound(mut p: Panel, cell: i32) {
+    let n = p.sound_at(p.column * ROWS + cell)
+    if n < 0 { return }
+    p.load(n)
+    let family = sound_family(n)
+    let note = if family == 0 { 36 } else if family == 11 { if p.params[P_KIT] > 0.0 { 36 } else { 48 } } else { 60 }
+    p.release_key()
+    p.key_note = note
+    p.heard_at = p.time
+    p.send(EV_ON, note, 0.85)
+}
+
+/// The pointer, while the library is open and nothing below it is held.
+fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    p.hot = -1
+    if kind == DOWN || kind == DOUBLE {
+        let on = p.under(x, y)
+        p.hand = on
+        p.over = on
+        p.stale = 1
+        if on == O_CLOSE { return p.shut_library() }
+        if on == O_BACK { return p.scroll_by(1 - COLUMNS) }
+        if on == O_ON { return p.scroll_by(COLUMNS - 1) }
+        if on >= O_TAB && on < O_TAB + TABS {
+            p.tab = on - O_TAB
+            // a kind of sound this bank doesn't have would leave an empty page
+            if p.listed() == 0 { p.family = 0 }
+            p.column = 0
+            return p.find()
+        }
+        if on >= O_CHIP && on < O_CHIP + 13 {
+            let was = p.family
+            p.family = on - O_CHIP
+            if p.listed() == 0 { p.family = was }
+            p.column = 0
+            return p.find()
+        }
+        if on >= O_SOUND && on < O_KNOB { return p.try_sound(on - O_SOUND) }
+        if on >= O_KNOB {
+            let id = MORE[(on - O_KNOB).to_u64()]
+            p.send(EV_BEGIN, id.to_i32(), 0.0)
+            p.moved = 0
+            p.from_y = y
+            p.from_value = p.params[id]
+            if kind == DOUBLE && param_choices(id) == 0 {
+                let row: [f32; 74] = [0.0; 74]
+                preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
+                p.set(id, row[id])
+                p.from_value = row[id]
+            }
+        }
+        return
+    }
+    if kind == UP {
+        if p.hand >= O_KNOB {
+            let id = MORE[(p.hand - O_KNOB).to_u64()]
+            // a tap moves a switch on by one
+            if p.moved == 0 && param_choices(id) > 0 { p.cycle(id, 1) }
+            p.send(EV_END, id.to_i32(), 0.0)
+        }
+        if p.hand >= O_SOUND && p.hand < O_KNOB { p.hush_at = std.f32.max(p.time, p.heard_at + 0.45) }
+        p.hand = 0
+    }
+    if kind == MOVE && p.hand >= O_KNOB {
+        let id = MORE[(p.hand - O_KNOB).to_u64()]
+        let dy = p.from_y - y
+        if dy.abs() > 3.0 { p.moved = 1 }
+        if p.moved == 1 {
+            let to = std.f32.clamp(p.from_value + dy / 170.0 * (if fine == 1 { 0.2 } else { 1.0 }), 0.0, 1.0)
+            if param_choices(id) == 0 {
+                p.from_value = to
+                p.from_y = y
+            }
+            p.set(id, to)
+        }
+        return
+    }
+    let on = p.under(x, y)
+    if kind == WHEEL && delta != 0.0 {
+        let way = if delta > 0.0 { 1i32 } else { -1i32 }
+        if on >= O_KNOB {
+            let id = MORE[(on - O_KNOB).to_u64()]
+            let n = param_choices(id)
+            let by = if n > 0 { way.to_f32() / (n - 1).to_f32() } else { delta * (if fine == 1 { 0.01 } else { 0.04 }) }
+            let now = p.params[id]
+            p.set(id, now + by)
+        } else if p.tab != T_MORE {
+            // a trackpad sends many small steps
+            p.roll -= std.f32.clamp(delta, -1.0, 1.0)
+            let whole = p.roll.to_i32()
+            if whole != 0 {
+                p.roll -= whole.to_f32()
+                p.scroll_by(whole)
+                on = p.under(x, y)
+            }
+        }
+    }
+    if on != p.over {
+        p.over = on
+        p.stale = 1
+    }
+}
+
+fn family_tone(z: Palette, k: i32) -> Rgb {
+    match k % 5 {
+        0 => z.hot
+        1 => z.warm
+        2 => z.cool
+        3 => z.soft
+        _ => z.light
+    }
+}
+
+fn Panel.draw_library(p: Panel, mut fb: [u32], full: Canvas) {
+    let look = skin(full.skin)
+    let z = look.screen
+    let c = full.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+    fill_box(mut fb, c, SHEET_X - 3.0, SHEET_Y - 3.0, SHEET_W + 6.0, SHEET_H + 6.0, 17.0, mix(z.ink, z.deep, 0.35), 1.0)
+    fill_box(mut fb, c, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 14.0, z.ink, 1.0)
+
+    for k in 0..TABS {
+        let i = k.to_u64()
+        let w = TAB_X[i + 1] - TAB_X[i] - 6.0
+        let on = p.tab == k
+        let over = p.over == O_TAB + k
+        if on || over { fill_box(mut fb, c, TAB_X[i], 57.0, w, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
+        text_mid(mut fb, c, TAB_NAMES[i], TAB_X[i] + w * 0.5, 77.2, 10.4, 2.4, if on { z.ink } else { z.light }, 1.0)
+    }
+    let a = if p.over == O_CLOSE { 1.0 } else { 0.65 }
+    line(mut fb, c, 1118.0, 65.0, 1132.0, 79.0, 3.2, z.light, a)
+    line(mut fb, c, 1132.0, 65.0, 1118.0, 79.0, 3.2, z.light, a)
+    fill_box(mut fb, c, 66.0, 93.5, 1068.0, 1.4, 0.6, z.deep, 0.9)
+
+    if p.tab == T_MORE { return p.draw_more(mut fb, c, z) }
+
+    // which kinds this tab has
+    let has: [bool; 13] = [false; 13]
+    for n in 0..PRESET_COUNT {
+        if p.tab == 0 || sound_bank(n) == p.tab - 1 {
+            has[0] = true
+            has[(sound_family(n) + 1).to_u64()] = true
+        }
+    }
+    for k in 0..13 {
+        let w = CHIP_X[k + 1] - CHIP_X[k]
+        let on = p.family == k.to_i32()
+        let over = p.over == O_CHIP + k.to_i32() && has[k]
+        let tone = if k == 0 { z.light } else { family_tone(z, k.to_i32() - 1) }
+        text(mut fb, c, if k == 0 { "all" } else { FAMILIES[k - 1] }, CHIP_X[k] + 3.0, 118.0, 8.2, if on { 2.5 } else { 1.9 }, tone, if !has[k] { 0.2 } else if on || over { 1.0 } else { 0.6 })
+        if on { fill_box(mut fb, c, CHIP_X[k] + 3.0, 126.0, w - 20.0, 3.0, 1.5, tone, 1.0) }
+    }
+
+    let total = p.listed()
+    let first = p.column * ROWS
+    let last = std.num.min(first + ROWS * COLUMNS, total)
+    let l = label()
+    l.number(first + 1)
+    l.add("-")
+    l.number(last)
+    l.add(" / ")
+    l.number(total)
+    l.draw(mut fb, c, 1022.0 - l.width(7.6), 117.8, 7.6, 1.8, z.soft, 0.9)
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let x = 1055.0 + side.to_f32() * 50.0
+        let can = if side == 0 { p.column > 0 } else { p.column < p.last_column() }
+        let b = if !can { 0.2 } else if p.over == O_BACK + side.to_i32() { 1.0 } else { 0.65 }
+        line(mut fb, c, x - way * 3.5, 107.0, x + way * 3.5, 114.0, 3.0, z.light, b)
+        line(mut fb, c, x - way * 3.5, 121.0, x + way * 3.5, 114.0, 3.0, z.light, b)
+    }
+
+    let now = choice(p.params[P_PRESET], SOUND_SLOTS)
+    let place = 0i32
+    for n in 0..PRESET_COUNT {
+        if !p.fits(n) { continue }
+        let cell = place - first
+        place += 1
+        if cell < 0 || cell >= ROWS * COLUMNS { continue }
+        let x = LIST_X + (cell / ROWS).to_f32() * COLUMN_W
+        let y = LIST_Y + (cell % ROWS).to_f32() * ROW_H
+        let on = n == now
+        let over = p.over == O_SOUND + cell
+        let tone = family_tone(z, sound_family(n))
+        if on || over { fill_box(mut fb, c, x, y + 0.6, COLUMN_W - 8.0, ROW_H - 1.6, 7.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
+        fill_circle(mut fb, c, x + 11.0, y + ROW_H * 0.5, 3.4, if on { z.ink } else { tone }, 1.0)
+        let name = label()
+        sound_name(n, mut name)
+        let size = std.f32.min(8.8, 8.8 * (COLUMN_W - 34.0) / std.f32.max(name.width(8.8), 1.0))
+        name.draw(mut fb, c, x + 21.0, y + ROW_H * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || over { 1.0 } else { 0.86 })
+    }
+
+    // where in the list this is
+    let columns = std.num.max((total + ROWS - 1) / ROWS, COLUMNS).to_f32()
+    fill_box(mut fb, c, 66.0, 452.0, 1068.0, 4.0, 2.0, z.deep, 0.6)
+    fill_box(mut fb, c, 66.0 + 1068.0 * p.column.to_f32() / columns, 452.0, 1068.0 * COLUMNS.to_f32() / columns, 4.0, 2.0, z.light, 0.85)
+}
+
+/// Knobs drawn as a ring of dots, with what each says below.
+fn Panel.draw_more(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
+    for k in 0..MORE_COUNT {
+        let id = MORE[k.to_u64()]
+        let (cx, cy) = knob_place(k)
+        let v = p.params[id]
+        let n = param_choices(id)
+        let over = p.over == O_KNOB + k || p.hand == O_KNOB + k
+        let tone = family_tone(z, k / 5)
+        fill_circle(mut fb, c, cx, cy, 25.0, z.deep, if over { 0.95 } else { 0.6 })
+        let dots = if n > 1 { n } else { 15 }
+        for i in 0..dots {
+            let q = i.to_f32() / (dots - 1).to_f32()
+            let turn = 0.625 - q * 0.75
+            let on = if n > 1 { choice(v, n) == i } else if id == P_BEND || id == P_TRIM || id == P_RANGE { (q - 0.5) * (v - 0.5) >= 0.0 && (q - 0.5).abs() <= (v - 0.5).abs() + 0.02 } else { q <= v + 0.01 }
+            fill_circle(mut fb, c, cx + sin_turn(turn + 0.25) * 34.0, cy - sin_turn(turn) * 34.0, if on { 3.2 } else { 2.0 }, if on { tone } else { z.soft }, if on { 1.0 } else { 0.35 })
+        }
+        let turn = 0.625 - v * 0.75
+        let dx = sin_turn(turn + 0.25)
+        let dy = -sin_turn(turn)
+        line(mut fb, c, cx + dx * 9.0, cy + dy * 9.0, cx + dx * 19.0, cy + dy * 19.0, 4.0, z.light, 1.0)
+        text_mid(mut fb, c, PARAM_NAMES[id], cx, cy + 53.0, 8.6, 2.0, z.soft, 1.0)
+        let l = label()
+        describe(id, v, mut l)
+        l.draw(mut fb, c, cx - l.width(9.2) * 0.5, cy + 72.0, 9.2, 2.2, z.light, 1.0)
+    }
+}

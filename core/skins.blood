@@ -133,7 +133,7 @@ fn draw_crystals(mut fb: [u32], c: Canvas) {
     for y in c.y0..c.y1 {
         let v = (y.to_f32() + 0.5) / s / cell
         let fy = v - std.f32.floor(v)
-        let down = (v * cell - SCREEN_Y) / SCREEN_H
+        let down = unit((v * cell - SCREEN_Y) / SCREEN_H)
         for x in c.x0..c.x1 {
             let i = (y * c.w + x).to_u64()
             let on = ((fb[i] >> 8u32) & 255u32).to_f32() / 255.0

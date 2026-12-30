@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>drip</title>
-<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a white, brown, charcoal or red case: pick a skin. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and 16 sounds. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
+<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a white, brown, charcoal or red case: pick a skin. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and a library of 480 sounds: basses, leads, pads, keys, bells, strings, brass, organs, chiptunes and 12 drum kits. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light}
@@ -19,7 +19,7 @@ canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-use
 </style>
 </head>
 <body>
-<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Below the case you can pick a skin: plastic, dx, juno or drip."></canvas></main>
+<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Click the name of the sound to open the library. Below the case you can pick a skin: plastic, dx, juno or drip."></canvas></main>
 <p id="say" role="status">Tap a key<span>, or press space to start the beat</span></p>
 <script id="sound">
 /*SOUND*/
@@ -31,7 +31,7 @@ const $ = id => document.getElementById(id);
 const stage = $('stage'), canvas = $('panel'), say = $('say');
 const ctx = canvas.getContext('2d', { alpha: false });
 const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
-const COUNT = 58, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin';
+const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin';
 // the table and the ink of each skin, to match core/skins.blood
 const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
 
@@ -54,7 +54,9 @@ const start = async () => {
   const values = new Float32Array(w.memory.buffer, row, COUNT).slice();
   try {
     const old = JSON.parse(localStorage.getItem(SAVED));
-    if (Array.isArray(old) && old.length === COUNT && old.every(Number.isFinite)) {
+    if (Array.isArray(old) && (old.length === COUNT || old.length === 58) && old.every(Number.isFinite)) {
+      // before the library there were 16 sounds and fewer knobs
+      if (old.length === 58) old[PRESET] = Math.round(old[PRESET] * 15) / 1023;
       old[PLAY] = 0;
       old.forEach((v, i) => { values[i] = v; w.drip_panel_param(panel, i, v); });
     }

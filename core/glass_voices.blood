@@ -3,10 +3,10 @@ namespace drip
 
 /// One operator. Times are seconds: `a` to rise, `d1` and `d2` to fall by 40 dB on the way to
 /// `l1` and then `l2`, `r` to fall by 40 dB after the key is up. `level` goes from 0 to 99.
-@derive(Copy)
+@repr(C) @derive(Copy)
 pub struct Op { ratio: f32, cents: f32, level: f32, a: f32, d1: f32, l1: f32, d2: f32, l2: f32, r: f32, vel: f32, key: f32 }
 
-@derive(Copy)
+@repr(C) @derive(Copy)
 pub struct Patch { algo: i32, feedback: f32, gain: f32, ops: [Op; 6] }
 
 pub const VOICE_NAMES: [str; 8] = ["tines", "bell", "bass", "marimba", "breath", "harp", "brass", "organ"]

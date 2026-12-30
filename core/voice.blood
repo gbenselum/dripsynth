@@ -37,6 +37,16 @@ pub struct Voice {
     s2: f32,
     s3: f32,
     s4: f32,
+    /// Seconds since the note started.
+    time: f32,
+    /// How much of the pitch bend is left, from 1 to 0.
+    slide: f32,
+    /// 1 while the key is down, with soft edges.
+    gate: f32,
+    /// The extra oscillators of a stack, and the shift register that makes chip noise.
+    extra: [f32; 4],
+    bits: u32,
+    bits_at: f32,
 }
 
 /// What every voice needs to know for one block.
@@ -74,7 +84,40 @@ pub struct Block {
     wah: f32,
     glide: f32,
     bend: f32,
+    shape: i32,
+    stack: f32,
+    /// Semitones above the note where it starts, and the seconds it takes to arrive.
+    slide: f32,
+    fall: f32,
+    trill: i32,
+    trill_hz: f32,
+    range: f32,
+    late: f32,
+    trem: f32,
+    /// 1 when the key alone opens the sound, and -1 when the envelope closes the filter.
+    gated: bool,
+    flip: f32,
 }
+
+/// The chords a trill runs through, up to four notes each, and how many.
+const TRILLS: [[f32; 4]; 12] = [
+    [0.0, 0.0, 0.0, 0.0],
+    [0.0, 12.0, 0.0, 0.0],
+    [0.0, 4.0, 7.0, 0.0],
+    [0.0, 3.0, 7.0, 0.0],
+    [0.0, 4.0, 7.0, 12.0],
+    [0.0, 3.0, 7.0, 12.0],
+    [0.0, 3.0, 6.0, 0.0],
+    [0.0, 5.0, 7.0, 0.0],
+    [0.0, 7.0, 12.0, 0.0],
+    [0.0, 4.0, 7.0, 11.0],
+    [0.0, 3.0, 7.0, 10.0],
+    [0.0, 12.0, 24.0, 0.0],
+]
+const TRILL_LEN: [u32; 12] = [1u32, 2u32, 3u32, 3u32, 4u32, 4u32, 3u32, 3u32, 3u32, 4u32, 4u32, 3u32]
+
+/// How far each oscillator of a stack leans.
+const LEAN: [f32; 4] = [1.0, -0.94, 0.56, -0.61]
 
 /// The sine of a phase in turns. Any phase will do.
 @inline(always)
@@ -99,6 +142,16 @@ fn corner(phase: f32, inc: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// The first oscillator: 0 saw, 1 triangle, 2 a game console's triangle in steps, 3 sine.
+@inline(always)
+fn wave(shape: i32, p: f32, inc: f32) -> f32 {
+    if shape == 0 { return p + p - 1.0 - corner(p, inc) }
+    if shape == 3 { return sin_turn(p) * 1.25 }
+    let t = 1.0 - (p + p - 1.0).abs() * 2.0
+    if shape == 2 { return std.f32.floor((t * 0.5 + 0.5) * 15.99) / 7.5 - 1.0 }
+    t * 1.2
 }
 
 /// White noise from -1 to 1.
@@ -137,7 +190,13 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
     v.pan = noise(mut v.seed) * 0.28
     for i in 0..6 { v.stage[i] = 0 }
     v.env_stage = 0
+    v.time = 0.0
+    v.slide = 1.0
     if fresh {
+        v.gate = 0.0
+        v.bits = v.seed | 1u32
+        v.bits_at = 0.0
+        for i in 0..4 { v.extra[i] = noise(mut v.seed) * 0.5 + 0.5 }
         for i in 0..6 {
             v.phase[i] = 0.0
             v.level[i] = 0.0
@@ -156,6 +215,13 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
         v.dco = noise(mut v.seed) * 0.5 + 0.5
         v.sub = noise(mut v.seed) * 0.5 + 0.5
     }
+}
+
+/// Slides a held voice to another note without a new attack.
+fn slur_voice(mut v: Voice, note: i32, glide: bool) {
+    v.note = note
+    v.target = note.to_f32()
+    if !glide { v.pitch = v.target }
 }
 
 fn release_voice(mut v: Voice) {
@@ -195,7 +261,15 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
 /// Adds one block of this voice to `left` and `right`.
 fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16]) {
     v.pitch += (v.target - v.pitch) * b.glide
-    let semis = v.pitch + v.drift + b.bend + b.vib
+    let base = v.pitch + b.range
+    let vib = if b.late > 0.01 { b.vib * std.f32.clamp((v.time - b.late * 1.4) * 2.5, 0.0, 1.0) } else { b.vib }
+    let semis = base + v.drift + b.bend + vib + b.slide * v.slide
+    if b.trill > 0 {
+        let at = (v.time * b.trill_hz).to_u32() % TRILL_LEN[b.trill.to_u64()]
+        semis += TRILLS[b.trill.to_u64()][at.to_u64()]
+    }
+    v.time = std.f32.min(v.time + b.dt, 600.0)
+    v.slide = v.slide * std.f32.exp2(FALL * b.dt / b.fall)
     let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
     let loudest = 0.0
 
@@ -208,7 +282,7 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
         let heard: [f32; 6] = [0.0; 6]
         let mods: [f32; 36] = [0.0; 36]
         let voices = 0.0f32
-        let over = std.f32.max(v.pitch - 48.0, 0.0) / 12.0
+        let over = std.f32.max(base - 48.0, 0.0) / 12.0
         for i in 0..6 {
             let op = b.patch.ops[i]
             step_op(mut v, i, op, b)
@@ -276,9 +350,10 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
     }
     let uses_filter = b.velvet > 0.001 || b.blend > 0.001
     if uses_filter {
-        let amp_to = v.env * (0.45 + 0.55 * v.vel)
+        if v.held == 1 { v.gate += (1.0 - v.gate) * std.f32.min(b.dt * 500.0, 1.0) } else { v.gate = v.gate * std.f32.exp2(FALL * b.dt / b.er) }
+        let amp_to = (if b.gated { v.gate } else { v.env }) * (0.45 + 0.55 * v.vel)
         loudest = std.f32.max(loudest, amp_to)
-        let octaves = b.cutoff * 10.2 + b.env * v.env * (0.6 + 0.4 * v.vel) + b.wah + (v.pitch - 48.0) / 24.0
+        let octaves = b.cutoff * 10.2 + b.env * b.flip * v.env * (0.6 + 0.4 * v.vel) + b.wah + (base - 48.0) / 24.0
         let hz = std.f32.clamp(18.0 * std.f32.exp2(octaves), 18.0, b.sr * 0.42)
         let w = 3.1415927 * hz / b.sr
         let g_to = std.f32.tan(w)
@@ -288,6 +363,12 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
         let k = b.reso * 4.15
         let drive = 1.0 + b.reso * 0.6
         let hp = std.f32.min(6.2831853 * 12.0 * std.f32.exp2(b.hpf * 7.0) / b.sr, 0.9)
+        let many = b.stack > 0.004
+        let spread = b.stack * b.stack * 0.026 + 0.0008
+        let share = if many { 0.5 } else { 1.0 }
+        let chip = b.shape >= 4
+        let bits_inc = std.f32.min(inc * (if b.shape == 4 { 46.5 } else { 32.0 }), 1.0)
+        let tap = if b.shape == 4 { 6u32 } else { 1u32 }
         for i in 0..b.n {
             let p = v.dco + inc
             if p >= 1.0 { p -= 1.0 }
@@ -295,10 +376,39 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
             let q = v.sub + inc * 0.5
             if q >= 1.0 { q -= 1.0 }
             v.sub = q
-            let saw = p + p - 1.0 - corner(p, inc)
+            let saw = 0.0f32
+            if chip {
+                // the shift register of an old game console: short and metallic, or long and hissy
+                v.bits_at += bits_inc
+                if v.bits_at >= 1.0 {
+                    v.bits_at -= 1.0
+                    let bit = (v.bits ^ (v.bits >> tap)) & 1u32
+                    v.bits = ((v.bits & 0x7fffu32) >> 1u32) | (bit << 14u32)
+                    if v.bits == 0u32 { v.bits = 1u32 }
+                }
+                saw = if (v.bits & 1u32) == 0u32 { 0.8 } else { -0.8 }
+            } else {
+                saw = wave(b.shape, p, inc)
+            }
             let p2 = p + 1.0 - b.width
             if p2 >= 1.0 { p2 -= 1.0 }
             let pulse = (if p < b.width { 1.0 } else { -1.0 }) + corner(p, inc) - corner(p2, inc) - (b.width + b.width - 1.0)
+            if many {
+                for j in 0..4 {
+                    let step = inc * (1.0 + LEAN[j] * spread)
+                    let e = v.extra[j] + step
+                    if e >= 1.0 { e -= 1.0 }
+                    v.extra[j] = e
+                    if !chip { saw += wave(b.shape, e, step) }
+                    if b.pulse > 0.001 {
+                        let e2 = e + 1.0 - b.width
+                        if e2 >= 1.0 { e2 -= 1.0 }
+                        pulse += (if e < b.width { 1.0 } else { -1.0 }) + corner(e, step) - corner(e2, step) - (b.width + b.width - 1.0)
+                    }
+                }
+                if !chip { saw *= share }
+                pulse *= share
+            }
             let q2 = if q >= 0.5 { q - 0.5 } else { q + 0.5 }
             let sub = (if q < 0.5 { 1.0 } else { -1.0 }) + corner(q, inc * 0.5) - corner(q2, inc * 0.5)
             let x = saw * b.saw + pulse * b.pulse + sub * b.sub + noise(mut v.seed) * b.noise
@@ -331,8 +441,8 @@ fn render_voice(mut v: Voice, b: Block, mut left: [f32; 16], mut right: [f32; 16
         v.amp = amp_to
     }
 
-    let l = 1.0 - std.f32.max(v.pan, 0.0)
-    let r = 1.0 + std.f32.min(v.pan, 0.0)
+    let l = (1.0 - std.f32.max(v.pan, 0.0)) * b.trem
+    let r = (1.0 + std.f32.min(v.pan, 0.0)) * b.trem
     for i in 0..b.n {
         left[i] += glass[i] * l
         right[i] += glass[i] * r

@@ -44,18 +44,30 @@ pub fn c_param_choices(id: i32) -> i32 { if id < 0 { 0 } else { param_choices(id
 /// Copies a parameter's name to `out` and returns its length.
 @export("drip_param_name")
 pub fn c_param_name(id: i32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 58 { return 0u32 }
+    if id < 0 || id >= 74 { return 0u32 }
     copy_text(PARAM_NAMES[id.to_u64()], mut out)
 }
 
 @export("drip_preset_name")
 pub fn c_preset_name(id: i32, mut out: [u8]) -> u32 {
     if id < 0 || id >= PRESET_COUNT { return 0u32 }
-    copy_text(PRESET_NAMES[id.to_u64()], mut out)
+    let l = label()
+    sound_name(id, mut l)
+    copy_label(l, mut out)
 }
 
 @export("drip_preset")
-pub fn c_preset(id: i32, mut out: [f32]) { preset(id, mut out) }
+pub fn c_preset(id: i32, mut out: [f32]) -> i32 {
+    let patch = PATCHES[0]
+    if preset(id, mut out) && sound_patch(id, mut patch) { 1 } else { 0 }
+}
+
+@export("drip_preset_count")
+pub fn c_preset_count() -> i32 { PRESET_COUNT }
+
+/// The family of a sound, from 0 to 11.
+@export("drip_preset_family")
+pub fn c_preset_family(id: i32) -> i32 { sound_family(id) }
 
 fn copy_text(s: view str, mut out: [u8]) -> u32 {
     let n = std.num.min(s.len(), out.len())
@@ -107,16 +119,20 @@ pub fn c_panel_frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i3
 /// What the pointer should look like: 0 for an arrow, 1 for a finger, 2 for a hand that drags.
 @export("drip_panel_cursor")
 pub fn c_panel_cursor(p: Panel) -> i32 {
-    if p.held >= 0 { return 2 }
-    if p.hot >= 0 { 1 } else { 0 }
+    if p.held >= 0 || p.hand >= 200 { return 2 }
+    if p.hot >= 0 || p.over > 0 { 1 } else { 0 }
 }
 
 /// Writes a parameter's value the way the panel shows it, and returns its length.
 @export("drip_param_text")
 pub fn c_param_text(id: i32, value: f32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 58 { return 0u32 }
+    if id < 0 || id >= 74 { return 0u32 }
     let l = label()
     describe(id.to_u64(), value, mut l)
+    copy_label(l, mut out)
+}
+
+fn copy_label(l: Label, mut out: [u8]) -> u32 {
     let n = std.num.min(l.n, out.len())
     for i in 0..n { out[i] = l.b[i] }
     n.to_u32()

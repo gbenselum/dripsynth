@@ -1,20 +1,50 @@
 namespace drip
 
 test "every choice survives the trip to a value and back" {
-    for id in 0..58 {
+    for id in 0..74 {
         let n = param_choices(id)
         for i in 0..n { assert choice(choice_value(i, n), n) == i }
     }
 }
 
-test "every sound stays inside its knobs" {
+test "every line of the library makes sense" {
+    let bad = 0i32
     for n in 0..PRESET_COUNT {
-        let row: [f32; 58] = [0.0; 58]
-        preset(n, mut row)
-        for i in 0..58 { assert row[i] >= 0.0 && row[i] <= 1.0 }
+        let row: [f32; 74] = [0.0; 74]
+        let patch = PATCHES[0]
+        let fine = preset(n, mut row) && sound_patch(n, mut patch) && sound_family(n) >= 0
+        for i in 0..74 { if row[i] < 0.0 || row[i] > 1.0 { fine = false } }
         // loading a sound must not start the pattern
-        assert row[P_PLAY] == 0.0
+        if row[P_PLAY] != 0.0 { fine = false }
+        let name = label()
+        sound_name(n, mut name)
+        if name.n < 2 || name.n > 20 { fine = false }
+        if !fine { bad += 1 }
     }
+    assert bad == 0
+}
+
+test "banks follow each other" {
+    assert BANK_START[BANK_COUNT.to_u64()] == PRESET_COUNT
+    for n in 0..PRESET_COUNT {
+        let b = sound_bank(n).to_u64()
+        assert n >= BANK_START[b] && n < BANK_START[b + 1]
+    }
+    // the old sounds stay where they are, so that songs made before the library sound the same
+    let row: [f32; 74] = [0.0; 74]
+    preset(9, mut row)
+    assert choice(row[P_PRESET], SOUND_SLOTS) == 9
+    assert row[P_BEND] == 0.5
+}
+
+test "every note of a kit has a drum" {
+    for kit in 0..KIT_COUNT {
+        for which in 0..DRUM_KINDS { assert KITS[kit.to_u64()][which].len() > 4 }
+    }
+    assert drum_of(36) == 0
+    assert drum_of(38) == 1
+    assert drum_of(42) == CLOSED_HAT
+    assert drum_of(46) == OPEN_HAT
 }
 
 test "every algorithm is heard and only its feedback loops" {

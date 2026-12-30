@@ -17,7 +17,9 @@ pub const MASCOT_Y: f32 = 208.0
 pub const LEAK_X: f32 = 905.0
 pub const LEAK_Y: f32 = 748.0
 
-const WIDGETS: u64 = 103
+const WIDGETS: u64 = 104
+/// The name of the sound, which opens the library.
+const W_LIB: u64 = 103
 const W_MORPH: u64 = 0
 const W_FX: u64 = 1
 const W_VOICE: u64 = 8
@@ -38,7 +40,7 @@ const W_SKIN: u64 = 99
 const SKIN_X: [f32; 4] = [445.0, 543.0, 609.0, 687.0]
 const SKIN_W: [f32; 4] = [94.0, 62.0, 74.0, 68.0]
 
-pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Nothing }
+pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Library, Nothing }
 
 /// One thing you can touch: its box, the parameter it moves, and which one of its kind it is.
 pub struct Widget { kind: Kind, x: f32, y: f32, w: f32, h: f32, param: u64, index: i32, tone: Rgb }
@@ -126,10 +128,11 @@ pub fn widget(i: u64, look: i32) -> Widget {
             tone: if black { z.ink } else { z.light },
         }
     }
-    if i >= W_SKIN && i < WIDGETS {
+    if i >= W_SKIN && i < W_LIB {
         let k = i - W_SKIN
         return Widget { kind: .Skin, x: SKIN_X[k], y: 766.0, w: SKIN_W[k], h: 30.0, param: 0, index: k.to_i32(), tone: z.light }
     }
+    if i == W_LIB { return Widget { kind: .Library, x: 260.0, y: 70.0, w: 254.0, h: 36.0, param: 0, index: 0, tone: z.light } }
     none
 }
 

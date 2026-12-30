@@ -1,27 +1,6 @@
 /// The sixteen sounds drip wakes up with. Each row is one value per parameter, in order.
 namespace drip
 
-pub const PRESET_COUNT: i32 = 16
-
-pub const PRESET_NAMES: [str; 16] = [
-    "rainy arcade",
-    "jam jar",
-    "velvet sofa",
-    "rubber duck",
-    "glass zoo",
-    "sunday disco",
-    "pebble",
-    "cassette",
-    "tiny brass",
-    "laser gum",
-    "moon milk",
-    "paper harp",
-    "jelly bass",
-    "church mouse",
-    "snow static",
-    "hot sauce",
-]
-
 const PRESETS: [[f32; 58]; 16] = [
     // rainy arcade
     [
@@ -153,8 +132,8 @@ const PRESETS: [[f32; 58]; 16] = [
     ],
 ]
 
-/// Writes sound `index` to `out`.
-pub fn preset(index: i32, mut out: [f32]) {
-    let row = PRESETS[std.num.clamp(index, 0, PRESET_COUNT - 1).to_u64()]
-    for i in 0..58 { if i < out.len() { out[i] = row[i] } }
+/// Writes one of the first sixteen sounds to `out`.
+fn old_preset(index: i32, mut out: [f32]) {
+    let row = PRESETS[std.num.clamp(index, 0, 15).to_u64()]
+    for i in 0..58 { out[i] = row[i] }
 }

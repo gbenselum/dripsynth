@@ -10,8 +10,8 @@ pub struct Engine {
     sr: f32,
     clock: u32,
     /// Where each parameter is heading, and where it is now.
-    target: [f32; 58],
-    now: [f32; 58],
+    target: [f32; 74],
+    now: [f32; 74],
     bend: f32,
     lfo: f32,
     last_pitch: f32,
@@ -29,6 +29,11 @@ pub struct Engine {
     arp_note: i32,
     arp_off: f64,
     keys: [f32; 128],
+    /// When each key went down, to find the last one.
+    order: [u32; 128],
+    /// The six operators the glass plays.
+    patch: Patch,
+    drums: [Hit; 16],
     hits: u32,
     level: f32,
     scope_pos: u32,
@@ -42,6 +47,8 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
     e.sr = std.f32.clamp(sr, 8000.0, 192000.0)
     preset(0, mut e.target)
     e.now = e.target
+    e.patch = PATCHES[0]
+    e.find_patch()
     e.last_pitch = 60.0
     e.step = -1
     e.seq_note = -1
@@ -53,12 +60,44 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
 }
 
 pub fn Engine.set(mut e: Engine, id: i32, value: f32) {
-    if id < 0 || id >= 58 || !std.f32.is_finite(value) { return }
-    e.target[id.to_u64()] = std.f32.clamp(value, 0.0, 1.0)
+    if id < 0 || id >= 74 || !std.f32.is_finite(value) { return }
+    let i = id.to_u64()
+    let v = std.f32.clamp(value, 0.0, 1.0)
+    if v == e.target[i] { return }
+    e.target[i] = v
+    if i == P_TONE || i == P_VOICE { e.find_patch() }
+}
+
+/// Looks up the operators: those of a sound in the library, or one of the eight voices.
+fn Engine.find_patch(mut e: Engine) {
+    let from = choice(e.target[P_TONE], SOUND_SLOTS)
+    let own: Patch = PATCHES[choice(e.target[P_VOICE], 8).to_u64()]
+    if from > 0 { sound_patch(from, mut own) }
+    e.patch = own
 }
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     if note < 0 || note > 127 { return }
+    let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
+    if kit > 0 { return e.strike(kit, note, vel) }
+    let mono = choice(e.target[P_MONO], 3)
+    let glide = e.target[P_GLIDE] > 0.01
+    if mono > 0 {
+        for i in 0..VOICES {
+            if e.voices[i].active == 0 || e.voices[i].source != source { continue }
+            e.clock = e.clock.wrapping_add(1u32)
+            e.hits = e.hits.wrapping_add(1u32)
+            if mono == 2 && e.voices[i].held == 1 {
+                slur_voice(mut e.voices[i], note, glide)
+            } else {
+                let from = e.voices[i].pitch
+                start_voice(mut e.voices[i], note, vel, source, e.clock, from, glide && (mono == 1 || e.voices[i].held == 1))
+            }
+            e.last_pitch = note.to_f32()
+            return
+        }
+        glide = false
+    }
     let pick = 0u64
     let best = 0xffffffffu32
     let found = false
@@ -82,9 +121,28 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
         }
     }
     e.clock = e.clock.wrapping_add(1u32)
-    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, e.target[P_GLIDE] > 0.01)
+    start_voice(mut e.voices[pick], note, vel, source, e.clock, e.last_pitch, glide)
     e.last_pitch = note.to_f32()
     e.hits = e.hits.wrapping_add(1u32)
+}
+
+/// Hits a drum. A closed hat stops an open one.
+fn Engine.strike(mut e: Engine, kit: i32, note: i32, vel: f32) {
+    e.clock = e.clock.wrapping_add(1u32)
+    e.hits = e.hits.wrapping_add(1u32)
+    let which = drum_of(note)
+    let pick = 0u64
+    let best = 0xffffffffu32
+    for i in 0..16 {
+        let h = e.drums[i]
+        if h.active == 1 && (h.which == OPEN_HAT || h.which == CLOSED_HAT) && (which == OPEN_HAT || which == CLOSED_HAT) { e.drums[i].choke = 1 }
+        let cost = if h.active == 0 { 0u32 } else { h.age }
+        if cost < best {
+            best = cost
+            pick = i
+        }
+    }
+    start_drum(mut e.drums[pick], kit, note, vel, e.clock)
 }
 
 fn Engine.stop(mut e: Engine, note: i32, source: i32) {
@@ -112,6 +170,7 @@ fn Engine.key(mut e: Engine, note: i32, vel: f32) {
     if note < 0 || note > 127 { return }
     let arp = choice(e.target[P_ARP], 4) > 0
     e.keys[note.to_u64()] = vel
+    e.order[note.to_u64()] = e.clock
     if !arp { e.start(note, vel, LIVE) }
 }
 
@@ -138,6 +197,26 @@ pub fn Engine.note_off(mut e: Engine, note: i32) {
 fn Engine.lift(mut e: Engine, note: i32) {
     if note < 0 || note > 127 { return }
     e.keys[note.to_u64()] = 0.0
+    if choice(e.target[P_MONO], 3) > 0 && choice(e.target[P_ARP], 4) == 0 && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 {
+        // one voice: go back to the last key that is still down
+        let back = -1i32
+        let latest = 0u32
+        for i in 0..128 {
+            if e.keys[i] > 0.0 && (back < 0 || e.order[i] >= latest) {
+                latest = e.order[i]
+                back = i.to_i32()
+            }
+        }
+        if back >= 0 {
+            for i in 0..VOICES {
+                if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == LIVE {
+                    slur_voice(mut e.voices[i], back, e.target[P_GLIDE] > 0.01)
+                    e.last_pitch = back.to_f32()
+                }
+            }
+            return
+        }
+    }
     e.stop(note, LIVE)
 }
 
@@ -145,6 +224,7 @@ fn Engine.lift(mut e: Engine, note: i32) {
 pub fn Engine.all_off(mut e: Engine) {
     for i in 0..128 { e.keys[i] = 0.0 }
     for i in 0..VOICES { if e.voices[i].active == 1 { release_voice(mut e.voices[i]) } }
+    for i in 0..16 { e.drums[i].choke = 1 }
     e.seq_note = -1
     e.arp_note = -1
 }
@@ -184,7 +264,7 @@ fn Engine.on_step(mut e: Engine, step: i64) {
     // All the way up, a note rings until the next one.
     let gate = if e.target[P_GATE] > 0.97 { 1000.0 } else { 0.1 + 0.95 * e.target[P_GATE].to_f64() }
     let accent = if at % 4 == 0 { 0.95 } else if at % 2 == 0 { 0.75 } else { 0.62 }
-    if e.target[P_PLAY] >= 0.5 || e.host_playing == 1 {
+    if e.target[P_PLAY] >= 0.5 {
         e.step = at.to_i32()
         let pitch = choice(e.target[P_STEP0 + at], 26)
         if pitch > 0 {
@@ -232,11 +312,13 @@ pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
 
 fn Engine.advance(mut e: Engine, n: u64) {
     let arp = choice(e.target[P_ARP], 4) > 0
-    let wants = e.target[P_PLAY] >= 0.5 || e.host_playing == 1 || (arp && e.clock_wanted())
+    let wants = e.target[P_PLAY] >= 0.5 || (arp && e.clock_wanted())
     if wants && e.running == 0 {
         if e.host_playing == 0 {
             e.beat = 0.0
             e.next_step = 0
+        } else {
+            e.next_step = std.f64.ceil(e.beat - 0.0001).to_i64()
         }
         e.running = 1
     }
@@ -244,7 +326,7 @@ fn Engine.advance(mut e: Engine, n: u64) {
         e.running = 0
         e.step = -1
     }
-    if e.target[P_PLAY] < 0.5 && e.host_playing == 0 { e.step = -1 }
+    if e.target[P_PLAY] < 0.5 { e.step = -1 }
     if e.running == 1 {
         let late = if e.next_step % 2 != 0 { e.target[P_SWING].to_f64() * 0.5 } else { 0.0 }
         if e.beat >= e.next_step.to_f64() + late {
@@ -283,7 +365,7 @@ pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
 
 /// Turns the knobs into numbers the voices can use.
 fn Engine.block(mut e: Engine, n: u64) -> Block {
-    for i in 0..42 { e.now[i] += (e.target[i] - e.now[i]) * 0.06 }
+    for i in 0..P_COUNT { if is_smooth(i) { e.now[i] += (e.target[i] - e.now[i]) * 0.06 } }
     let p = e.now
     let dt = n.to_f32() / e.sr
     let hz = 0.08 * std.f32.exp2(p[P_RATE] * 7.6)
@@ -294,6 +376,8 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
     let feedback = p[P_FEEDBACK]
     let late = p[P_GATK]
     let glide = p[P_GLIDE]
+    let push = p[P_BEND] * 2.0 - 1.0
+    let amp_mode = choice(e.target[P_VCA], 4)
     Block {
         sr: e.sr,
         dt: dt,
@@ -301,7 +385,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         glass: std.f32.sqrt(std.f32.max(1.0 - morph, 0.0)),
         velvet: std.f32.sqrt(std.f32.max(morph, 0.0)),
         blend: std.f32.min(morph * 1.6, 1.0) * (if morph > 0.004 { 1.0 } else { 0.0 }),
-        patch: PATCHES[choice(e.target[P_VOICE], 8).to_u64()],
+        patch: e.patch,
         algo: ALGORITHMS[choice(e.target[P_ALGO], 32).to_u64()],
         bright: std.f32.exp2((p[P_BRIGHT] - 0.5) * 5.0),
         feedback: feedback * feedback * 0.32,
@@ -313,7 +397,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         pulse: p[P_PULSE],
         sub: p[P_SUB],
         noise: p[P_NOISE] * p[P_NOISE] * 0.8,
-        width: std.f32.clamp(0.5 - p[P_PWM] * 0.42 * (0.55 + 0.45 * wave), 0.05, 0.95),
+        width: if e.target[P_PWMODE] >= 0.5 { 0.5 - p[P_PWM] * 0.45 } else { std.f32.clamp(0.5 - p[P_PWM] * 0.42 * (0.55 + 0.45 * wave), 0.05, 0.95) },
         cutoff: p[P_CUTOFF],
         reso: p[P_RESO],
         env: p[P_ENV] * p[P_ENV] * 8.0,
@@ -326,6 +410,17 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         wah: wave * p[P_WAH] * 2.2,
         glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * 0.35)) },
         bend: e.bend,
+        shape: choice(e.target[P_SHAPE], 6),
+        stack: p[P_STACK],
+        slide: push * push * push * 48.0,
+        fall: 0.01 + p[P_FALL] * p[P_FALL] * 2.5,
+        trill: choice(e.target[P_TRILL], 12),
+        trill_hz: 6.0 * std.f32.exp2(p[P_TRATE] * 4.0),
+        range: ((choice(e.target[P_RANGE], 5) - 2) * 12).to_f32(),
+        late: p[P_LATE],
+        trem: 1.0 - p[P_TREM] * (0.5 + 0.5 * wave) * 0.85,
+        gated: amp_mode == 1 || amp_mode == 3,
+        flip: if amp_mode >= 2 { -1.0 } else { 1.0 },
     }
 }
 
@@ -342,10 +437,15 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         for i in 0..VOICES {
             if e.voices[i].active == 1 { render_voice(mut e.voices[i], b, mut l, mut r) }
         }
+        let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
+        for i in 0..16 {
+            if e.drums[i].active == 1 { render_drum(mut e.drums[i], e.sr, tune, b.decay, b.bright, n, mut l, mut r) }
+        }
         let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
         let volume = e.now[P_MASTER]
         let rack = Rack {
             sr: e.sr,
+            crush: e.now[P_CRUSH],
             drive: e.now[P_DRIVE],
             wobble: e.now[P_WOBBLE],
             chorus: choice(e.target[P_CHORUS], 4),
@@ -353,7 +453,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             echo: e.now[P_ECHO],
             space: e.now[P_SPACE],
             size: e.now[P_SIZE],
-            gain: volume * volume * 1.9,
+            gain: volume * volume * 1.9 * std.f32.exp2((e.now[P_TRIM] - 0.5) * 8.0),
         }
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {
@@ -383,7 +483,8 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     out[5] = e.bpm()
     out[6] = e.host_playing.to_f32()
     out[7] = e.lfo
-    for i in 0..128 { out[8 + i] = 0.0 }
+    let drums = choice(e.target[P_KIT], KIT_COUNT + 1) > 0
+    for i in 0..128 { out[8 + i] = if drums && e.keys[i] > 0.0 { 1.0 } else { 0.0 } }
     for i in 0..VOICES {
         let v = e.voices[i]
         if v.active == 1 && v.held == 1 {
