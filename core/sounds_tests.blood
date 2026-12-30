@@ -456,3 +456,31 @@ fn fills(mut p: Panel) {
     assert p.keep_sound(named("late"), row, deep) == OWN_FIRST + 9
     assert p.restore_book(file) == 256 && p.book.deeps[9][smooth(7)] == 9.0 / 256.0
 }
+
+test "a keyboard reaches your own sounds in the ninth and tenth bank" {
+    let m = plug()
+    m.three(0xb0, 0, 8)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(5, 0.0)
+    // only the number goes out, as the panel has the rest
+    assert m.says(M_LOAD, P_PRESET.to_i32(), choice_value(OWN_FIRST + 5, SOUND_SLOTS))
+    m.empty()
+    m.step(1)
+    assert m.values[P_PRESET] == choice_value(OWN_FIRST + 6, SOUND_SLOTS)
+    m.three(0xb0, 0, 9)
+    m.byte(0xc0, 0.0)
+    m.byte(127, 0.0)
+    assert m.values[P_PRESET] == 1.0
+    m.step(1)
+    assert m.values[P_PRESET] == 0.0
+    m.load(OWN_FIRST)
+    m.step(-1)
+    assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+    m.empty()
+    m.three(0xb0, 0, 10)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(1, 0.0)
+    assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+}
