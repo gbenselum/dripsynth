@@ -37,7 +37,7 @@ pub struct Dial { shape: Shape, id: i32, x: f32, y: f32, w: f32, h: f32, name: s
 pub fn no_dial() -> Dial { Dial { shape: .None, id: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, name: "", tone: 0 } }
 
 /// A knob whose ring is centred on a point.
-pub fn knob(id: i32, x: f32, y: f32, name: str, tone: i32) -> Dial { Dial { shape: .Knob, id: id, x: x - 26.0, y: y - 26.0, w: 52.0, h: 68.0, name: name, tone: tone } }
+pub fn knob(id: i32, x: f32, y: f32, move name: str, tone: i32) -> Dial { Dial { shape: .Knob, id: id, x: x - 26.0, y: y - 26.0, w: 52.0, h: 68.0, name: name, tone: tone } }
 
 /// The `id` that makes a dial move a parameter.
 pub fn of_param(id: u64) -> i32 { -1 - id.to_i32() }
@@ -293,7 +293,7 @@ fn Panel.tinker(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
 /// A round-ended box with words in it, bright when `on`.
 fn pill(mut fb: [u32], c: Canvas, z: Palette, x: f32, y: f32, w: f32, h: f32, l: Label, on: bool, over: bool, tone: Rgb) {
     fill_box(mut fb, c, x, y, w, h, std.f32.min(h * 0.5, 9.0), if on { tone } else { z.deep }, if on { 1.0 } else if over { 0.95 } else { 0.6 })
-    let size = std.f32.min(9.2, 9.2 * (w - 12.0) / std.f32.max(l.width(9.2), 1.0))
+    let size = std.f32.min(std.f32.min(9.2, h * 0.41), 9.2 * (w - 12.0) / std.f32.max(l.width(9.2), 1.0))
     l.draw(mut fb, c, x + (w - l.width(size)) * 0.5, y + h * 0.5 + size * 0.47, size, size * 0.23, if on { z.ink } else { z.light }, 1.0)
 }
 

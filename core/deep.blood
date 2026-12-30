@@ -56,7 +56,7 @@ pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == e.deep[i] { return }
     e.deep[i] = v
-    if i < D_MOTION { e.new_patch = 1 }
+    if i < D_MOTION { e.new_patch = 1 } else if i < D_STUDIO { e.motion.wake(e.deep) }
 }
 
 /// A deep value moved somewhere else, such as in a host.
