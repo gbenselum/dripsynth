@@ -1,19 +1,46 @@
-# drip
+<h1 align="center">drip</h1>
 
-A small synthesizer, written in [Blood](https://blood-lang.org). It runs as an app and as a VST3 plugin.
+<p align="center"><b>A small synthesizer with two big engines and a drop who sings along.</b><br>
+557 sounds · 12 drum kits · 4 skins · MIDI · an app and a VST3 plugin, written in <a href="https://blood-lang.org">Blood</a></p>
+
+<p align="center"><a href="media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in its four skins, then opening its library of sounds"></a></p>
+
+<p align="center"><b><a href="media/drip.mp4">▶ Watch it with sound</a></b> (35 seconds)<br>
+Every sound in the song is drip: 15 of them, mixed together.</p>
 
 It has two engines and one big slider that morphs between them:
 
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
 
-Around them are 557 sounds, 12 drum kits, a 16-step pattern, an arpeggiator, chords, echo, reverb, and a drop called Drip who sings along.
+Around them are a 16-step pattern, an arpeggiator, chords, echo and reverb.
+
+## Listen
+
+One sound from each bank, straight out of one drip. Press a picture to play it.
+
+<table>
+<tr>
+<td align="center" width="25%"><a href="media/drip-bank.mp4"><img src="media/drip-bank.jpg" alt="Play drip: rainy arcade, and the big slider"></a><br><b>drip</b><br>rainy arcade, and the big slider</td>
+<td align="center" width="25%"><a href="media/fm-83.mp4"><img src="media/fm-83.jpg" alt="Play fm 83: e.piano 1"></a><br><b>fm 83</b><br>e.piano 1</td>
+<td align="center" width="25%"><a href="media/poly-84.mp4"><img src="media/poly-84.jpg" alt="Play poly 84: moving strings"></a><br><b>poly 84</b><br>moving strings</td>
+<td align="center" width="25%"><a href="media/pocket.mp4"><img src="media/pocket.jpg" alt="Play pocket: paperclip"></a><br><b>pocket</b><br>paperclip</td>
+</tr>
+<tr>
+<td align="center" width="25%"><a href="media/chip.mp4"><img src="media/chip.jpg" alt="Play chip: hero theme"></a><br><b>chip</b><br>hero theme</td>
+<td align="center" width="25%"><a href="media/neon.mp4"><img src="media/neon.jpg" alt="Play neon: neon runner"></a><br><b>neon</b><br>neon runner</td>
+<td align="center" width="25%"><a href="media/beats.mp4"><img src="media/beats.jpg" alt="Play beats: kit neon night"></a><br><b>beats</b><br>kit neon night</td>
+<td align="center" width="25%"><a href="media/more-fm.mp4"><img src="media/more-fm.jpg" alt="Play more fm: harp 1 b"></a><br><b>more fm</b><br>harp 1 b</td>
+</tr>
+</table>
 
 ## Play
 
 The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` change octave, and the space bar starts the pattern.
 
 ## The library
+
+<p align="center"><img src="media/library.jpg" width="720" alt="The library: banks along the top, kinds of sound below, and 72 sounds on a page"></p>
 
 Press **library** under the case, or click the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
 
@@ -33,6 +60,8 @@ The fm and poly sounds use the settings of the original factory sounds, and have
 A sound keeps its place in the list for good, so songs you save keep working.
 
 ## MIDI
+
+<p align="center"><img src="media/settings.jpg" width="720" alt="The settings screen with an MPK mini connected, waiting for a knob to be turned"></p>
 
 Plug in a keyboard and play. In the app, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
 
@@ -94,6 +123,7 @@ The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xatt
 | Folder | What it holds |
 |---|---|
 | `core/` | The whole synthesizer in Blood: sound, sequencer, and every pixel of the panel. `blood test` runs its tests. |
+| `media/` | The pictures and clips on this page. |
 | `web/` | The page around the WebAssembly build. |
 | `plugin/` | The C layer that hosts call, and one small window file per system. |
 
