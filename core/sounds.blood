@@ -92,6 +92,9 @@ fn Panel.answer(mut p: Panel, was: i32) {
     p.settle()
 }
 
+/// The host did that itself.
+pub fn Panel.answered(mut p: Panel) { p.book.asked = 0 }
+
 fn Panel.likes(p: Panel, n: i32) -> bool { p.book.liked[(n / 32).to_u64()] >> (n % 32).to_u32() & 1u32 == 1u32 }
 
 fn Panel.like(mut p: Panel, n: i32, on: bool) {
@@ -177,7 +180,7 @@ fn tidy(row: [f32; 74]) -> [f32; 74] {
 
 /// A deep value that a sound can have.
 fn tidy_deep(id: u64, v: f32) -> f32 {
-    if !std.f32.is_finite(v) { return deep_rest(id) }
+    if !std.f32.is_finite(v) || !deep_of_sound(id) { return deep_rest(id) }
     let n = deep_choices(id)
     if n > 1 { choice_value(choice(std.f32.clamp(v, 0.0, 1.0), n), n) } else { std.f32.clamp(v, 0.0, 1.0) }
 }
@@ -228,7 +231,7 @@ fn Panel.keep_sound(mut p: Panel, name: Label, row: [f32; 74], deep: [f32; 384])
 
 fn Panel.sound_now(p: Panel) -> ([f32; 74], [f32; 384]) {
     let deep: [f32; 384] = [0.0; 384]
-    for i in 0..D_PATTERN { deep[i] = p.deep[i] }
+    for i in 0..D_PATTERN { deep[i] = if deep_of_sound(i) { p.deep[i] } else { deep_rest(i) } }
     (tidy(p.params), deep)
 }
 
@@ -596,10 +599,10 @@ pub fn Panel.merge_book(mut p: Panel, base: [u8], theirs: [u8]) -> i32 {
 }
 
 /// The number of a sound came alone, as from a keyboard, and no panel is open to answer. `row` has
-/// all that is set now, the parameters and then the deep values of a sound, with the new number
-/// among them, and becomes what belongs to it. Does what `Panel.answer` does. Returns 1 if it did.
+/// all that is set now, the parameters and then the deep values, with the new number among them,
+/// and becomes what belongs to it. Does what `Panel.answer` does. Returns 1 if it did.
 pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
-    if row.len() < SOUND_PART { return 0 }
+    if row.len() < 74 + DEEP { return 0 }
     let n = choice(row[P_PRESET], SOUND_SLOTS)
     if n == was { return 0 }
     let by = n - was
@@ -607,7 +610,7 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
     if n >= OWN_FIRST && to >= 0 {
         let f = read_sound(book[from..end])
         for i in 0..74 { if !of_song(i) { row[i] = f.row[i] } }
-        for i in 0..D_PATTERN { row[74 + i] = f.deep[i] }
+        for i in 0..D_PATTERN { if deep_of_sound(i) { row[74 + i] = f.deep[i] } }
         row[P_PRESET] = choice_value(to, SOUND_SLOTS)
         return 1
     }
@@ -621,9 +624,17 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
         let next: [f32; 74] = [0.0; 74]
         for i in 0..74 { now[i] = row[i] }
         sound_row(if by > 0 { 0 } else { PRESET_COUNT - 1 }, now, mut next)
+        let tune = false
+        for i in P_STEP0..P_TONE { if next[i] != now[i] { tune = true } }
         for i in 0..74 { row[i] = next[i] }
+        // a tune the sound brings is sixteen plain steps
+        if tune { row[74 + D_LEN] = deep_rest(D_LEN) }
+        if tune { for i in 0..16 {
+            row[74 + D_LOUD + i] = 0.0
+            row[74 + D_FEEL + i] = 0.0
+        } }
     }
-    for i in 0..D_PATTERN { row[74 + i] = deep_rest(i) }
+    for i in 0..D_PATTERN { if deep_of_sound(i) { row[74 + i] = deep_rest(i) } }
     1
 }
 

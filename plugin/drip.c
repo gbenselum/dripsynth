@@ -75,6 +75,8 @@ typedef struct Drip {
     drip_Midi *ears;             // what MIDI means; only the audio thread touches it
     uint32_t moved[CCS * 16 / 32 + 1]; // controllers the host has moved so far
     uint32_t since;              // samples since the last telemetry
+    int playing;                 // the number of the sound, as the audio thread last had it
+    int asked;                   // the number before, and 1, while a change of it waits for the book
 
     _Atomic float values[SLOTS];
     atomic_bool dirty[SLOTS], any_dirty; // changed on the panel or by a loaded project
@@ -108,6 +110,10 @@ typedef struct Drip {
     int width, height; // how big the window was last time
 } Drip;
 
+// Your own sounds as they are on the disk, for every drip in this program. A panel has them too, but
+// a keyboard may choose one while no window is open. The audio thread never waits long for `busy`.
+static struct { atomic_flag busy; unsigned char *bytes; size_t length; unsigned long long changed; } BOOK = {.busy = ATOMIC_FLAG_INIT};
+
 // The slot of what a host calls `id`, or -1.
 static int slot_of(uint32_t id) { return id < PARAMS ? (int)id : id >= DEEP_FIRST && id < DEEP_FIRST + DEEP ? PARAMS + (int)(id - DEEP_FIRST) : -1; }
 static uint32_t id_of(int slot) { return (uint32_t)(slot < PARAMS ? slot : DEEP_FIRST + slot - PARAMS); }
@@ -119,6 +125,13 @@ static char *name_of(int slot, char out[64]) {
     return out;
 }
 
+// The slot of a parameter that a host may ask about, or -1.
+static int known(Steinberg_Vst_ParamID id) {
+    char name[64];
+    int slot = slot_of(id);
+    return slot >= 0 && *name_of(slot, name) ? slot : -1;
+}
+
 // A new value on its way to the sound.
 static void change(Drip *d, int slot, float value) {
     atomic_store(&d->values[slot], value);
@@ -126,8 +139,11 @@ static void change(Drip *d, int slot, float value) {
     atomic_store(&d->any_dirty, true);
 }
 
+static int number(float value) { return (int)(value * (drip_param_choices(P_PRESET) - 1) + 0.5f); }
+
 // The sound gets a value.
 static void sound(Drip *d, int slot, float value) {
+    if (slot == P_PRESET) d->playing = number(value);
     if (slot >= PARAMS) return drip_deep(d->engine, slot - PARAMS, value);
     drip_param(d->engine, slot, value);
     drip_midi_param(d->ears, slot, value);
@@ -144,11 +160,33 @@ static void heard(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at, int s
     atomic_store_explicit(&d->values[slot], value, memory_order_relaxed);
     atomic_store(&d->turned[slot], true);
     atomic_store(&d->any_turned, true);
-    struct Steinberg_Vst_IParameterChanges *c = data ? data->outputParameterChanges : NULL;
+    struct Steinberg_Vst_IParameterChanges *c = data && known(id_of(slot)) >= 0 ? data->outputParameterChanges : NULL;
     Steinberg_Vst_ParamID tag = id_of(slot);
     i32 index = 0;
     struct Steinberg_Vst_IParamValueQueue *q = c ? c->lpVtbl->addParameterData(c, &tag, &index) : NULL;
     if (q) q->lpVtbl->addPoint(q, at, value, &index);
+}
+
+// Only the number of the sound changed, from `was`. What else belongs to it comes from the book.
+static void answer(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at, int was) {
+    if (was == d->playing) return;
+    int tries = 0;
+    while (atomic_flag_test_and_set_explicit(&BOOK.busy, memory_order_acquire)) {
+        if (++tries < 1000) continue;
+        if (!d->asked) d->asked = was + 1; // the next block tries again
+        return;
+    }
+    if (d->asked) was = d->asked - 1;
+    d->asked = 0;
+    float row[SLOTS];
+    for (int i = 0; i < SLOTS; i++) row[i] = atomic_load_explicit(&d->values[i], memory_order_relaxed);
+    bool more = drip_book_answer(BOOK.bytes ? BOOK.bytes : (const unsigned char *)"", BOOK.length, was, row, SLOTS);
+    atomic_flag_clear_explicit(&BOOK.busy, memory_order_release);
+    for (int i = 0; more && i < SLOTS; i++) {
+        if (row[i] == atomic_load_explicit(&d->values[i], memory_order_relaxed)) continue;
+        sound(d, i, clean(row[i]));
+        heard(d, data, at, i, clean(row[i]));
+    }
 }
 
 // Does what MIDI came to mean.
@@ -163,17 +201,13 @@ static void hear(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at) {
             continue;
         }
         drip_midi_apply(d->engine, kind, id, out[1]);
-        if (kind != 1 && kind != 10) continue;
-        heard(d, data, at, id, out[1]);
-        // A sound of the library that a keyboard picked has its deep values at rest. One of yours
-        // is in the panel's book, so that brings them.
-        bool ours = kind == 10 && id == P_PRESET && (int)(out[1] * (drip_param_choices(P_PRESET) - 1) + 0.5f) < (int)drip_preset_count();
-        for (int i = 0; ours && i < (int)drip_deep_sound(); i++) {
-            float rest = drip_deep_rest(i);
-            if (atomic_load_explicit(&d->values[PARAMS + i], memory_order_relaxed) == rest) continue;
-            drip_deep(d->engine, i, rest);
-            heard(d, data, at, PARAMS + i, rest);
-        }
+        int slot = kind == 1 || kind == 10 ? id : kind == 14 ? PARAMS + id : -1, was = d->playing;
+        // A sound brings hundreds of deep values, most of them where they were.
+        if (slot < 0 || (kind == 14 && atomic_load_explicit(&d->values[slot], memory_order_relaxed) == out[1])) continue;
+        heard(d, data, at, slot, out[1]);
+        if (slot != P_PRESET) continue;
+        d->playing = number(out[1]);
+        answer(d, data, at, was);
     }
 }
 
@@ -194,6 +228,7 @@ static void wake(Drip *d) {
     hear(d, NULL, 0);
     atomic_store(&d->note_out, atomic_load(&d->note_in));
     d->since = 0;
+    d->asked = 0;
     look(d);
 }
 
@@ -218,11 +253,12 @@ static void catch_up(Drip *d) {
 }
 
 // A parameter or a controller reaches the sound.
-static void turn(Drip *d, uint32_t id, double value) {
-    int slot = slot_of(id);
+static void turn(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at, uint32_t id, double value) {
+    int slot = slot_of(id), was = d->playing;
     if (slot >= 0) {
         atomic_store_explicit(&d->values[slot], clean(value), memory_order_relaxed);
         sound(d, slot, clean(value));
+        if (slot == P_PRESET) answer(d, data, at, was);
         return;
     }
     if (id >= CC_FIRST && id < CC_END) {
@@ -332,9 +368,34 @@ static Result CALL component_activate_bus(void *p, Steinberg_Vst_MediaType type,
     return OK;
 }
 
+static bool book_path(char out[PATH_ROOM]) { return file_own(out, NULL, "sounds.drip"); }
+
+// The book for all drips is what is in the file now. Frees `bytes` when they are old.
+static void book_share(unsigned char *bytes, size_t length, unsigned long long changed) {
+    while (atomic_flag_test_and_set_explicit(&BOOK.busy, memory_order_acquire)) {}
+    unsigned char *old = BOOK.bytes;
+    BOOK.bytes = bytes, BOOK.length = length, BOOK.changed = changed;
+    atomic_flag_clear_explicit(&BOOK.busy, memory_order_release);
+    free(old);
+}
+
+static void book_open(void) {
+    char path[PATH_ROOM];
+    if (!book_path(path)) return;
+    unsigned long long changed = file_changed(path);
+    while (atomic_flag_test_and_set_explicit(&BOOK.busy, memory_order_acquire)) {}
+    bool same = BOOK.changed == changed;
+    atomic_flag_clear_explicit(&BOOK.busy, memory_order_release);
+    if (same) return;
+    size_t n;
+    unsigned char *bytes = file_read(path, &n);
+    book_share(bytes, bytes ? n : 0, changed);
+}
+
 static Result CALL component_active(void *p, Steinberg_TBool on) {
     Drip *d = OF(Drip, component, p);
     atomic_store(&d->active, false);
+    if (on) book_open();
     wake(d);
     atomic_store(&d->active, on != 0);
     return OK;
@@ -564,6 +625,7 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
 
     catch_up(d);
     hear(d, data, 0);
+    if (d->asked) answer(d, data, 0, d->asked - 1);
 
     struct Steinberg_Vst_IParamValueQueue *queues[QUEUES];
     i32 points[QUEUES];
@@ -577,13 +639,15 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
             if (queue_count < QUEUES) {
                 points[queue_count] = 0;
                 queues[queue_count++] = q;
+                // Another sound first, then what moves on top of it.
+                if (q->lpVtbl->getParameterId(q) == P_PRESET) queues[queue_count - 1] = queues[0], queues[0] = q;
                 continue;
             }
             // More than anyone can turn at once: go straight to where these end up.
             i32 when;
             double value;
             if (q->lpVtbl->getPoint(q, q->lpVtbl->getPointCount(q) - 1, &when, &value) != OK) continue;
-            turn(d, q->lpVtbl->getParameterId(q), value);
+            turn(d, data, 0, q->lpVtbl->getParameterId(q), value);
             hear(d, data, 0);
         }
     }
@@ -604,7 +668,7 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
                     if (when < next) next = when;
                     break;
                 }
-                turn(d, q->lpVtbl->getParameterId(q), value);
+                turn(d, data, at, q->lpVtbl->getParameterId(q), value);
                 hear(d, data, at);
             }
         }
@@ -804,13 +868,6 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
 // Whether this only carries MIDI.
 static bool is_midi(Steinberg_Vst_ParamID id) { return (id >= MIDI_BEND && id < MIDI_END) || (id >= CC_FIRST && id < CC_END); }
 
-// The slot of a parameter that a host may ask about, or -1.
-static int known(Steinberg_Vst_ParamID id) {
-    char name[64];
-    int slot = slot_of(id);
-    return slot >= 0 && *name_of(slot, name) ? slot : -1;
-}
-
 static int steps_of(Steinberg_Vst_ParamID id) {
     int slot = slot_of(id), choices = id == MIDI_PROGRAM ? 128 : slot >= 0 ? choices_of(slot) : 0;
     return choices > 1 ? choices - 1 : 0;
@@ -928,6 +985,9 @@ struct Editor {
     int wish;                  // a file to open, 1, or to save, 1 and its kind, once the hand lets go
     double looked;             // when we last looked whether another drip changed the book
     unsigned long long book;   // how that file was then
+    unsigned char *base;       // and what was in it
+    size_t base_length;
+    bool broken, unsaved;      // nobody can read that file; it still has to be written
 };
 
 static void editor_value(Editor *e, int slot, float value) {
@@ -976,30 +1036,45 @@ static void file_name(Editor *e, int kind, char out[64]) {
     snprintf(out, 64, "%s%s", strchr(".- ", name[0]) ? "drip " : "", name);
 }
 
-// Your own sounds are one file that every drip of yours shares.
-static bool book_path(char out[PATH_ROOM]) { return file_own(out, NULL, "sounds.drip"); }
+// The panel and the file have the same sounds now. Takes `bytes`.
+static void book_same(Editor *e, unsigned char *bytes, size_t length, unsigned long long changed) {
+    unsigned char *copy = bytes ? malloc(length) : NULL;
+    if (copy) memcpy(copy, bytes, length);
+    book_share(copy, copy ? length : 0, changed);
+    free(e->base);
+    e->base = bytes, e->base_length = bytes ? length : 0, e->book = changed;
+    e->broken = false;
+}
 
-static void book_save(Editor *e) {
-    char path[PATH_ROOM];
+// Your own sounds are one file that every drip of yours shares. This brings in what is new in it,
+// and what changed here since the last time stays.
+static void book_load(Editor *e, const char *path) {
+    unsigned long long changed = file_changed(path);
+    if (changed == e->book) return;
+    e->book = changed;
     size_t n;
-    unsigned char *bytes = give(e, F_BOOK, &n);
-    if (!book_path(path)) { free(bytes); return; }
-    if (bytes) file_replace(path, bytes, n);
-    else if (n == 0) file_remove(path); // the last one was thrown away
-    e->book = file_changed(path);
+    unsigned char *bytes = file_read(path, &n);
+    if (bytes && drip_panel_merge(&e->panel, e->base ? e->base : bytes, e->base_length, bytes, n) >= 0) return book_same(e, bytes, n, changed);
+    e->broken = changed != 0;
     free(bytes);
 }
 
-static void book_load(Editor *e) {
-    char path[PATH_ROOM];
+static void book_save(Editor *e) {
+    char path[PATH_ROOM], aside[PATH_ROOM], name[32] = "sounds broken.drip";
+    e->unsaved = true; // until it worked
     if (!book_path(path)) return;
-    e->book = file_changed(path);
+    book_load(e, path);
+    // Someone may still save what is in a broken file, so it moves out of the way.
+    for (int i = 2; e->broken && i < 100; i++) {
+        if (file_own(aside, NULL, name) && file_move(path, aside)) e->broken = false;
+        snprintf(name, sizeof name, "sounds broken %d.drip", i);
+    }
     size_t n;
-    unsigned char *bytes = file_read(path, &n);
+    unsigned char *bytes = give(e, F_BOOK, &n);
     if (!bytes) return;
-    // A broken file is kept beside the next one, as someone may still save what is in it.
-    if (drip_panel_restore(&e->panel, bytes, n) < 0 && file_own(path, NULL, "sounds broken.drip")) file_replace(path, bytes, n);
-    free(bytes);
+    if (e->broken || !file_replace(path, bytes, n)) return book_share(bytes, n, e->book); // for now only this program has it
+    e->unsaved = false;
+    book_same(e, bytes, n, file_changed(path));
 }
 
 // Another drip that is open may have saved a sound.
@@ -1007,7 +1082,8 @@ static void book_follow(Editor *e, double now) {
     char path[PATH_ROOM];
     if (now < e->looked + 2) return;
     e->looked = now;
-    if (!drip_panel_typing(&e->panel) && book_path(path) && file_changed(path) != e->book) book_load(e);
+    if (e->unsaved) book_save(e);
+    else if (!drip_panel_typing(&e->panel) && book_path(path)) book_load(e, path);
 }
 
 // A dragged file has to stay after the drag, as nobody says when a host has read it.
@@ -1138,6 +1214,7 @@ Picture editor_tick(Editor *e) {
         atomic_flag_clear_explicit(&d->looking, memory_order_release);
     }
     editor_hear(e);
+    if (atomic_load(&d->active)) drip_panel_answered(&e->panel); // `answer` does it, at the right moment
     size_t n = (size_t)e->w * (size_t)e->h;
     int count = drip_panel_frame(&e->panel, e->front, n, e->back, n, e->w, e->h, (float)(dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt), e->telemetry, TELEMETRY, e->rects, RECTS);
     if (e->window) {
@@ -1199,10 +1276,12 @@ static uint32_t editor_release(Editor *e) {
     uint32_t left = atomic_fetch_sub(&e->refs, 1) - 1;
     if (left == 0) {
         view_shut(e);
+        if (e->unsaved) book_save(e);
         if (e->drip->editor == e) e->drip->editor = NULL;
         drip_release(e->drip);
         free(e->front);
         free(e->back);
+        free(e->base);
         free(e);
     }
     return left;
@@ -1333,7 +1412,9 @@ static struct Steinberg_IPlugView *CALL controller_view(void *p, Steinberg_FIDSt
     e->width = d->width ? d->width : 1080;
     e->height = d->height ? d->height : 738;
     drip_panel_init(&e->panel);
-    book_load(e); // first, as the project may play one of those
+    char path[PATH_ROOM];
+    if (book_path(path)) book_load(e, path); // first, as the project may play one of those
+    for (float out[2]; drip_panel_poll(&e->panel, out, 2);) {} // that was nobody's doing
     for (int i = 0; i < SLOTS; i++) editor_value(e, i, atomic_load(&d->values[i]));
     editor_skin(e, atomic_load(&d->skin));
     for (int i = 0; i < SETTINGS; i++) editor_rule(e, i, atomic_load(&d->rules[i]));
@@ -1448,11 +1529,11 @@ EXPORT struct Steinberg_IPluginFactory *CALL GetPluginFactory(void) { return (st
 
 #if defined(_WIN32)
 EXPORT bool InitDll(void) { return true; }
-EXPORT bool ExitDll(void) { return true; }
+EXPORT bool ExitDll(void) { book_share(NULL, 0, 0); return true; }
 #elif defined(__APPLE__)
 EXPORT bool bundleEntry(void *bundle) { (void)bundle; return true; }
-EXPORT bool bundleExit(void) { return true; }
+EXPORT bool bundleExit(void) { book_share(NULL, 0, 0); return true; }
 #else
 EXPORT bool ModuleEntry(void *module) { (void)module; return true; }
-EXPORT bool ModuleExit(void) { return true; }
+EXPORT bool ModuleExit(void) { book_share(NULL, 0, 0); return true; }
 #endif

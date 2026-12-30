@@ -229,9 +229,13 @@ pub fn c_panel_restore(mut p: Panel, bytes: [u8]) -> i32 { p.restore_book(bytes)
 @export("drip_panel_merge")
 pub fn c_panel_merge(mut p: Panel, base: [u8], theirs: [u8]) -> i32 { p.merge_book(base, theirs) }
 
+/// The host brings what belongs to the number of a sound itself, as below, so the panel needn't.
+/// Call it after the values you pass on, before the next frame.
+@export("drip_panel_answered")
+pub fn c_panel_answered(mut p: Panel) { p.answered() }
+
 /// For a host without an open panel: the number of a sound changed from `was`, and nothing else.
-/// Give all 74 parameters and the deep values of a sound as they are now, with the new number, and
-/// the book. Returns 1 when `row` has something else to set. It asks for no memory.
+/// Give all 74 parameters and then all deep values as they are now, with the new number, and the book. Returns 1 when `row` has something else to set. It asks for no memory.
 @export("drip_book_answer")
 pub fn c_book_answer(book: [u8], was: i32, mut row: [f32]) -> i32 { answer_from(book, was, mut row) }
 

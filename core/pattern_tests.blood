@@ -1,0 +1,113 @@
+namespace drip
+
+fn deep_at_rest() -> [f32; 640] {
+    let d = [0.0; 640]
+    for i in 0..640 { d[i] = deep_rest(i) }
+    d
+}
+
+fn plain_tune() -> Tune {
+    let t = read_tune([0.0; 74], deep_at_rest())
+    t.pitch[0] = 13
+    t.pitch[4] = 20
+    t
+}
+
+fn Bunch.is(b: Bunch, notes: [i32], n: i32) -> bool {
+    for i in 0..n.to_u64() { if b.note[i] != notes[i] { return false } }
+    b.n == n
+}
+
+fn eased(scale: i32, root: i32, finger: i32) -> [f32; 640] {
+    let d = deep_at_rest()
+    d[D_SCALE] = choice_value(scale, SCALE_COUNT)
+    d[D_ROOT] = choice_value(root, 12)
+    d[D_FINGER] = choice_value(finger, 5)
+    d
+}
+
+test "a pattern at rest is sixteen plain steps" {
+    let t = read_tune([0.0; 74], deep_at_rest())
+    assert t.len == 16
+    for i in 0..64 { assert t.pitch[i] == 0 && !t.tie[i] && t.again[i] == 0 && t.luck[i] == 0 }
+    assert t.volume(0) == 0.95 && t.volume(2) == 0.75 && t.volume(5) == 0.62
+}
+
+test "a note has the steps that hold it" {
+    let t = plain_tune()
+    t.tie[1] = true
+    t.tie[2] = true
+    assert t.end(0) == 3 && t.head(2) == 0 && t.head(3) == 3
+    t.erase(0)
+    assert t.pitch[0] == 0 && !t.tie[1] && !t.tie[2] && t.pitch[4] == 20
+}
+
+test "turning goes round the end, and doubling repeats" {
+    let t = plain_tune()
+    t.turn(-1)
+    assert t.pitch[15] == 13 && t.pitch[3] == 20
+    t.turn(1)
+    assert t.pitch[0] == 13 && t.pitch[4] == 20
+    t.double()
+    t.double()
+    t.double()
+    assert t.len == 64 && t.pitch[48] == 13 && t.pitch[52] == 20
+}
+
+test "keys play what is written on them until you choose something" {
+    let d = deep_at_rest()
+    for n in 0i32..128i32 { assert ease_note(d, n) == n }
+    assert bunch(d, 0, 60, false).is([60], 1)
+    assert bunch(d, 2, 60, false).n == 3
+}
+
+test "every key finds the scale" {
+    for s in 1i32..SCALE_COUNT {
+        for r in 0i32..12i32 {
+            let d = eased(s, r, 0)
+            for n in 12i32..116i32 {
+                assert in_scale(scale_notes(d), ease_note(d, n))
+                assert (ease_note(d, n) - n).abs() <= 2
+            }
+        }
+    }
+}
+
+test "the white keys walk the scale, up from its first note" {
+    let d = eased(2, 9, 0)
+    d[D_WHITE] = 1.0
+    // a minor, from the c in the middle: a b c d e f g a
+    let want = [57i32, 59, 60, 62, 64, 65, 67, 69]
+    let keys = [60i32, 62, 64, 65, 67, 69, 71, 72]
+    for i in 0..8 { assert ease_note(d, keys[i]) == want[i] }
+}
+
+test "one finger plays a chord of the scale" {
+    let d = eased(1, 0, 2)
+    assert bunch(d, 0, 60, false).is([60, 64, 67], 3)
+    assert bunch(d, 0, 62, false).is([62, 65, 69], 3)
+    assert bunch(d, 0, 71, false).is([71, 74, 77], 3)
+    assert bunch(eased(1, 0, 3), 0, 67, false).is([67, 71, 74, 77], 4)
+    assert bunch(eased(1, 0, 4), 0, 60, false).is([60, 64, 67, 71, 74], 5)
+    assert bunch(eased(2, 0, 1), 0, 60, false).is([60, 67], 2)
+    d[D_OPEN] = 1.0
+    d[D_BASS] = 1.0
+    let b = bunch(d, 0, 60, false)
+    assert b.is([48, 60, 67, 76], 4) && b.own == 1
+    // one note at a time where the sound plays just one
+    assert bunch(d, 0, 60, true).is([60], 1)
+}
+
+test "chords climb in every scale and stay on the keyboard" {
+    for s in 1i32..SCALE_COUNT {
+        for f in 1i32..5i32 {
+            let d = eased(s, 7, f)
+            d[D_BASS] = 1.0
+            for n in 0i32..128i32 {
+                let b = bunch(d, 0, n, false)
+                for i in 1..b.n.to_u64() { assert b.note[i] > b.note[i - 1] }
+                for i in 0..b.n.to_u64() { assert b.note[i] >= 0 && b.note[i] < 128 && in_scale(scale_notes(d), b.note[i]) }
+            }
+        }
+    }
+}

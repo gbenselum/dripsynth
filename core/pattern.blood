@@ -1,32 +1,1012 @@
 /// Patterns: longer than sixteen steps, and out of the synth as MIDI.
 namespace drip
 
-pub fn pattern_rest(id: u64) -> f32 { 0.0 }
+/// How many steps play, 1 to 64.
+pub const D_LEN: u64 = 384
+/// The pitches of steps 17 to 64. The first sixteen are parameters.
+pub const D_NOTE: u64 = 385
+/// How loud each step is. 0 is the usual: a little louder on the beat.
+pub const D_LOUD: u64 = 433
+/// What else a step does: 1 when it is tied to the one before, 2 for each time it hits again,
+/// and 8 for each quarter it is less likely to play.
+pub const D_FEEL: u64 = 497
+const D_PATTERN_END: u64 = 561
 
-pub fn pattern_choices(id: u64) -> i32 { 0 }
+const LONGEST: i32 = 64
+const PITCHES: i32 = 26
 
-pub fn pattern_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+pub fn pattern_rest(id: u64) -> f32 { if id == D_LEN { choice_value(15, LONGEST) } else { 0.0 } }
 
-pub fn pattern_name(id: u64, mut l: Label) {}
+pub fn pattern_choices(id: u64) -> i32 {
+    if id == D_LEN { return LONGEST }
+    if id < D_LOUD { return PITCHES }
+    if id >= D_FEEL && id < D_PATTERN_END { return 32 }
+    0
+}
 
-/// Writes the pattern as a MIDI file. Returns its length, and writes nothing where it doesn't fit.
-fn Panel.pattern_file(p: Panel, mut out: [u8]) -> u32 { 0u32 }
+pub fn pattern_text(id: u64, v: f32, mut l: Label) {
+    if id == D_LEN { return l.number(choice(v, LONGEST) + 1) }
+    if id < D_LOUD { return describe(P_STEP0, v, mut l) }
+    percent(v, mut l)
+}
+
+pub fn pattern_name(id: u64, mut l: Label) { if id == D_LEN { l.add("pattern length") } }
+
+// ---- a tune, unpacked
+
+/// All sixty-four steps in plain numbers.
+@repr(C)
+@derive(Copy)
+pub struct Tune {
+    len: i32,
+    /// 0 is silent, and 1 is the lowest note.
+    pitch: [i32; 64],
+    loud: [f32; 64],
+    /// Tied to the step before: a silent one holds its note, and another slides to its own.
+    tie: [bool; 64],
+    /// How often it hits, beyond the first time.
+    again: [i32; 64],
+    /// How many quarters less likely it is.
+    luck: [i32; 64],
+}
+
+fn pattern_len(deep: [f32; 640]) -> i32 { choice(deep[D_LEN], LONGEST) + 1 }
+
+fn pitch_at(params: [f32; 74], deep: [f32; 640], at: u64) -> i32 {
+    choice(if at < 16 { params[P_STEP0 + at] } else { deep[D_NOTE + at - 16] }, PITCHES)
+}
+
+fn feel_at(deep: [f32; 640], at: u64) -> i32 { choice(deep[D_FEEL + at], 32) }
+
+/// How loud a step is that was never touched.
+fn usual_loud(at: i32) -> f32 { if at % 4 == 0 { 0.95 } else if at % 2 == 0 { 0.75 } else { 0.62 } }
+
+fn read_tune(params: [f32; 74], deep: [f32; 640]) -> Tune {
+    let t = Tune { len: pattern_len(deep), pitch: [0; 64], loud: [0.0; 64], tie: [false; 64], again: [0; 64], luck: [0; 64] }
+    for i in 0..64 {
+        let feel = feel_at(deep, i)
+        t.pitch[i] = pitch_at(params, deep, i)
+        t.loud[i] = deep[D_LOUD + i]
+        t.tie[i] = feel % 2 == 1
+        t.again[i] = feel / 2 % 4
+        t.luck[i] = feel / 8
+    }
+    t
+}
+
+fn Tune.volume(t: Tune, i: u64) -> f32 { if t.loud[i] > 0.0 { std.f32.max(t.loud[i], 0.05) } else { usual_loud(i.to_i32()) } }
+
+fn Tune.holds(t: Tune, i: u64) -> bool { t.pitch[i] == 0 && t.tie[i] }
+
+/// The step a held one belongs to, or itself.
+fn Tune.head(t: Tune, at: u64) -> u64 {
+    let i = at
+    while i > 0 && t.holds(i) { i -= 1 }
+    i
+}
+
+/// The first step after a note.
+fn Tune.end(t: Tune, at: u64) -> u64 {
+    let i = at + 1
+    while i < 64 && t.holds(i) { i += 1 }
+    i
+}
+
+/// Makes one step silent and plain again.
+fn Tune.wipe(mut t: Tune, i: u64) {
+    t.pitch[i] = 0
+    t.loud[i] = 0.0
+    t.tie[i] = false
+    t.again[i] = 0
+    t.luck[i] = 0
+}
+
+fn Tune.take(mut t: Tune, i: u64, from: Tune, j: u64) {
+    t.pitch[i] = from.pitch[j]
+    t.loud[i] = from.loud[j]
+    t.tie[i] = from.tie[j]
+    t.again[i] = from.again[j]
+    t.luck[i] = from.luck[j]
+}
+
+/// Takes a note away, with the steps that hold it.
+fn Tune.erase(mut t: Tune, at: u64) { for i in at..t.end(at) { t.wipe(i) } }
+
+fn Tune.turn(mut t: Tune, by: i32) {
+    let old = t
+    for i in 0..t.len { t.take(((i + by + t.len) % t.len).to_u64(), old, i.to_u64()) }
+}
+
+fn Tune.double(mut t: Tune) {
+    if t.len > 32 { return }
+    let old = t
+    for i in 0..t.len.to_u64() { t.take(i + t.len.to_u64(), old, i) }
+    t.len = t.len * 2
+}
+
+/// Puts a changed tune back, and tells the host what is new.
+fn Panel.lay(mut p: Panel, t: Tune) {
+    p.put(D_LEN, choice_value(t.len - 1, LONGEST))
+    for i in 0..64 {
+        let v = choice_value(t.pitch[i], PITCHES)
+        if i < 16 { p.set(P_STEP0 + i, v) } else { p.put(D_NOTE + i - 16, v) }
+        p.put(D_LOUD + i, t.loud[i])
+        p.put(D_FEEL + i, choice_value((if t.tie[i] { 1 } else { 0 }) + t.again[i] * 2 + t.luck[i] * 8, 32))
+    }
+    p.focus = -1
+    p.stale = 1
+}
+
+// ---- playing it
+
+/// What the sequencer still has to do for the note that sounds.
+@repr(C)
+pub struct Tail {
+    /// Hits that are left of this step, when the next one is due, and how far apart they are.
+    left: i32,
+    note: i32,
+    vel: f32,
+    at: f64,
+    gap: f64,
+    /// How long each one but the last sounds, and when the last one ends.
+    gate: f64,
+    end: f64,
+    dice: u32,
+}
+
+/// Plays step `at` of the pattern.
+fn Engine.play_step(mut e: Engine, at: i32, gate: f64) {
+    let len = pattern_len(e.deep)
+    let i = at.to_u64()
+    e.step = at
+    e.tail.left = 0
+    let pitch = pitch_at(e.target, e.deep, i)
+    let feel = feel_at(e.deep, i)
+    let tied = feel % 2 == 1
+    let luck = feel / 8
+    let skip = false
+    if pitch > 0 && luck > 0 {
+        e.tail.dice = e.tail.dice.wrapping_mul(1664525u32).wrapping_add(1013904223u32)
+        skip = (e.tail.dice >> 30u32).to_i32() < luck
+    }
+    if pitch == 0 || skip {
+        // a long note may have been cut short since it started
+        if (skip || !tied) && gate < 900.0 { e.seq_off = std.f64.min(e.seq_off, e.beat + 0.6) }
+        return
+    }
+    let more = 0
+    while more < len - 1 {
+        let k = ((at + more + 1) % len).to_u64()
+        if pitch_at(e.target, e.deep, k) > 0 || feel_at(e.deep, k) % 2 == 0 { break }
+        more += 1
+    }
+    let after = ((at + more + 1) % len).to_u64()
+    let slides = pitch_at(e.target, e.deep, after) > 0 && feel_at(e.deep, after) % 2 == 1
+    let loud = e.deep[D_LOUD + i]
+    let vel = if loud > 0.0 { std.f32.max(loud, 0.05) } else { usual_loud(at) }
+    let note = 48 + (choice(e.target[P_OCT], 5) - 2) * 12 + pitch - 13
+    let slid = tied && e.seq_note >= 0 && e.slide_to(note)
+    if !slid {
+        if e.seq_note >= 0 {
+            let old = e.seq_note
+            e.stop(old, SEQ)
+        }
+        e.start(note, vel, SEQ)
+    }
+    e.seq_note = note
+    let hold = more.to_f64()
+    let hits = feel / 2 % 4 + 1
+    if hits == 1 {
+        e.seq_off = e.beat + hold + (if slides { 2.0 } else { gate })
+        return
+    }
+    // late steps have less room, and the ones before them more
+    let swing = e.target[P_SWING].to_f64() * 0.5
+    let gap = (1.0 + (if at % 2 == 0 { swing } else { -swing })) / hits.to_f64()
+    let part = gap * std.f64.min(gate, 1.0)
+    e.tail.left = hits - 1
+    e.tail.note = note
+    e.tail.vel = vel
+    e.tail.gap = gap
+    e.tail.gate = part
+    e.tail.at = e.beat + gap
+    e.tail.end = e.beat + hold + (if slides { 2.0 } else if gate > 900.0 { gate } else { gap * (hits - 1).to_f64() + part })
+    e.seq_off = e.beat + part
+}
+
+/// Moves the voice that sounds to another note, without a new start.
+fn Engine.slide_to(mut e: Engine, note: i32) -> bool {
+    for i in 0..VOICES {
+        if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].source == SEQ && e.voices[i].note == e.seq_note {
+            slur_voice(mut e.voices[i], note, e.target[P_GLIDE] > 0.01)
+            e.last_pitch = note.to_f32()
+            return true
+        }
+    }
+    false
+}
+
+/// Hits again inside a step, when it is time to.
+fn Engine.hit_again(mut e: Engine) {
+    if e.tail.left == 0 || e.beat < e.tail.at { return }
+    if e.seq_note >= 0 {
+        let old = e.seq_note
+        e.stop(old, SEQ)
+    }
+    let t = e.tail
+    e.start(t.note, t.vel, SEQ)
+    e.seq_note = t.note
+    e.tail.left = t.left - 1
+    e.tail.at = t.at + t.gap
+    e.seq_off = if t.left == 1 { t.end } else { t.at + t.gate }
+}
+
+/// The host jumped: what is held ends as far from here as it would have.
+fn Engine.shift_tail(mut e: Engine, by: f64) {
+    e.seq_off += by
+    e.tail.at += by
+    e.tail.end += by
+}
 
 // ---- the page
 
-pub const PATTERN_DIALS: u64 = 0
+/// What the big sequencer shows.
+@repr(C)
+pub struct Roll {
+    /// Which sixteen steps are in sight.
+    bar: i32,
+    /// What the lane below the notes shows: how loud, how likely, how often, or slides.
+    lane: i32,
+    /// Whether only the notes of the scale are in sight.
+    fold: i32,
+    /// What the hand does, where it began, and where it was last.
+    doing: i32,
+    from: i32,
+    at: i32,
+    row: i32,
+    grew: i32,
+    changed: i32,
+    /// The step that plays, and the host's tempo.
+    now: i32,
+    /// The step that played before it, and whether only that changed in the picture.
+    was: i32,
+    hop: i32,
+    bpm: f32,
+    /// Which notes sound, for the keys on the page of easy ways to play.
+    sound: u32,
+    before: Tune,
+}
 
-pub fn pattern_dial(p: Panel, i: u64) -> Dial { no_dial() }
+const LANES: [str; 4] = ["loud", "chance", "repeat", "slide"]
+const TOOLS: [str; 11] = ["", "", "-", "+", "clear", "random", "<", ">", "", "", "double"]
+const DRUMS: [str; 11] = ["kick", "snare", "rim", "clap", "hat", "open", "tom", "crash", "ride", "bell", "shake"]
+
+const GX: f32 = 134.0
+const GY: f32 = 134.0
+const CELL: f32 = 62.5
+const GH: f32 = 270.0
+const LANE_Y: f32 = 412.0
+const LANE_H: f32 = 52.0
+const MAP_Y: f32 = 101.0
+/// How wide sixteen steps are in the overview, and each of them inside its box.
+const MAP_BAR: f32 = 104.0
+const MAP_CELL: f32 = 6.0
+
+// what the hand does
+const PAINTS: i32 = 1
+const MOVES: i32 = 2
+const STRETCHES: i32 = 3
+const LENGTHENS: i32 = 4
+const TURNS: i32 = 5
+const LEVELS: i32 = 6
+
+const B_KEYS: u64 = 0
+const B_GRID: u64 = 1
+const B_LANE: u64 = 2
+const B_MAP: u64 = 3
+const B_FOLD: u64 = 4
+const B_WHICH: u64 = 5
+const B_LESS: u64 = 6
+const B_MORE: u64 = 7
+const B_CLEAR: u64 = 8
+const B_RANDOM: u64 = 9
+const B_LEFT: u64 = 10
+const B_RIGHT: u64 = 11
+const B_DOWN: u64 = 12
+const B_UP: u64 = 13
+const B_DOUBLE: u64 = 14
+const B_MIDI: u64 = 15
+pub const PATTERN_DIALS: u64 = 16
+
+fn patch_of(x: f32, y: f32, w: f32, h: f32) -> Dial { Dial { shape: .Area, id: 0, x: x, y: y, w: w, h: h, name: "", tone: 0 } }
+
+/// A button of the row on top, which draws itself.
+fn tool(x: f32, w: f32) -> Dial { Dial { shape: .Button, id: 0, x: x, y: MAP_Y, w: w, h: 26.0, name: "", tone: 1 } }
+
+pub fn pattern_dial(p: Panel, i: u64) -> Dial {
+    match i {
+        B_KEYS => patch_of(66.0, GY, 64.0, GH)
+        B_GRID => patch_of(GX, GY, CELL * 16.0, GH)
+        B_LANE => patch_of(GX, LANE_Y, CELL * 16.0, LANE_H)
+        B_MAP => patch_of(GX, MAP_Y, MAP_BAR * 4.0 + 6.0, 26.0)
+        B_FOLD => tool(66.0, 60.0)
+        B_WHICH => Dial { shape: .Button, id: 0, x: 66.0, y: LANE_Y, w: 60.0, h: LANE_H, name: "", tone: 1 }
+        B_LESS => tool(562.0, 24.0)
+        B_MORE => tool(618.0, 24.0)
+        B_CLEAR => tool(650.0, 62.0)
+        B_RANDOM => tool(716.0, 80.0)
+        B_LEFT => tool(800.0, 26.0)
+        B_RIGHT => tool(829.0, 26.0)
+        B_DOWN => tool(858.0, 26.0)
+        B_UP => tool(887.0, 26.0)
+        B_DOUBLE => tool(917.0, 76.0)
+        B_MIDI => tool(997.0, 137.0)
+        _ => no_dial()
+    }
+}
+
+fn Panel.tune(p: Panel) -> Tune { read_tune(p.params, p.deep) }
+
+fn Panel.drums(p: Panel) -> bool { choice(p.params[P_KIT], KIT_COUNT + 1) > 0 }
+
+/// The note a pitch plays.
+fn Panel.note_of(p: Panel, pitch: i32) -> i32 { 35 + pitch + p.shift() }
+
+/// The pitches in sight, from the top down.
+struct Rows { n: i32, pitch: [i32; 25] }
+
+fn Panel.rows(p: Panel, t: Tune) -> Rows {
+    let r = Rows { n: 0, pitch: [0; 25] }
+    let drums = p.drums()
+    let scale = scale_notes(p.deep)
+    for k in 0..25 {
+        let pitch = 25 - k.to_i32()
+        let note = p.note_of(pitch)
+        let show = true
+        if drums {
+            // each drum once, at its lowest note
+            for low in 1i32..pitch { if drum_of(p.note_of(low)) == drum_of(note) { show = false } }
+        } else if p.roll_view.fold == 1 {
+            show = (scale >> (note % 12).to_u32()) & 1u32 == 1u32
+            for i in 0..64 { if t.pitch[i] == pitch { show = true } }
+        }
+        if show {
+            r.pitch[r.n.to_u64()] = pitch
+            r.n += 1
+        }
+    }
+    r
+}
+
+/// Which row a pitch is in, or -1.
+fn Panel.row_of(p: Panel, r: Rows, pitch: i32) -> i32 {
+    for i in 0..r.n {
+        let here = r.pitch[i.to_u64()]
+        if here == pitch || (p.drums() && pitch > 0 && drum_of(p.note_of(here)) == drum_of(p.note_of(pitch))) { return i }
+    }
+    -1
+}
+
+/// A sound that brings a tune of its own plays it as it was written: sixteen plain steps. The
+/// notes you had after those stay where they are, past the end.
+fn Panel.new_tune(mut p: Panel, row: [f32; 74]) {
+    let same = true
+    for i in P_STEP0..P_TONE { if row[i] != p.params[i] { same = false } }
+    if same { return }
+    p.put(D_LEN, pattern_rest(D_LEN))
+    for i in 0..16 {
+        p.put(D_LOUD + i, 0.0)
+        p.put(D_FEEL + i, 0.0)
+    }
+}
+
+/// Lets you hear a note, unless something else plays or would change it.
+fn Panel.try_note(mut p: Panel, pitch: i32) {
+    if p.params[P_PLAY] >= 0.5 || choice(p.params[P_ARP], 4) > 0 || choice(p.params[P_CHORD], 4) > 0 || easy(p.deep) { return }
+    p.release_key()
+    p.key_note = p.note_of(pitch)
+    p.send(EV_ON, p.key_note, 0.8)
+}
+
+/// Where a step starts in the overview.
+fn map_x(step: i32) -> f32 { GX + (step / 16).to_f32() * MAP_BAR + 4.0 + (step % 16).to_f32() * MAP_CELL }
+
+/// And where the pattern ends: between two boxes, when it ends with one.
+fn map_end(len: i32) -> f32 { if len % 16 == 0 { GX + (len / 16).to_f32() * MAP_BAR } else { map_x(len) } }
+
+fn column_at(x: f32) -> i32 { std.num.clamp(((x - GX) / CELL).to_i32(), 0, 15) }
+
+fn row_at(r: Rows, y: f32) -> i32 { std.num.clamp(((y - GY) / GH * r.n.to_f32()).to_i32(), 0, r.n - 1) }
 
 /// A button or an area was pressed. `x` and `y` are where, in units.
-fn Panel.pattern_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+fn Panel.pattern_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    let t = p.tune()
+    p.roll_view.before = t
+    p.roll_view.doing = 0
+    p.roll_view.changed = 0
+    p.roll_view.row = -1
+    match i {
+        B_GRID => p.press_grid(t, x, y)
+        B_KEYS => p.pattern_drag(i, x, y, false)
+        B_LANE => {
+            p.roll_view.doing = LEVELS
+            let at = p.roll_view.bar * 16 + column_at(x)
+            p.roll_view.at = at
+            // a slide goes on or off, and the rest of the stroke does the same
+            p.roll_view.from = if t.tie[at.to_u64()] { 0 } else { 1 }
+            if double && p.roll_view.lane == 0 {
+                t.loud[t.head(at.to_u64())] = 0.0
+                p.roll_view.doing = 0
+                p.lay(t)
+            } else {
+                p.pattern_drag(i, x, y, false)
+            }
+        }
+        B_MAP => {
+            p.roll_view.doing = if (x - map_end(t.len)).abs() < 8.0 { LENGTHENS } else { TURNS }
+            if p.roll_view.doing == TURNS { p.pattern_drag(i, x, y, false) }
+        }
+        B_FOLD => p.roll_view.fold = 1 - p.roll_view.fold
+        B_WHICH => p.roll_view.lane = (p.roll_view.lane + 1) % 4
+        B_LESS | B_MORE => {
+            t.len = std.num.clamp(t.len + (if i == B_MORE { 1 } else { -1 }), 1, LONGEST)
+            p.lay(t)
+        }
+        B_CLEAR => {
+            for k in 0..64 { t.wipe(k) }
+            p.lay(t)
+        }
+        B_RANDOM => p.make_up(t)
+        B_LEFT | B_RIGHT => {
+            t.turn(if i == B_RIGHT { 1 } else { -1 })
+            p.lay(t)
+        }
+        B_DOWN | B_UP => p.lift_tune(t, i == B_UP)
+        B_DOUBLE => {
+            t.double()
+            p.lay(t)
+        }
+        _ => {}
+    }
+    p.stale = 1
+}
+
+fn Panel.press_grid(mut p: Panel, tune: Tune, x: f32, y: f32) {
+    let t = tune
+    let r = p.rows(t)
+    let row = row_at(r, y)
+    let at = p.roll_view.bar * 16 + column_at(x)
+    let head = t.head(at.to_u64())
+    p.roll_view.at = at
+    p.roll_view.row = row
+    let pitch = r.pitch[row.to_u64()]
+    if t.pitch[head] > 0 && p.row_of(r, t.pitch[head]) == row {
+        let end = GX + (t.end(head).to_i32() - p.roll_view.bar * 16).to_f32() * CELL
+        p.roll_view.from = head.to_i32()
+        p.roll_view.grew = at - head.to_i32()
+        p.roll_view.doing = if x > end - 16.0 && !p.drums() { STRETCHES } else { MOVES }
+        p.try_note(t.pitch[head])
+        return
+    }
+    p.roll_view.doing = PAINTS
+    // a note past the end makes the pattern longer
+    if at >= t.len { t.len = (at / 4 + 1) * 4 }
+    t.pitch[at.to_u64()] = pitch
+    t.tie[at.to_u64()] = false
+    p.lay(t)
+    p.try_note(pitch)
+}
+
+/// Where a stroke from one step to another starts, counting from the left: a step that the hand
+/// has left keeps what it got.
+fn stroke_from(was: i32, at: i32) -> i32 { if at > was { was + 1 } else { at } }
+
+fn stroke_to(was: i32, at: i32) -> i32 { if at < was { was - 1 } else { at } }
 
 /// An area that is held was dragged.
-fn Panel.pattern_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+fn Panel.pattern_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
+    let t = p.tune()
+    if i == B_MIDI {
+        if p.roll_view.changed == 0 && ((x - 1073.0).abs() > 63.0 || (y - 114.0).abs() > 15.0) {
+            p.roll_view.changed = 1
+            p.send(EV_DRAG, F_MIDI, 0.0)
+        }
+        return
+    }
+    if i == B_MAP {
+        if p.roll_view.doing == LENGTHENS {
+            let bar = std.f32.floor((x - GX) / MAP_BAR)
+            let more = std.num.clamp(((x - GX - bar * MAP_BAR - 4.0) / MAP_CELL + 0.5).to_i32(), 0, 16)
+            t.len = std.num.clamp(bar.to_i32() * 16 + more, 1, LONGEST)
+            if t.len != p.tune().len { p.lay(t) }
+        } else {
+            p.roll_view.bar = std.num.clamp(((x - GX) / MAP_BAR).to_i32(), 0, 3)
+            p.stale = 1
+        }
+        return
+    }
+    if i == B_KEYS || i == B_GRID {
+        let r = p.rows(p.roll_view.before)
+        let row = row_at(r, y)
+        let pitch = r.pitch[row.to_u64()]
+        if i == B_KEYS {
+            if row != p.roll_view.row { p.try_note(pitch) }
+            p.roll_view.row = row
+            return
+        }
+        return p.drag_grid(t, row, pitch, x)
+    }
+    if i == B_LANE && p.roll_view.doing == LEVELS {
+        let at = p.roll_view.bar * 16 + column_at(x)
+        let up = 1.0 - std.f32.clamp((y - LANE_Y - 3.0) / (LANE_H - 6.0), 0.0, 1.0)
+        for k in stroke_from(p.roll_view.at, at)..stroke_to(p.roll_view.at, at) + 1 {
+            let j = t.head(k.to_u64())
+            if t.pitch[j] == 0 { continue }
+            match p.roll_view.lane {
+                0 => t.loud[j] = std.f32.max(up, 0.05)
+                1 => t.luck[j] = std.num.clamp(((1.0 - up) * 4.0).to_i32(), 0, 3)
+                2 => t.again[j] = std.num.clamp((up * 4.0).to_i32(), 0, 3)
+                _ => { if j == k.to_u64() { t.tie[j] = p.roll_view.from == 1 } }
+            }
+        }
+        p.roll_view.at = at
+        p.lay(t)
+    }
+}
 
-fn Panel.pattern_drop(mut p: Panel, i: u64) {}
+fn Panel.drag_grid(mut p: Panel, now: Tune, row: i32, pitch: i32, x: f32) {
+    let at = p.roll_view.bar * 16 + column_at(x)
+    if at == p.roll_view.at && (row == p.roll_view.row || p.roll_view.doing == STRETCHES) { return }
+    if row != p.roll_view.row && p.roll_view.doing != STRETCHES { p.try_note(pitch) }
+    let t = now
+    let was = p.roll_view.before
+    let from = p.roll_view.from.to_u64()
+    if p.roll_view.doing == PAINTS {
+        for k in stroke_from(p.roll_view.at, at)..stroke_to(p.roll_view.at, at) + 1 {
+            t.pitch[k.to_u64()] = pitch
+            t.tie[k.to_u64()] = false
+            if k >= t.len { t.len = (k / 4 + 1) * 4 }
+        }
+    } else if p.roll_view.doing == STRETCHES {
+        t = was
+        for k in from + 1..was.end(from) { t.wipe(k) }
+        for k in p.roll_view.from + 1..std.num.min(at + 1, t.len) {
+            t.wipe(k.to_u64())
+            t.tie[k.to_u64()] = true
+        }
+    } else if p.roll_view.doing == MOVES {
+        let size = (was.end(from) - from).to_i32()
+        let to = std.num.clamp(at - p.roll_view.grew, 0, std.num.max(t.len - size, 0))
+        t = was
+        t.erase(from)
+        for k in 0..size { t.take((to + k).to_u64(), was, from + k.to_u64()) }
+        // what the note now covers the start of is silent, rather than held by this one
+        let next = (to + size).to_u64()
+        if next < 64 && was.holds(next) && next != from { t.tie[next] = false }
+        // across a drum's row it stays the hit it was
+        if row != p.row_of(p.rows(was), was.pitch[from]) { t.pitch[to.to_u64()] = pitch }
+    }
+    p.roll_view.at = at
+    p.roll_view.row = row
+    p.roll_view.changed = 1
+    p.lay(t)
+}
 
-fn Panel.pattern_wheel(mut p: Panel, i: u64, delta: f32) {}
+fn Panel.pattern_drop(mut p: Panel, i: u64) {
+    if i == B_GRID && p.roll_view.doing == MOVES && p.roll_view.changed == 0 {
+        // a click on a note takes it away
+        let t = p.tune()
+        t.erase(p.roll_view.from.to_u64())
+        p.lay(t)
+    }
+    if i == B_MIDI && p.roll_view.changed == 0 { p.send(EV_SAVE, F_MIDI, 0.0) }
+    if i == B_GRID || i == B_KEYS { p.release_key() }
+    p.roll_view.doing = 0
+}
+
+fn Panel.pattern_wheel(mut p: Panel, i: u64, delta: f32) {
+    if i == B_LANE && p.roll_view.lane == 0 {
+        let t = p.tune()
+        let j = t.head((p.roll_view.bar * 16 + column_at(p.x)).to_u64())
+        if t.pitch[j] == 0 { return }
+        t.loud[j] = std.f32.clamp(t.volume(j) + delta * 0.04, 0.05, 1.0)
+        return p.lay(t)
+    }
+    if i != B_GRID && i != B_MAP { return }
+    p.roll += std.f32.clamp(delta, -1.0, 1.0) * 0.34
+    let whole = p.roll.to_i32()
+    if whole != 0 {
+        p.roll = 0.0
+        p.roll_view.bar = std.num.clamp(p.roll_view.bar + whole, 0, 3)
+        p.stale = 1
+    }
+}
+
+/// Moves every note to the next one up or down, of the scale when only that is in sight.
+fn Panel.lift_tune(mut p: Panel, tune: Tune, up: bool) {
+    if p.drums() { return }
+    let t = tune
+    let scale = if p.roll_view.fold == 1 { scale_notes(p.deep) } else { 4095u32 }
+    for i in 0..64 {
+        if t.pitch[i] == 0 { continue }
+        let to = t.pitch[i]
+        while true {
+            to += if up { 1 } else { -1 }
+            if to < 1 || to > 25 { return }
+            if (scale >> (p.note_of(to) % 12).to_u32()) & 1u32 == 1u32 { break }
+        }
+        t.pitch[i] = to
+    }
+    p.lay(t)
+}
+
+/// Makes up a tune: a short thought that comes back, with a turn at the end.
+fn Panel.make_up(mut p: Panel, tune: Tune) {
+    let t = tune
+    for i in 0..64 { t.wipe(i) }
+    if p.drums() {
+        for i in 0..t.len {
+            let k = i.to_u64()
+            let b = i % 8
+            let r = p.random()
+            let which: i32 = if b == 0 { 0 } else if b == 4 { 1 } else if r < 0.12 { 0 } else if r < 0.17 { 3 } else if r < 0.24 { 6 } else if i % 2 == 0 || r > 0.8 { 4 } else { -1 }
+            if which < 0 { continue }
+            for low in 1i32..26i32 {
+                if drum_of(p.note_of(low)) == which {
+                    t.pitch[k] = low
+                    break
+                }
+            }
+            if b != 0 && b != 4 { t.loud[k] = 0.4 + 0.4 * p.random() }
+        }
+        return p.lay(t)
+    }
+    // the five friendliest notes, unless a scale was chosen
+    let scale = if scale_chosen(p.deep) { scale_notes(p.deep) } else { 661u32 }
+    let good: [i32; 25] = [0; 25]
+    let n = 0i32
+    for pitch in 1i32..26i32 {
+        if (scale >> (p.note_of(pitch) % 12).to_u32()) & 1u32 == 1u32 {
+            good[n.to_u64()] = pitch
+            n += 1
+        }
+    }
+    let at = n / 3
+    for i in 0..t.len {
+        let k = i.to_u64()
+        let b = i % 16
+        if b >= 8 && b < 13 && t.pitch[k - 8] + (if t.tie[k - 8] { 1 } else { 0 }) > 0 {
+            let old = t
+            t.take(k, old, k - 8)
+            continue
+        }
+        let r = p.random()
+        if b == 0 || r < (if i % 4 == 0 { 0.8 } else if i % 2 == 0 { 0.6 } else { 0.22 }) {
+            at = std.num.clamp(at + (p.random() * 5.0).to_i32() - 2, 0, n - 1)
+            t.pitch[k] = good[at.to_u64()]
+        } else if r > 0.8 && i > 0 {
+            t.tie[k] = true
+        }
+    }
+    p.lay(t)
+}
+
+/// Called for every frame: notes when another step plays, and turns the page with it if you
+/// were looking at the one that played.
+fn Panel.follow_tune(mut p: Panel, tele: [f32]) {
+    p.roll_view.bpm = tele[5]
+    if p.open == ADVANCED && p.page == G_EASE {
+        let sound = 0u32
+        for i in 0..25 { if tele[68 + i] > 0.75 { sound |= 1u32 << i.to_u32() } }
+        if sound != p.roll_view.sound { p.stale = 1 }
+        p.roll_view.sound = sound
+    }
+    let now = if tele[4] > 0.5 { tele[392].to_i32() } else { -1 }
+    if now == p.roll_view.now { return }
+    let was = p.roll_view.now
+    p.roll_view.was = was
+    p.roll_view.now = now
+    p.roll_view.hop = 1
+    if p.open == SEQUENCER && now >= 0 && was >= 0 && now / 16 != was / 16 && was / 16 == p.roll_view.bar && p.roll_view.doing == 0 {
+        p.roll_view.bar = now / 16
+        p.stale = 1
+    }
+}
+
+/// Repaints just the notes that start and stop, since a whole sheet for every step is a lot.
+fn Panel.move_playhead(p: Panel, mut fb: [u32], back: [u32], c: Canvas, tele: [f32], mut rects: [i32], n: i32) -> i32 {
+    if p.open != SEQUENCER { return n }
+    let t = p.tune()
+    let count = n
+    for k in 0..3 {
+        let r = c.clip(GX, MAP_Y - 1.0, MAP_BAR * 4.0, 28.0)
+        if k < 2 {
+            let step = if k == 0 { p.roll_view.was } else { p.roll_view.now }
+            if step < 0 { continue }
+            let i = step.to_u64()
+            let left = std.num.max(t.head(i).to_i32() - p.roll_view.bar * 16, 0)
+            let right = std.num.min(std.num.max(t.end(t.head(i)).to_i32(), step + 1) - p.roll_view.bar * 16, 16)
+            if right <= left { continue }
+            // a slide reaches into the step before
+            r = c.clip(GX + left.to_f32() * CELL - 8.0, GY, (right - left).to_f32() * CELL + 10.0, LANE_Y + LANE_H - GY)
+        }
+        restore(mut fb, back, r)
+        p.draw_advanced(mut fb, r, tele)
+        if p.skin == DX { draw_crystals(mut fb, r) }
+        count = add_rect(mut rects, count, r)
+    }
+    count
+}
+
+// ---- picture
 
 /// What lies below the dials.
-fn Panel.draw_pattern(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}
+fn Panel.draw_pattern(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    let t = p.tune()
+    let r = p.rows(t)
+    let first = p.roll_view.bar * 16
+    p.draw_map(mut fb, c, z, t)
+    p.draw_tools(mut fb, c, z, t)
+    let tall = GH / r.n.to_f32()
+    let drums = p.drums()
+    let now = p.roll_view.now
+    // the keys, and a row for each
+    for i in 0..r.n {
+        let y = GY + i.to_f32() * tall
+        let note = p.note_of(r.pitch[i.to_u64()])
+        let black = !drums && is_black_note(note)
+        let home = !drums && note % 12 == 0
+        slab(mut fb, c, GX, y + 0.5, CELL * 16.0, tall - 1.0, mix(z.ink, z.deep, if black { 0.28 } else if home { 0.8 } else { 0.58 }))
+        fill_box(mut fb, c, 66.0, y + 0.5, if black { 44.0 } else { 64.0 }, tall - 1.0, 2.5, if black || drums { z.deep } else { z.light }, if black { 1.0 } else if home || drums { 0.95 } else { 0.8 })
+        let l = label()
+        if drums { l.add(DRUMS[drum_of(note).to_u64()]) } else { l.add(NOTE_NAMES[(note % 12).to_u64()]) }
+        if home { l.number(note / 12 - 1) }
+        let size = std.f32.min(tall * 0.44, 8.4)
+        if drums { l.draw(mut fb, c, 72.0, y + tall * 0.5 + size * 0.46, size, size * 0.2, z.light, 1.0) } else if home || (!black && tall > 14.0) { l.draw(mut fb, c, 126.0 - l.width(size), y + tall * 0.5 + size * 0.46, size, size * 0.2, z.ink, 1.0) }
+    }
+    // the beats
+    for k in 0..17 {
+        let w = if k % 4 == 0 { 3.0 } else { 1.0 }
+        slab(mut fb, c, GX + k.to_f32() * CELL - w * 0.5, GY, w, GH, z.ink)
+    }
+    if now >= first && now < first + 16 {
+        let x = GX + (now - first).to_f32() * CELL
+        fill_box(mut fb, c, x + 1.0, GY, CELL - 2.0, GH, 3.0, z.light, 0.16)
+        fill_box(mut fb, c, x + 1.0, LANE_Y, CELL - 2.0, LANE_H, 3.0, z.light, 0.16)
+    }
+    p.draw_lane(mut fb, c, z, t)
+    // the notes
+    let playing = if now >= 0 { t.head(now.to_u64()).to_i32() } else { -1 }
+    for k in 0i32..16i32 {
+        let at = (first + k).to_u64()
+        if t.pitch[at] == 0 && !(k == 0 && t.holds(at)) { continue }
+        let head = t.head(at)
+        let row = p.row_of(r, t.pitch[head])
+        if row < 0 { continue }
+        let y = GY + row.to_f32() * tall
+        let end = std.num.min(t.end(at).to_i32() - first, 16)
+        let x = GX + k.to_f32() * CELL + 2.0
+        let w = (end - k).to_f32() * CELL - 4.0
+        let far = at.to_i32() >= t.len
+        let lit = head.to_i32() == playing
+        let a = (if far { 0.3 } else { 1.0 }) * (1.0 - t.luck[head].to_f32() * 0.2)
+        if t.tie[at] && at > 0 && t.pitch[at] > 0 {
+            let old = p.row_of(r, t.pitch[t.head(at - 1)])
+            if old >= 0 { line(mut fb, c, x - 6.0, GY + (old.to_f32() + 0.5) * tall, x + 5.0, y + tall * 0.5, 3.0, z.warm, a) }
+        }
+        let hits = t.again[head] + 1
+        let part = (CELL - 4.0) / hits.to_f32()
+        let col = if lit { z.light } else { mix(z.deep, z.hot, 0.45 + 0.55 * t.volume(head)) }
+        let round = std.f32.min(tall * 0.32, 5.0)
+        for h in 0..hits - 1 { if at == head { fill_box(mut fb, c, x + h.to_f32() * part, y + 0.8, part - 2.0, tall - 1.6, round, col, a) } }
+        let skip = if at == head { (hits - 1).to_f32() * part } else { 0.0 }
+        fill_box(mut fb, c, x + skip, y + 0.8, w - skip, tall - 1.6, round, col, a)
+        // a grip to make it longer
+        if !drums && t.end(at).to_i32() - first <= 16 { fill_box(mut fb, c, x + w - 6.0, y + tall * 0.28, 2.0, tall * 0.44, 1.0, z.ink, 0.55 * a) }
+    }
+    if t.len < first + 16 {
+        let x = std.f32.max(GX + (t.len - first).to_f32() * CELL, GX)
+        fill_box(mut fb, c, x, GY, GX + CELL * 16.0 - x, GH, 2.0, z.ink, 0.55)
+        fill_box(mut fb, c, x, LANE_Y, GX + CELL * 16.0 - x, LANE_H, 2.0, z.ink, 0.55)
+    }
+}
+
+/// A plain box to the nearest pixel. It covers what is below, and is much quicker than a smooth one.
+fn slab(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb) {
+    let x0 = std.num.clamp((x * c.s + 0.5).to_i32(), c.x0, c.x1)
+    let x1 = std.num.clamp(std.num.max(((x + w) * c.s + 0.5).to_i32(), (x * c.s + 0.5).to_i32() + 1), c.x0, c.x1)
+    let y0 = std.num.clamp((y * c.s + 0.5).to_i32(), c.y0, c.y1)
+    let y1 = std.num.clamp(((y + h) * c.s + 0.5).to_i32(), c.y0, c.y1)
+    let ink = 0xff000000u32 | byte(col.r) | (byte(col.g) << 8u32) | (byte(col.b) << 16u32)
+    for j in y0..y1 {
+        let row = (j * c.w).to_u64()
+        for i in row + x0.to_u64()..row + x1.to_u64() { fb[i] = ink }
+    }
+}
+
+/// The whole pattern in small, with a grip at its end.
+fn Panel.draw_map(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: Tune) {
+    let end = map_end(t.len)
+    for bar in 0i32..4i32 {
+        let x = GX + bar.to_f32() * MAP_BAR
+        let here = bar == p.roll_view.bar
+        fill_box(mut fb, c, x + 1.0, MAP_Y, MAP_BAR - 2.0, 26.0, 6.0, z.deep, if here { 1.0 } else { 0.5 })
+        if here { fill_box(mut fb, c, x + 6.0, MAP_Y + 27.5, MAP_BAR - 12.0, 2.0, 1.0, z.warm, 1.0) }
+    }
+    if p.roll_view.now >= 0 { fill_box(mut fb, c, map_x(p.roll_view.now), MAP_Y, MAP_CELL, 26.0, 2.0, z.light, 0.4) }
+    for i in 0..64 {
+        let head = t.head(i)
+        if t.pitch[head] == 0 { continue }
+        fill_box(mut fb, c, map_x(i.to_i32()) + 0.5, MAP_Y + 22.0 - t.pitch[head].to_f32() * 0.76, if t.end(head) > i + 1 { MAP_CELL } else { MAP_CELL - 1.0 }, 2.4, 1.0, z.hot, if i.to_i32() < t.len { 1.0 } else { 0.3 })
+    }
+    fill_box(mut fb, c, end - 1.5, MAP_Y - 1.0, 3.0, 28.0, 1.5, z.cool, 1.0)
+    fill_circle(mut fb, c, end, MAP_Y + 13.0, 4.6, z.cool, 1.0)
+}
+
+fn Panel.draw_tools(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: Tune) {
+    for i in B_FOLD..B_MIDI {
+        let d = p.dial(i)
+        let name = TOOLS[i - B_FOLD]
+        if i == B_FOLD { name = if p.drums() { "drums" } else if p.roll_view.fold == 1 { "scale" } else { "all" } }
+        if name.len() == 0 { continue }
+        let on = p.over == O_DIAL + i.to_i32()
+        fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, z.deep, if on { 0.95 } else { 0.6 })
+        text_mid(mut fb, c, name, d.x + d.w * 0.5, d.y + 16.6, 7.6, 1.9, z.light, if i == B_DOUBLE && t.len > 32 { 0.3 } else { 1.0 })
+    }
+    let l = label()
+    l.number(t.len)
+    l.draw(mut fb, c, 602.0 - l.width(9.0) * 0.5, MAP_Y + 17.2, 9.0, 2.2, z.light, 1.0)
+    for i in B_DOWN..B_UP + 1 {
+        let d = p.dial(i)
+        let on = p.over == O_DIAL + i.to_i32()
+        fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, z.deep, if on { 0.95 } else { 0.6 })
+        let x = d.x + d.w * 0.5
+        let y = d.y + 13.0
+        let up = if i == B_UP { -1.0 } else { 1.0 }
+        let a = if p.drums() { 0.3 } else { 1.0 }
+        line(mut fb, c, x - 5.0, y - 2.5 * up, x, y + 2.5 * up, 2.2, z.light, a)
+        line(mut fb, c, x + 5.0, y - 2.5 * up, x, y + 2.5 * up, 2.2, z.light, a)
+    }
+    // a little file to drag away
+    let d = p.dial(B_MIDI)
+    let on = p.over == O_DIAL + B_MIDI.to_i32()
+    fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, if on { z.cool } else { z.deep }, if on { 1.0 } else { 0.6 })
+    let ink = if on { z.ink } else { z.light }
+    for k in 0..6 { fill_circle(mut fb, c, d.x + 13.0 + (k % 2).to_f32() * 5.0, d.y + 8.0 + (k / 2).to_f32() * 5.0, 1.3, ink, 0.7) }
+    text(mut fb, c, "drag midi", d.x + 30.0, d.y + 16.6, 7.6, 1.9, ink, 1.0)
+}
+
+/// A bar for each step, for what the button beside them says.
+fn Panel.draw_lane(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: Tune) {
+    let lane = p.roll_view.lane
+    let over = p.over == O_DIAL + B_WHICH.to_i32()
+    fill_box(mut fb, c, 66.0, LANE_Y, 60.0, LANE_H, 9.0, z.deep, if over { 0.95 } else { 0.6 })
+    text_mid(mut fb, c, LANES[lane.to_u64()], 96.0, LANE_Y + 24.0, 6.8, 1.8, z.light, 1.0)
+    for k in 0i32..4i32 { fill_circle(mut fb, c, 81.0 + k.to_f32() * 10.0, LANE_Y + 39.0, 2.4, if k == lane { z.warm } else { z.soft }, if k == lane { 1.0 } else { 0.5 }) }
+    for k in 0i32..16i32 {
+        let i = (p.roll_view.bar * 16 + k).to_u64()
+        let x = GX + k.to_f32() * CELL
+        fill_box(mut fb, c, x + 1.0, LANE_Y, CELL - 2.0, LANE_H, 3.0, z.deep, 0.45)
+        if t.pitch[i] == 0 { continue }
+        let floor = LANE_Y + LANE_H - 3.0
+        let mid = x + CELL * 0.5
+        match lane {
+            0 | 1 => {
+                let v = if lane == 0 { t.volume(i) } else { 1.0 - t.luck[i].to_f32() * 0.25 }
+                let h = std.f32.max((LANE_H - 6.0) * v, 3.0)
+                fill_box(mut fb, c, mid - 9.0, floor - h, 18.0, h, 4.0, if lane == 0 { z.warm } else { z.cool }, 1.0)
+            }
+            2 => { for h in 0..t.again[i] + 1 { fill_box(mut fb, c, mid - 13.0, floor - 9.0 - h.to_f32() * 12.0, 26.0, 9.0, 3.0, z.hot, 1.0) } }
+            _ => {
+                if t.tie[i] { line(mut fb, c, mid - 15.0, floor - 10.0, mid + 15.0, floor - 36.0, 5.0, z.warm, 1.0) } else { fill_circle(mut fb, c, mid, LANE_Y + LANE_H * 0.5, 3.0, z.soft, 0.6) }
+            }
+        }
+    }
+}
+
+fn is_black_note(note: i32) -> bool { (1354 >> (note % 12)) & 1 == 1 }
+
+// ---- as a file
+
+/// Bytes on their way out.
+struct Sheet { n: u64, b: [u8; 4096] }
+
+fn Sheet.byte(mut s: Sheet, v: i32) {
+    if s.n >= 4096 { return }
+    s.b[s.n] = (v & 255).to_u8()
+    s.n += 1
+}
+
+fn Sheet.bytes(mut s: Sheet, all: [i32]) { for i in 0..all.len() { s.byte(all[i]) } }
+
+/// A time, seven bits to a byte.
+fn Sheet.time(mut s: Sheet, v: i32) {
+    if v >= 16384 { s.byte((v >> 14) | 128) }
+    if v >= 128 { s.byte(((v >> 7) & 127) | 128) }
+    s.byte(v & 127)
+}
+
+/// A sixteenth note is this long in a file.
+const TICKS: f32 = 120.0
+
+/// Writes notes one after the other, and ends each in time.
+struct Pen { sheet: Sheet, now: i32, channel: i32, held: i32, off: i32 }
+
+fn Pen.event(mut w: Pen, at: i32, kind: i32, note: i32, vel: i32) {
+    w.sheet.time(std.num.max(at - w.now, 0))
+    w.sheet.byte(kind | w.channel)
+    w.sheet.byte(note)
+    w.sheet.byte(vel)
+    w.now = std.num.max(at, w.now)
+}
+
+/// Ends the note that is held, when it is over or `by` then.
+fn Pen.rest(mut w: Pen, by: i32) {
+    if w.held >= 0 {
+        let note = w.held
+        w.event(std.num.min(w.off, by), 128, note, 64)
+    }
+    w.held = -1
+}
+
+fn Pen.note(mut w: Pen, at: i32, note: i32, vel: i32, off: i32, slides: bool) {
+    let old = if slides && w.off >= at { w.held } else { -1 }
+    if old == -1 { w.rest(at) }
+    if old != note { w.event(at, 144, note, vel) }
+    // a slide starts before the last note ends, which is how others know it
+    if old >= 0 && old != note { w.event(at, 128, old, 64) }
+    w.held = note
+    w.off = std.num.max(off, at + 1)
+}
+
+/// Writes the pattern as a MIDI file. Returns its length, and writes nothing where it doesn't fit.
+fn Panel.pattern_file(p: Panel, mut out: [u8]) -> u32 {
+    let t = p.tune()
+    let drums = p.drums()
+    let w = Pen { sheet: Sheet { n: 0, b: [0u8; 4096] }, now: 0, channel: if drums { 9 } else { 0 }, held: -1, off: 0 }
+    // one track, with 480 ticks to a quarter note
+    w.sheet.bytes([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107, 0, 0, 0, 0])
+    let name = label()
+    p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut name)
+    w.sheet.bytes([0, 255, 3, name.n.to_i32()])
+    for i in 0..name.n { w.sheet.byte(name.b[i].to_i32()) }
+    let bpm = if p.roll_view.bpm > 10.0 { p.roll_view.bpm } else { knob_bpm(p.params[P_BPM]) }
+    let beat = (60000000.0 / bpm + 0.5).to_i32()
+    w.sheet.bytes([0, 255, 81, 3, beat >> 16, beat >> 8, beat])
+    w.sheet.bytes([0, 255, 88, 4, 4, 2, 24, 8])
+    let swing = p.params[P_SWING] * 0.5
+    let whole = p.params[P_GATE] > 0.97
+    let gate = 0.1 + 0.95 * p.params[P_GATE]
+    let range = if drums { 0 } else { (choice(p.params[P_RANGE], 5) - 2) * 12 }
+    let end = t.len * 120
+    for i in 0..t.len.to_u64() {
+        if t.pitch[i] == 0 { continue }
+        let note = std.num.clamp(p.note_of(t.pitch[i]) + range, 0, 127)
+        // others only know the kick by this note
+        if drums && drum_of(note) == 0 { note = 36 }
+        // held steps go round the end, just as they are played
+        let more = 0
+        while more < t.len - 1 && t.holds(((i.to_i32() + more + 1) % t.len).to_u64()) { more += 1 }
+        let next = ((i.to_i32() + more + 1) % t.len).to_u64()
+        let slides = !drums && t.pitch[next] > 0 && t.tie[next]
+        let hits = t.again[i] + 1
+        let late = if i % 2 == 1 { swing } else { 0.0 }
+        let gap = if hits == 1 { 1.0 } else { (1.0 + (if i % 2 == 0 { swing } else { -swing })) / hits.to_f32() }
+        let part = gap * std.f32.min(gate, if hits == 1 { 2.0 } else { 1.0 })
+        let vel = std.num.clamp((t.volume(i) * 127.0 + 0.5).to_i32(), 1, 127)
+        let hold = more.to_f32()
+        for h in 0i32..hits {
+            let at = i.to_f32() + late + h.to_f32() * gap
+            let off = if h < hits - 1 { at + part } else if whole { 100.0 } else if slides { at + hold + 2.0 } else { at + hold + part }
+            w.note((at * TICKS + 0.5).to_i32(), note, vel, (off * TICKS + 0.5).to_i32(), h == 0 && t.tie[i] && !drums)
+        }
+    }
+    w.rest(end)
+    w.sheet.time(std.num.max(end - w.now, 0))
+    w.sheet.bytes([255, 47, 0])
+    let n = w.sheet.n
+    if out.len() < n { return n.to_u32() }
+    for i in 0..n { out[i] = w.sheet.b[i] }
+    for k in 0..4 { out[18 + k] = (((n - 22) >> (24 - k * 8)) & 255).to_u8() }
+    n.to_u32()
+}

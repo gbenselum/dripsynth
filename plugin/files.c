@@ -26,7 +26,7 @@ static bool move(const char *from, const char *to) {
     Wide a = wide(from), b = wide(to);
     return MoveFileExW(a.text, b.text, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
-void file_remove(const char *path) { DeleteFileW(wide(path).text); }
+static void file_remove(const char *path) { DeleteFileW(wide(path).text); }
 static unsigned long process(void) { return GetCurrentProcessId(); }
 
 static bool home(char out[PATH_ROOM]) {
@@ -41,7 +41,7 @@ static FILE *open_file(const char *path, bool write) { return fopen(path, write 
 static bool look(const char *path, struct stat *s) { return stat(path, s) == 0; }
 static void make_folder(const char *path) { mkdir(path, 0755); }
 static bool move(const char *from, const char *to) { return rename(from, to) == 0; }
-void file_remove(const char *path) { unlink(path); }
+static void file_remove(const char *path) { unlink(path); }
 static unsigned long process(void) { return (unsigned long)getpid(); }
 
 static bool home(char out[PATH_ROOM]) {
@@ -98,12 +98,19 @@ bool file_replace(const char *path, const void *bytes, size_t length) {
 }
 
 bool file_exists(const char *path) { struct stat s; return look(path, &s); }
+bool file_move(const char *path, const char *to) { return !file_exists(to) && move(path, to); }
 
 unsigned long long file_changed(const char *path) {
     struct stat s;
     if (!look(path, &s)) return 0;
     unsigned long long when = (unsigned long long)s.st_mtime * 1000003 + (unsigned long long)s.st_size;
-#ifdef __linux__
+    // Two drips may write within one second.
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (GetFileAttributesExW(wide(path).text, GetFileExInfoStandard, &a)) when = when * 1000003 + a.ftLastWriteTime.dwLowDateTime;
+#elif defined(__APPLE__)
+    when = when * 1000003 + (unsigned long long)s.st_mtimespec.tv_nsec + s.st_ino;
+#else
     when = when * 1000003 + (unsigned long long)s.st_mtim.tv_nsec + s.st_ino;
 #endif
     return when ? when : 1;

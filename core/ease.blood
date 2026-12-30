@@ -1,29 +1,391 @@
 /// Easy ways to play: keys that stay in a scale, and chords from one finger.
 namespace drip
 
+pub const D_SCALE: u64 = 608
+/// The note the scale starts from, counting from c.
+pub const D_ROOT: u64 = 609
+/// Whether the white keys walk through the scale.
+pub const D_WHITE: u64 = 610
+pub const D_FINGER: u64 = 611
+/// Whether a chord spreads out, by lifting its third.
+pub const D_OPEN: u64 = 612
+/// How long a chord takes to roll from its lowest note up.
+pub const D_STRUM: u64 = 613
+/// Whether a low note joins in, an octave below.
+pub const D_BASS: u64 = 614
+
+const SCALE_COUNT: i32 = 12
+const SCALE_NAMES: [str; 12] = ["off", "major", "minor", "happy 5", "soft 5", "blues", "dorian", "mixo", "lydian", "mystic", "spanish", "dream"]
+/// One bit for each note above the first. Without a scale, chords come from major.
+const SCALES: [u32; 12] = [2741u32, 2741u32, 1453u32, 661u32, 1193u32, 1257u32, 1709u32, 1717u32, 2773u32, 2477u32, 1459u32, 1365u32]
+const FINGER_NAMES: [str; 5] = ["off", "fifth", "triad", "seventh", "ninth"]
+
 pub fn ease_rest(id: u64) -> f32 { 0.0 }
 
-pub fn ease_choices(id: u64) -> i32 { 0 }
+pub fn ease_choices(id: u64) -> i32 {
+    match id {
+        D_SCALE | D_ROOT => 12
+        D_FINGER => 5
+        D_WHITE | D_OPEN | D_BASS => 2
+        _ => 0
+    }
+}
 
-pub fn ease_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+pub fn ease_text(id: u64, v: f32, mut l: Label) {
+    match id {
+        D_SCALE => l.add(SCALE_NAMES[choice(v, SCALE_COUNT).to_u64()])
+        D_ROOT => l.add(NOTE_NAMES[choice(v, 12).to_u64()])
+        D_FINGER => l.add(FINGER_NAMES[choice(v, 5).to_u64()])
+        D_WHITE | D_OPEN | D_BASS => l.add(if v >= 0.5 { "on" } else { "off" })
+        _ => percent(v, mut l)
+    }
+}
 
-pub fn ease_name(id: u64, mut l: Label) {}
+pub fn ease_name(id: u64, mut l: Label) {
+    match id {
+        D_SCALE => l.add("scale")
+        D_ROOT => l.add("scale root")
+        D_WHITE => l.add("white keys")
+        D_FINGER => l.add("finger chords")
+        D_OPEN => l.add("open chords")
+        D_STRUM => l.add("strum")
+        D_BASS => l.add("bass note")
+        _ => {}
+    }
+}
+
+// ---- scales
+
+fn scale_chosen(deep: [f32; 640]) -> bool { choice(deep[D_SCALE], SCALE_COUNT) > 0 }
+
+/// Whether a note comes from the scale, rather than straight from the key.
+fn tuned(deep: [f32; 640]) -> bool { scale_chosen(deep) || deep[D_WHITE] >= 0.5 || choice(deep[D_FINGER], 5) > 0 }
+
+/// Whether the keys play something else than what is written on them.
+fn easy(deep: [f32; 640]) -> bool { tuned(deep) || deep[D_BASS] >= 0.5 }
+
+/// Which of the twelve notes are in the scale, one bit for each from c up.
+fn scale_notes(deep: [f32; 640]) -> u32 {
+    let m = SCALES[choice(deep[D_SCALE], SCALE_COUNT).to_u64()]
+    let r = choice(deep[D_ROOT], 12).to_u32()
+    ((m << r) | (m >> (12u32 - r))) & 4095u32
+}
+
+fn in_scale(scale: u32, note: i32) -> bool { (scale >> ((note % 12 + 12) % 12).to_u32()) & 1u32 == 1u32 }
+
+/// The note of the scale that is closest, and the lower one of two.
+fn snap(scale: u32, note: i32) -> i32 {
+    for k in 0i32..7i32 {
+        if in_scale(scale, note - k) { return note - k }
+        if in_scale(scale, note + k) { return note + k }
+    }
+    note
+}
+
+/// The note so many steps up the scale, or down.
+fn climb(scale: u32, note: i32, steps: i32) -> i32 {
+    let at = note
+    let left = steps
+    while left != 0 {
+        let by: i32 = if left > 0 { 1 } else { -1 }
+        at += by
+        if in_scale(scale, at) { left -= by }
+    }
+    at
+}
+
+const WHITE_OF: [i32; 12] = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
+
+/// The note a key plays. A black key plays that of the white one before it where only white ones
+/// walk, so that nothing sounds wrong.
+fn ease_note(deep: [f32; 640], note: i32) -> i32 {
+    if !tuned(deep) { return note }
+    let scale = scale_notes(deep)
+    if deep[D_WHITE] < 0.5 { return snap(scale, note) }
+    let root = choice(deep[D_ROOT], 12)
+    let steps = (note / 12 - 5) * 7 + WHITE_OF[(note % 12).to_u64()]
+    climb(scale, 60 + (if root > 6 { root - 12 } else { root }), steps)
+}
+
+/// What one key starts, from the lowest note up. `own` is the one that is the key's.
+@repr(C)
+@derive(Copy)
+pub struct Bunch { n: i32, own: i32, note: [i32; 7] }
+
+fn Bunch.push(mut b: Bunch, note: i32) {
+    if note < 0 || note > 127 { return }
+    b.note[b.n.to_u64()] = note
+    b.n += 1
+}
+
+fn Bunch.has(b: Bunch, note: i32) -> bool {
+    for i in 0..b.n.to_u64() { if b.note[i] == note { return true } }
+    false
+}
+
+/// The notes that a key starts. `chord` is the chord button, and `alone` allows a single note.
+fn bunch(deep: [f32; 640], chord: i32, note: i32, alone: bool) -> Bunch {
+    let b = Bunch { n: 0, own: 0, note: [0; 7] }
+    let main = ease_note(deep, note)
+    b.push(main)
+    if !tuned(deep) {
+        for i in 0..3 {
+            let add = chord_note(chord, note, i)
+            if add > 0 { b.push(note + add) }
+        }
+        if deep[D_BASS] < 0.5 { return b }
+    } else if !alone {
+        let finger = choice(deep[D_FINGER], 5)
+        // the chord button joins in with the scale
+        if finger == 0 { finger = chord }
+        let scale = scale_notes(deep)
+        let size = 0i32
+        for i in 0i32..12i32 { if in_scale(scale, i) { size += 1 } }
+        let last = main
+        for i in 1i32..5i32 {
+            let wanted = if finger == 1 { i == 2 } else { i <= finger && finger > 0 }
+            if !wanted { continue }
+            // every other note, or where a scale has fewer, those closest to a real chord
+            let up = if size == 7 { climb(scale, main, i * 2) } else { snap(scale, main + (i * 7 + 1) / 2) }
+            if up <= last { up = climb(scale, last, 1) }
+            last = up
+            b.push(if i == 1 && deep[D_OPEN] >= 0.5 { up + 12 } else { up })
+        }
+    }
+    if deep[D_BASS] >= 0.5 && !alone { b.push(main - 12) }
+    // from the lowest up
+    for i in 1..b.n.to_u64() {
+        let j = i
+        while j > 0 && b.note[j] < b.note[j - 1] {
+            let low = b.note[j]
+            b.note[j] = b.note[j - 1]
+            b.note[j - 1] = low
+            j -= 1
+        }
+    }
+    for i in 0..b.n.to_u64() { if b.note[i] == main { b.own = i.to_i32() } }
+    b
+}
+
+// ---- keys
+
+/// A note of a strum that is still to come.
+@repr(C)
+@derive(Copy)
+pub struct Late { note: i32, vel: f32, wait: f32 }
+
+/// What the keys that are down have started, so that letting go ends just that.
+@repr(C)
+pub struct Fingers { down: [Bunch; 128], waits: i32, late: [Late; 16] }
+
+/// Plays a note, and the rest of its chord.
+pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
+    if note < 0 || note > 127 { return }
+    let v = std.f32.clamp(vel, 0.05, 1.0)
+    let chord = choice(e.target[P_CHORD], 4)
+    let drums = choice(e.target[P_KIT], KIT_COUNT + 1) > 0
+    let b = Bunch { n: 1, own: 0, note: [note, 0, 0, 0, 0, 0, 0] }
+    if drums {
+        for i in 0..3 {
+            let add = chord_note(chord, note, i)
+            if add > 0 { b.push(note + add) }
+        }
+    } else {
+        b = bunch(e.deep, chord, note, choice(e.target[P_MONO], 3) > 0)
+    }
+    // a key that comes twice lets go of what it no longer plays
+    let old = e.fingers.down[note.to_u64()]
+    e.fingers.down[note.to_u64()] = b
+    for i in 0..old.n.to_u64() { if !b.has(old.note[i]) { e.let_go_of(old.note[i]) } }
+    let strum = if drums || choice(e.target[P_ARP], 4) > 0 { 0.0 } else { e.deep[D_STRUM] * 0.12 * e.sr }
+    for i in 0..b.n.to_u64() {
+        let loud = if i.to_i32() == b.own { v } else { v * 0.85 }
+        if strum > 0.0 && i > 0 && e.fingers.waits < 16 {
+            e.fingers.late[e.fingers.waits.to_u64()] = Late { note: b.note[i], vel: loud, wait: strum * i.to_f32() }
+            e.fingers.waits += 1
+        } else {
+            e.key(b.note[i], loud)
+        }
+    }
+}
+
+pub fn Engine.note_off(mut e: Engine, note: i32) {
+    if note < 0 || note > 127 { return }
+    let b = e.fingers.down[note.to_u64()]
+    e.fingers.down[note.to_u64()].n = 0
+    if b.n == 0 { return e.lift(note) }
+    for i in 0..b.n.to_u64() { e.let_go_of(b.note[i]) }
+}
+
+/// Ends a note, unless another key plays it too.
+fn Engine.let_go_of(mut e: Engine, note: i32) {
+    if easy(e.deep) { for i in 0..128 { if e.fingers.down[i].has(note) { return } } }
+    let kept = 0i32
+    for i in 0..e.fingers.waits.to_u64() {
+        let l = e.fingers.late[i]
+        if l.note == note { continue }
+        e.fingers.late[kept.to_u64()] = l
+        kept += 1
+    }
+    e.fingers.waits = kept
+    e.lift(note)
+}
+
+fn Engine.open_hands(mut e: Engine) {
+    for i in 0..128 { e.fingers.down[i].n = 0 }
+    e.fingers.waits = 0
+}
+
+/// Starts the notes of a strum whose time has come.
+fn Engine.strum(mut e: Engine, n: u64) {
+    if e.fingers.waits == 0 { return }
+    let kept = 0i32
+    for i in 0..e.fingers.waits.to_u64() {
+        let l = e.fingers.late[i]
+        l.wait -= n.to_f32()
+        if l.wait <= 0.0 {
+            e.key(l.note, l.vel)
+        } else {
+            e.fingers.late[kept.to_u64()] = l
+            kept += 1
+        }
+    }
+    e.fingers.waits = kept
+}
 
 // ---- the page
 
-pub const EASE_DIALS: u64 = 0
+const E_KEYS: u64 = 12
+const E_WHITE: u64 = 13
+const E_FINGER: u64 = 14
+const E_OPEN: u64 = 19
+const E_BASS: u64 = 20
+const E_STRUM: u64 = 21
+pub const EASE_DIALS: u64 = 22
 
-pub fn ease_dial(p: Panel, i: u64) -> Dial { no_dial() }
+const PIANO_X: f32 = 66.0
+const PIANO_Y: f32 = 230.0
+const PIANO_H: f32 = 170.0
+const WHITE_W: f32 = 41.4
+const WHITE_NOTE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11]
+
+/// The first twelve are the scales, and those from `E_FINGER` the chords.
+pub fn ease_dial(p: Panel, i: u64) -> Dial {
+    if i < E_KEYS { return ease_button(66.0 + (i % 6).to_f32() * 104.0, 124.0 + (i / 6).to_f32() * 38.0, 98.0) }
+    if i >= E_FINGER && i < E_OPEN {
+        let k = i - E_FINGER
+        return ease_button(738.0 + (k % 3).to_f32() * 134.0, 124.0 + (k / 3).to_f32() * 38.0, 128.0)
+    }
+    match i {
+        E_KEYS => area(PIANO_X, PIANO_Y, WHITE_W * 15.0, PIANO_H)
+        E_WHITE => Dial { shape: .Switch, id: D_WHITE.to_i32(), x: 66.0, y: 416.0, w: 621.0, h: 34.0, name: "white keys fit the scale", tone: 2 }
+        E_OPEN => Dial { shape: .Switch, id: D_OPEN.to_i32(), x: 738.0, y: 230.0, w: 150.0, h: 32.0, name: "spread out", tone: 1 }
+        E_BASS => Dial { shape: .Switch, id: D_BASS.to_i32(), x: 738.0, y: 268.0, w: 150.0, h: 32.0, name: "bass note", tone: 1 }
+        E_STRUM => knob(D_STRUM.to_i32(), 960.0, 258.0, "strum", 1)
+        _ => no_dial()
+    }
+}
+
+fn ease_button(x: f32, y: f32, w: f32) -> Dial { Dial { shape: .Button, id: 0, x: x, y: y, w: w, h: 32.0, name: "", tone: 0 } }
+
+/// Which key of the picture is at a point, counting from its first c.
+fn piano_at(x: f32, y: f32) -> i32 {
+    let q = (x - PIANO_X) / WHITE_W
+    if y < PIANO_Y + PIANO_H * 0.6 {
+        for k in 1i32..15i32 { if black_before(k) && (q - k.to_f32()).abs() < 0.32 { return white_note(k) - 1 } }
+    }
+    white_note(std.num.clamp(q.to_i32(), 0, 14))
+}
+
+fn white_note(k: i32) -> i32 { k / 7 * 12 + WHITE_NOTE[(k % 7).to_u64()] }
+
+/// Whether a black key lies between a white one and the one before.
+fn black_before(k: i32) -> bool { k % 7 != 0 && k % 7 != 3 }
 
 /// A button or an area was pressed. `x` and `y` are where, in units.
-fn Panel.ease_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+fn Panel.ease_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    if i < E_KEYS {
+        p.put(D_SCALE, choice_value(i.to_i32(), SCALE_COUNT))
+        // off is off for all that needs a scale
+        if i == 0 {
+            p.put(D_WHITE, 0.0)
+            p.put(D_FINGER, 0.0)
+        }
+    }
+    if i == E_KEYS { p.put(D_ROOT, choice_value(piano_at(x, y) % 12, 12)) }
+    if i >= E_FINGER && i < E_OPEN {
+        p.put(D_FINGER, choice_value((i - E_FINGER).to_i32(), 5))
+        if i > E_FINGER && !scale_chosen(p.deep) { p.put(D_SCALE, choice_value(1, SCALE_COUNT)) }
+    }
+}
 
 /// An area that is held was dragged.
-fn Panel.ease_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+fn Panel.ease_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) { if i == E_KEYS { p.put(D_ROOT, choice_value(piano_at(x, y) % 12, 12)) } }
 
 fn Panel.ease_drop(mut p: Panel, i: u64) {}
 
 fn Panel.ease_wheel(mut p: Panel, i: u64, delta: f32) {}
 
 /// What lies below the dials.
-fn Panel.draw_ease(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}
+fn Panel.draw_ease(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    text(mut fb, c, "scale", 68.0, 115.0, 7.6, 1.8, z.soft, 1.0)
+    text(mut fb, c, "one finger chords", 740.0, 115.0, 7.6, 1.8, z.soft, 1.0)
+    text(mut fb, c, "tap the note it starts from", 68.0, 221.0, 7.6, 1.8, z.soft, 1.0)
+    for i in 0..E_OPEN {
+        if i == E_KEYS || i == E_WHITE { continue }
+        let d = p.dial(i)
+        let chord = i >= E_FINGER
+        let k = if chord { i - E_FINGER } else { i }
+        let on = if chord { choice(p.deep[D_FINGER], 5) == k.to_i32() } else { choice(p.deep[D_SCALE], SCALE_COUNT) == k.to_i32() }
+        pill(mut fb, c, z, d.x, d.y, d.w, d.h, words(if chord { FINGER_NAMES[k] } else { SCALE_NAMES[k] }), on, p.over == O_DIAL + i.to_i32(), if chord { z.warm } else { z.hot })
+    }
+    // the keys, with a dot on each note of the scale
+    let scale = scale_notes(p.deep)
+    let root = choice(p.deep[D_ROOT], 12)
+    let walks = p.deep[D_WHITE] >= 0.5
+    let on = tuned(p.deep)
+    for k in 0i32..15i32 {
+        let note = white_note(k)
+        let x = PIANO_X + k.to_f32() * WHITE_W
+        let plays = ease_note(p.deep, 60 + note)
+        let lit = tele[(68 + note).to_u64()] > 0.75
+        let good = on && (walks || in_scale(scale, note))
+        fill_box(mut fb, c, x + 1.0, PIANO_Y, WHITE_W - 2.0, PIANO_H, 5.0, if lit { z.cool } else { z.light }, if good || !on { 1.0 } else { 0.5 })
+        draw_spot(mut fb, c, z, x + WHITE_W * 0.5, PIANO_Y + PIANO_H - 24.0, 13.0, if good { plays } else { note }, good, plays % 12 == root)
+    }
+    for k in 1i32..15i32 {
+        if !black_before(k) { continue }
+        let note = white_note(k) - 1
+        let x = PIANO_X + k.to_f32() * WHITE_W
+        let lit = tele[(68 + note).to_u64()] > 0.75
+        fill_box(mut fb, c, x - 14.0, PIANO_Y - 1.0, 28.0, PIANO_H * 0.6, 5.0, z.ink, 1.0)
+        fill_box(mut fb, c, x - 12.0, PIANO_Y, 24.0, PIANO_H * 0.6 - 3.0, 4.0, if lit { z.cool } else { z.deep }, 1.0)
+        if on && !walks && in_scale(scale, note) { draw_spot(mut fb, c, z, x, PIANO_Y + PIANO_H * 0.6 - 19.0, 11.0, note, true, note % 12 == root) }
+    }
+    // what one finger plays
+    fill_box(mut fb, c, 738.0, 330.0, 396.0, 120.0, 12.0, z.deep, 0.6)
+    let key = if walks { 60 } else { 60 + root }
+    let b = bunch(p.deep, choice(p.params[P_CHORD], 4), key, choice(p.params[P_MONO], 3) > 0)
+    let l = label()
+    l.add(NOTE_NAMES[(key % 12).to_u64()])
+    l.add(" plays")
+    l.draw(mut fb, c, 754.0, 352.0, 7.6, 1.8, z.soft, 1.0)
+    let left = 936.0 - (b.n - 1).to_f32() * 30.0
+    for i in 0..b.n.to_u64() {
+        let x = left + i.to_f32() * 60.0
+        fill_circle(mut fb, c, x, 400.0, 24.0, if i.to_i32() == b.own { z.hot } else { z.warm }, 1.0)
+        let name = label()
+        name.add(NOTE_NAMES[(b.note[i] % 12).to_u64()])
+        name.draw(mut fb, c, x - name.width(12.0) * 0.5, 405.6, 12.0, 2.8, z.ink, 1.0)
+    }
+}
+
+/// A note's name, on a round spot when it is one that sounds right.
+fn draw_spot(mut fb: [u32], c: Canvas, z: Palette, x: f32, y: f32, r: f32, note: i32, good: bool, home: bool) {
+    let l = label()
+    l.add(NOTE_NAMES[(note % 12).to_u64()])
+    // a ring marks the first note, also where the spots have no colour of their own
+    if good && home { fill_circle(mut fb, c, x, y, r + 2.0, z.ink, 1.0) }
+    if good { fill_circle(mut fb, c, x, y, r, if home { z.hot } else { z.warm }, 1.0) }
+    l.draw(mut fb, c, x - l.width(8.4) * 0.5, y + 3.9, 8.4, 2.1, z.ink, if good { 1.0 } else { 0.55 })
+}

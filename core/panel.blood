@@ -51,6 +51,7 @@ pub struct Panel {
     corner: i32,
     book: Book,
     past: Past,
+    roll_view: Roll,
     /// The MIDI settings, and what the settings screen knows about the keyboard.
     rules: [i32; 144],
     link: Link,
@@ -119,6 +120,9 @@ pub struct Panel {
     fall_v: f32,
     swell: f32,
     splash: f32,
+    /// The meters of the effects page, as they were last painted, and when.
+    metered: [f32; 2],
+    metered_at: f32,
     head: u32,
     tail: u32,
     queue: [Event; 4096],
@@ -167,7 +171,7 @@ pub fn Panel.param(mut p: Panel, id: i32, value: f32) {
     if i == P_PLAY { p.past.whole |= 2 }
     if v == p.params[i] { return }
     if i == P_PRESET && p.book.asked == 0 { p.book.asked = p.playing() + 1 }
-    if i == P_PRESET || i >= P_TONE { p.stale = 1 }
+    if i == P_PRESET || i >= P_TONE || p.open == SEQUENCER { p.stale = 1 }
     p.follow(i, v)
     p.params[i] = v
 }
@@ -213,10 +217,11 @@ pub fn Panel.load(mut p: Panel, index: i32) {
         let k = (index - OWN_FIRST).to_u64()
         for i in 0..74 { row[i] = if of_song(i) { p.params[i] } else { p.book.rows[k][i] } }
         row[P_PRESET] = choice_value(index, SOUND_SLOTS)
-        for i in 0..D_PATTERN { p.put(i, p.book.deeps[k][i]) }
+        for i in 0..D_PATTERN { if deep_of_sound(i) { p.put(i, p.book.deeps[k][i]) } }
     } else {
         sound_row(index, p.params, mut row)
         p.calm()
+        p.new_tune(row)
     }
     for i in 0..74 { p.set(i, row[i]) }
     if p.open == 1 { p.find() }
@@ -754,16 +759,22 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     p.focus_in += ((if wants { 1.0 } else { 0.0 }) - p.focus_in) * unit(step * 16.0)
     p.watch()
     p.watch_motion(tele)
+    p.follow_tune(tele)
     p.remember()
     if p.open > 0 {
-        if fresh || p.stale == 1 {
-            let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+        let whole = fresh || p.stale == 1
+        if whole || p.meters(tele) {
+            // when only a meter moved, its corner will do
+            let r = if whole { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else { c.clip(694.0, 168.0, 440.0, 298.0) }
             restore(mut fb, back, r)
-            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, c, tele) } else { p.draw_library(mut fb, c) }
-            if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+            if p.open == 2 { p.draw_settings(mut fb, c) } else if p.open >= ADVANCED { p.draw_advanced(mut fb, r, tele) } else { p.draw_library(mut fb, c) }
+            if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
             count = add_rect(mut rects, count, r)
             p.stale = 0
+        } else if p.roll_view.hop == 1 {
+            count = p.move_playhead(mut fb, back, c, tele, mut rects, count)
         }
+        p.roll_view.hop = 0
     } else {
         let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
         restore(mut fb, back, r)

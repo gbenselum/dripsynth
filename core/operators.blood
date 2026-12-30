@@ -536,7 +536,7 @@ fn Panel.take_voice(mut p: Panel, v: [i32; 155], play: bool) -> i32 {
         for i in P_STEP0..P_TONE { row[i] = p.params[i] }
         row[P_PRESET] = if slot >= 0 { choice_value(slot, SOUND_SLOTS) } else { p.params[P_PRESET] }
         for i in 0..74 { p.set(i, row[i]) }
-        for i in 1..D_PATTERN { p.put(i, deep[i]) }
+        for i in 1..D_PATTERN { if deep_of_sound(i) { p.put(i, deep[i]) } }
         p.put(D_FM, 1.0)
         p.focus = -1
         p.stale = 1
@@ -641,7 +641,7 @@ pub fn fm_dial(p: Panel, i: u64) -> Dial {
     if i == F_BACK { return pill_at(.Button, 0, 66.0, 420.0, 26.0, "<", 4) }
     if i == F_PICK { return pill_at(.Pick, of_param(P_ALGO), 96.0, 420.0, 104.0, "algorithm", 4) }
     if i == F_NEXT { return pill_at(.Button, 0, 204.0, 420.0, 26.0, ">", 4) }
-    if i == F_FEED { return knob(of_param(P_FEEDBACK), 260.0, 429.0, "loop", 0) }
+    if i == F_FEED { return knob(of_param(P_FEEDBACK), 260.0, 429.0, "feedback", 0) }
     if i < F_FACTORY { return area(ENV_X + (i - F_CELL).to_f32() * 52.0, 366.0, 46.0, 38.0) }
     if i == F_FACTORY { return if p.owns_voice() { pill_at(.Button, 0, 834.0, 438.0, 118.0, "back as it was", 1) } else { no_dial() } }
     if i == F_PLAIN { return pill_at(.Button, 0, 958.0, 438.0, 88.0, "plain sine", 1) }

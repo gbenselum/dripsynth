@@ -81,5 +81,8 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     p.send(EV_DEEP, id.to_i32(), v)
 }
 
+/// Whether a deep value belongs to a sound. The quality sits among them, but goes with your computer.
+pub fn deep_of_sound(id: u64) -> bool { id < D_PATTERN && id != D_STUDIO + S_QUALITY }
+
 /// Puts all that belongs to a sound back to rest.
-fn Panel.calm(mut p: Panel) { for i in 0..D_PATTERN { p.put(i, deep_rest(i)) } }
+fn Panel.calm(mut p: Panel) { for i in 0..D_PATTERN { if deep_of_sound(i) { p.put(i, deep_rest(i)) } } }
