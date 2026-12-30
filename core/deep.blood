@@ -79,5 +79,5 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     p.send(EV_DEEP, id.to_i32(), v)
 }
 
-/// Puts all that belongs to a sound back to rest.
-fn Panel.calm(mut p: Panel) { for i in 0..D_PATTERN { p.put(i, deep_rest(i)) } }
+/// Puts all that belongs to a sound back to rest. The quality belongs to your computer.
+fn Panel.calm(mut p: Panel) { for i in 0..D_PATTERN { if i != D_STUDIO + S_QUALITY { p.put(i, deep_rest(i)) } } }
