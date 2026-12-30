@@ -41,3 +41,19 @@ test "the tempo knob runs from 60 to 180" {
     assert knob_bpm(0.5) == 120.0
     assert knob_bpm(1.0) == 180.0
 }
+
+test "the four skins are in the same place on every skin" {
+    for look in 0..SKIN_COUNT {
+        for i in 0..SKIN_COUNT { assert widget_at(SKIN_X[i.to_u64()] + 30.0, 780.0, look) == W_SKIN.to_i32() + i }
+    }
+}
+
+test "every key answers at its own place on every skin" {
+    for look in 0..SKIN_COUNT {
+        for i in W_KEY..W_SKIN {
+            let w = widget(i, look)
+            // low on a white key, where no black key covers it
+            assert widget_at(w.x + w.w * 0.5, w.y + w.h - 4.0, look) == i.to_i32()
+        }
+    }
+}

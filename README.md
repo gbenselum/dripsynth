@@ -1,6 +1,6 @@
 # drip
 
-A small red synthesizer, written in [Blood](https://blood-lang.org). It runs as an app and as a VST3 plugin.
+A small synthesizer, written in [Blood](https://blood-lang.org). It runs as an app and as a VST3 plugin.
 
 It has two engines and one big slider that morphs between them:
 
@@ -12,6 +12,15 @@ Around them are 16 sounds, a 16-step pattern, an arpeggiator, chords, echo, reve
 ## Play
 
 The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` change octave, and the space bar starts the pattern.
+
+## Skins
+
+Pick one under the case. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
+
+- **plastic** is a white box with a few loud knobs. drip starts with this one.
+- **dx** is dark brown with teal keys, red numbers and a green screen.
+- **juno** is charcoal with red and blue strips, white sliders and bright buttons.
+- **drip** is glossy, red and dripping.
 
 ## Build
 

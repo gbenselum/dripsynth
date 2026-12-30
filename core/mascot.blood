@@ -25,6 +25,8 @@ pub struct Mood {
 }
 
 pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
     let x = MASCOT_X
     let r = 50.0f32
     let floor = MASCOT_Y + 52.0
@@ -35,9 +37,9 @@ pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
     let cy = y + r * (1.0 - sy)
 
     ellipse(mut fb, c, x, floor + 3.0, 44.0 * sx - m.hop * 0.5, 6.5, Rgb { r: 0.0, g: 0.0, b: 0.0 }, 0.55)
-    glow(mut fb, c, x, cy, 104.0, mix(Rgb { r: 120.0, g: 190.0, b: 220.0 }, Rgb { r: 220.0, g: 30.0, b: 50.0 }, m.morph), 0.2 + m.mouth * 0.25)
+    glow(mut fb, c, x, cy, 104.0, mix(coat.halo[0], coat.halo[1], m.morph), 0.2 + m.mouth * 0.25)
     // feet
-    let shoe = mix(Rgb { r: 238.0, g: 90.0, b: 70.0 }, Rgb { r: 255.0, g: 206.0, b: 92.0 }, m.morph)
+    let shoe = mix(coat.shoes[0], coat.shoes[1], m.morph)
     ellipse(mut fb, c, x - 18.0 * sx, floor - m.hop * 0.7, 11.0, 6.0, shoe, 1.0)
     ellipse(mut fb, c, x + 18.0 * sx, floor - m.hop * 0.7 - m.tap * 4.0, 11.0, 6.0, shoe, 1.0)
 
@@ -49,12 +51,14 @@ pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
         for i in 0..3 {
             let t = m.time * 0.35 + i.to_f32() * 0.33
             let k = t - std.f32.floor(t)
-            text(mut fb, c, "z", x + 40.0 + k * 26.0 + sin_turn(k) * 4.0, cy - 50.0 - k * 46.0, 5.0 + k * 6.0, 1.6, SKY, (1.0 - k) * unit(k * 5.0))
+            text(mut fb, c, "z", x + 40.0 + k * 26.0 + sin_turn(k) * 4.0, cy - 50.0 - k * 46.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
         }
     }
 }
 
 fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
     let s = c.s
     let velvet = ramp(0.25, 0.75, m.morph)
     let lean = m.lean
@@ -64,32 +68,32 @@ fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32
         let up = std.f32.max(-ly, 0.0) / tall
         let lx = (px - x) / sx - lean * up * up
         if lx * lx + ly * ly > 9000.0 {
-            (INK, 0.0)
+            (z.ink, 0.0)
         } else {
             // only velvet has a pile
             let grain = noise_at(px * 2.6, py * 2.6)
             let d = drop_distance(lx, ly, r, 5.0, tall) + grain * 1.8 * velvet
             if d > 2.0 {
-                (INK, 0.0)
+                (z.ink, 0.0)
             } else {
                 let deep = unit(-d / r)
                 let rim = (1.0 - deep) * (1.0 - deep)
                 let light = unit(0.55 - lx / r * 0.32 - ly / r * 0.42)
                 // glass: clear in the middle, bright where it curves away, with light pooled below
                 let pool = unit(1.0 - length((lx - 14.0) / 34.0, (ly - 25.0) / 20.0))
-                let g = mix(Rgb { r: 110.0, g: 176.0, b: 206.0 }, Rgb { r: 222.0, g: 246.0, b: 252.0 }, unit(rim * rim * 1.25 + light * 0.32))
-                g = mix(g, Rgb { r: 255.0, g: 186.0, b: 176.0 }, pool * pool * 0.95)
+                let g = mix(coat.glass[0], coat.glass[1], unit(rim * rim * 1.25 + light * 0.32))
+                g = mix(g, coat.pool, pool * pool * 0.95)
                 // velvet: dark in the middle, a pale sheen at the edge
                 let sheen = rim * rim * rim * 0.75 + unit(light - 0.45) * 0.3
-                let v = mix(Rgb { r: 168.0, g: 12.0, b: 34.0 }, Rgb { r: 255.0, g: 128.0, b: 128.0 }, unit(sheen + grain * 0.1))
+                let v = mix(coat.velvet[0], coat.velvet[1], unit(sheen + grain * 0.1))
                 (mix(g, v, velvet), cover(d, s))
             }
         }
     }
     // the shine on the glass
     let shine = 1.0 - velvet * 0.86
-    ellipse(mut fb, c, x - 25.0 * sx, cy - 20.0 * sy, 5.4, 11.5, IVORY, 0.92 * shine)
-    fill_circle(mut fb, c, x - 31.5 * sx, cy - 1.0, 3.0, IVORY, 0.85 * shine)
+    ellipse(mut fb, c, x - 25.0 * sx, cy - 20.0 * sy, 5.4, 11.5, z.light, 0.92 * shine)
+    fill_circle(mut fb, c, x - 31.5 * sx, cy - 1.0, 3.0, z.light, 0.85 * shine)
 }
 
 /// Cheap smooth noise between -0.5 and 0.5.
@@ -103,37 +107,41 @@ fn noise_at(x: f32, y: f32) -> f32 {
 }
 
 fn draw_headphones(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32, m: Mood) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
     let s = c.s
-    let band = Rgb { r: 250.0, g: 243.0, b: 230.0 }
+    let band = coat.band
+    let night = skin(c.skin).dark
     let rx = 53.0 * sx
     let ry = 54.0 * sy
     paint(mut fb, c, x - rx - 6.0, cy - ry - 6.0, x + rx + 6.0, cy) { px, py =>
         let q = length((px - x) / rx, (py - cy) / ry)
         let d = (q - 1.0).abs() * 53.0 - 3.0
-        (shade(band, (1.0 - q) * 2.4 - 0.06), cover(d, s))
+        (shade(band, (1.0 - q) * 2.4 - 0.06, night), cover(d, s))
     }
     for side in 0..2 {
         let way = side.to_f32() * 2.0 - 1.0
         let ex = x + way * 54.0 * sx
-        lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, Rgb { r: 255.0, g: 218.0, b: 116.0 }, Rgb { r: 240.0, g: 172.0, b: 52.0 }, 0.7)
+        lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, coat.cups[0], coat.cups[1], 0.7)
         // sound leaks out when it is loud
         if m.mouth > 0.12 {
             let k = unit(m.mouth * 1.4)
-            line(mut fb, c, ex + way * 15.0, cy - 8.0 * k, ex + way * 15.0, cy + 8.0 * k, 2.0, BUTTER, 0.8 * k)
-            line(mut fb, c, ex + way * 20.0, cy - 4.0 * k, ex + way * 20.0, cy + 4.0 * k, 2.0, BUTTER, 0.45 * k)
+            line(mut fb, c, ex + way * 15.0, cy - 8.0 * k, ex + way * 15.0, cy + 8.0 * k, 2.0, z.warm, 0.8 * k)
+            line(mut fb, c, ex + way * 20.0, cy - 4.0 * k, ex + way * 20.0, cy + 4.0 * k, 2.0, z.warm, 0.45 * k)
         }
     }
 }
 
 fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
-    let ink = Rgb { r: 40.0, g: 10.0, b: 20.0 }
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
     let gx = x + m.look_x * 6.0
     let gy = cy + 3.0 + m.look_y * 4.5
     let ex = 17.5 * sx
-    let blush = mix(Rgb { r: 255.0, g: 128.0, b: 124.0 }, Rgb { r: 255.0, g: 150.0, b: 140.0 }, m.morph)
+    let blush = coat.blush
     glow(mut fb, c, gx - ex - 11.0, gy + 12.0, 13.0, blush, 0.95)
     glow(mut fb, c, gx + ex + 11.0, gy + 12.0, 13.0, blush, 0.95)
-    let dark = mix(ink, Rgb { r: 28.0, g: 0.0, b: 8.0 }, m.morph)
+    let dark = coat.face
     if m.poked > 0.25 {
         for side in 0..2 {
             let w = side.to_f32() * 2.0 - 1.0
@@ -153,8 +161,8 @@ fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
             let open = std.f32.max(m.eyes, 0.13)
             ellipse(mut fb, c, cx, gy, 6.8, 9.2 * open, dark, 1.0)
             if m.eyes > 0.5 {
-                fill_circle(mut fb, c, cx - 2.0 + m.look_x, gy - 3.6 + m.look_y, 2.6, IVORY, 1.0)
-                fill_circle(mut fb, c, cx + 2.2 + m.look_x, gy + 2.8, 1.3, IVORY, 0.8)
+                fill_circle(mut fb, c, cx - 2.0 + m.look_x, gy - 3.6 + m.look_y, 2.6, z.light, 1.0)
+                fill_circle(mut fb, c, cx + 2.2 + m.look_x, gy + 2.8, 1.3, z.light, 0.8)
             }
         }
     }
@@ -164,7 +172,7 @@ fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
     } else if m.mouth > 0.1 {
         let k = unit(m.mouth)
         ellipse(mut fb, c, gx, my + 2.0, 5.0 + k * 3.0, 2.4 + k * 7.4, dark, 1.0)
-        ellipse(mut fb, c, gx, my + 3.0 + k * 5.0, 3.2 + k * 1.6, 1.0 + k * 2.6, Rgb { r: 255.0, g: 104.0, b: 100.0 }, 1.0)
+        ellipse(mut fb, c, gx, my + 3.0 + k * 5.0, 3.2 + k * 1.6, 1.0 + k * 2.6, coat.mouth, 1.0)
     } else if m.sleepy > 0.5 {
         fill_circle(mut fb, c, gx, my + 2.0, 2.4 + sin_turn(m.time * 0.3) * 0.8, dark, 1.0)
     } else {

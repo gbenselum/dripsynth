@@ -6,30 +6,39 @@ namespace drip
 pub struct Look { value: f32, press: f32, hover: f32, lit: f32 }
 
 pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
-    let w = widget(i)
+    let w = widget(i, full.skin)
     let c = full.clip(w.x - 2.0, w.y - 2.0, w.w + 4.0, w.h + 5.0)
     let cx = w.x + w.w * 0.5
     let cy = w.y + w.h * 0.5
+    if i >= W_SKIN { return draw_swatch(mut fb, c, w, k) }
+    match c.skin {
+        PLASTIC => return plastic_widget(mut fb, c, w, k)
+        DX => return dx_widget(mut fb, c, w, k)
+        JUNO => return juno_widget(mut fb, c, w, k)
+        _ => {}
+    }
+    let z = skin(DRIP).panel
+    let night = skin(DRIP).dark
     match w.kind {
         .Knob => draw_knob(mut fb, c, cx, cy, w.w * 0.5, w.tone, k)
         .Slider => {
             let y = w.y + 8.0 + (1.0 - k.value) * (w.h - 16.0)
             fill_box(mut fb, c, cx - 1.6, y, 3.2, w.y + w.h - y - 1.0, 1.6, w.tone, 0.95)
             soft_box(mut fb, c, cx - 11.0, y - 4.0, 22.0, 13.0, 5.0, 4.0, Rgb { r: 30.0, g: 0.0, b: 6.0 }, 0.8)
-            let tone = shade(w.tone, k.hover * 0.25)
-            lit_box(mut fb, c, cx - 12.0, y - 7.0, 24.0, 14.0, 5.0, shade(tone, 0.2), shade(tone, -0.1), 0.7)
-            line(mut fb, c, cx - 6.5, y, cx + 6.5, y, 1.7, DEEP, 0.9)
+            let tone = shade(w.tone, k.hover * 0.25, night)
+            lit_box(mut fb, c, cx - 12.0, y - 7.0, 24.0, 14.0, 5.0, shade(tone, 0.2, night), shade(tone, -0.1, night), 0.7)
+            line(mut fb, c, cx - 6.5, y, cx + 6.5, y, 1.7, z.deep, 0.9)
         }
         .Morph => draw_morph(mut fb, c, w.x + 34.0 + k.value * (w.w - 68.0), cy, k)
         .Voice => {
             let on = k.lit > 0.5
-            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if on { RED } else { IVORY }, k)
-            voice_icon(mut fb, c, w.index, cx, cy + k.press * 1.5, if on { IVORY } else { INK })
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if on { z.hot } else { z.light }, k)
+            voice_icon(mut fb, c, w.index, cx, cy + k.press * 1.5, if on { z.light } else { z.ink })
         }
         .Chorus => {
             let on = k.lit > 0.5
-            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if on { BUTTER } else { Rgb { r: 92.0, g: 10.0, b: 24.0 } }, k)
-            let ink = if on { DEEP } else { PINK }
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if on { z.warm } else { Rgb { r: 92.0, g: 10.0, b: 24.0 } }, k)
+            let ink = if on { z.deep } else { z.soft }
             let y = cy + k.press * 1.5
             if w.index == 1 {
                 line(mut fb, c, cx, y - 7.0, cx, y + 7.0, 2.4, ink, 1.0)
@@ -41,8 +50,8 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
         .Play => {
             let on = k.lit > 0.5
             let r = w.w * 0.5 - 1.0
-            draw_disc(mut fb, c, cx, cy + k.press, r, if on { BUTTER } else { INK }, k.hover)
-            let ink = if on { DEEP } else { IVORY }
+            draw_disc(mut fb, c, cx, cy + k.press, r, if on { z.warm } else { z.ink }, k.hover)
+            let ink = if on { z.deep } else { z.light }
             let y = cy + k.press
             if on {
                 fill_box(mut fb, c, cx - 7.0, y - 7.0, 14.0, 14.0, 3.0, ink, 1.0)
@@ -58,45 +67,45 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
         }
         .Cycle => {
             let n = choice(k.value, 4)
-            cap(mut fb, c, w.x, w.y, w.w, w.h, 10.0, if n > 0 { w.tone } else { IVORY }, k)
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 10.0, if n > 0 { w.tone } else { z.light }, k)
             let y = w.y + 13.0 + k.press * 1.5
-            text(mut fb, c, if w.param == P_ARP { "arp" } else { "chord" }, w.x + 9.0, y + 3.0, 5.8, 1.25, INK, 1.0)
+            text(mut fb, c, if w.param == P_ARP { "arp" } else { "chord" }, w.x + 9.0, y + 3.0, 5.8, 1.25, z.ink, 1.0)
             for d in 0..3 {
                 let on = d.to_i32() < n
-                fill_circle(mut fb, c, w.x + w.w - 7.5, w.y + 7.0 + d.to_f32() * 6.0 + k.press * 1.5, 1.9, if on { RED } else { INK }, if on { 1.0 } else { 0.22 })
+                fill_circle(mut fb, c, w.x + w.w - 7.5, w.y + 7.0 + d.to_f32() * 6.0 + k.press * 1.5, 1.9, if on { z.hot } else { z.ink }, if on { 1.0 } else { 0.22 })
             }
         }
         .Step => {
             let pitch = choice(k.value, 26)
             let now = k.lit > 0.5
-            let base = if (w.index / 4) % 2 == 0 { IVORY } else { Rgb { r: 255.0, g: 222.0, b: 212.0 } }
-            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if now { BUTTER } else { base }, k)
+            let base = if (w.index / 4) % 2 == 0 { z.light } else { Rgb { r: 255.0, g: 222.0, b: 212.0 } }
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if now { z.warm } else { base }, k)
             let y = if pitch > 0 { w.y + w.h - 10.0 - (pitch - 1).to_f32() / 24.0 * (w.h - 20.0) } else { w.y + w.h - 10.0 }
             if pitch > 0 {
-                line(mut fb, c, cx, w.y + w.h - 9.0, cx, y, 2.0, RED, 0.35)
-                fill_circle(mut fb, c, cx, y, if now { 7.4 } else { 5.8 }, RED, 1.0)
-                fill_circle(mut fb, c, cx - 1.8, y - 1.9, 1.4, IVORY, 0.8)
+                line(mut fb, c, cx, w.y + w.h - 9.0, cx, y, 2.0, z.hot, 0.35)
+                fill_circle(mut fb, c, cx, y, if now { 7.4 } else { 5.8 }, z.hot, 1.0)
+                fill_circle(mut fb, c, cx - 1.8, y - 1.9, 1.4, z.light, 0.8)
             } else {
-                fill_circle(mut fb, c, cx, y, 2.0, INK, 0.25)
+                fill_circle(mut fb, c, cx, y, 2.0, z.ink, 0.25)
             }
         }
         .Octave => {
-            cap(mut fb, c, w.x, w.y, w.w, w.h, 21.0, IVORY, k)
+            cap(mut fb, c, w.x, w.y, w.w, w.h, 21.0, z.light, k)
             let y = cy + k.press * 1.5
-            line(mut fb, c, cx - 6.0, y, cx + 6.0, y, 2.4, INK, 1.0)
-            if w.index > 0 { line(mut fb, c, cx, y - 6.0, cx, y + 6.0, 2.4, INK, 1.0) }
+            line(mut fb, c, cx - 6.0, y, cx + 6.0, y, 2.4, z.ink, 1.0)
+            if w.index > 0 { line(mut fb, c, cx, y - 6.0, cx, y + 6.0, 2.4, z.ink, 1.0) }
         }
         .Key => {
             let black = is_black(w.index.to_u64())
-            let tone = if k.lit > 0.75 { BUTTER } else if k.lit > 0.25 { PINK } else { w.tone }
+            let tone = if k.lit > 0.75 { z.warm } else if k.lit > 0.25 { z.soft } else { w.tone }
             cap(mut fb, c, w.x, w.y, w.w, w.h, 13.0, tone, k)
             let y = w.y + k.press * 2.0
-            let ink = if black && k.lit < 0.25 { IVORY } else { INK }
+            let ink = if black && k.lit < 0.25 { z.light } else { z.ink }
             if w.index < 18 {
                 let at = w.index.to_u64()
                 text_mid(mut fb, c, KEY_LETTERS[at..at + 1], cx, y + w.h - 12.0, 6.2, 1.3, ink, if black { 0.75 } else { 0.5 })
             }
-            if w.index % 12 == 0 { fill_circle(mut fb, c, cx, y + 13.0, 3.0, RED, 1.0) }
+            if w.index % 12 == 0 { fill_circle(mut fb, c, cx, y + 13.0, 3.0, z.hot, 1.0) }
         }
         _ => {}
     }
@@ -104,13 +113,17 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
 
 /// A soft plastic button.
 fn cap(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
     let down = k.press * 2.0
-    let t = shade(tone, k.hover * 0.12 - k.press * 0.06)
-    fill_box(mut fb, c, x, y + 2.5, w, h, r, shade(tone, -0.42), 1.0)
-    lit_box(mut fb, c, x, y + down, w, h - 1.0, r, shade(t, 0.12), shade(t, -0.06), 0.55)
+    let t = shade(tone, k.hover * 0.12 - k.press * 0.06, night)
+    fill_box(mut fb, c, x, y + 2.5, w, h, r, shade(tone, -0.42, night), 1.0)
+    lit_box(mut fb, c, x, y + down, w, h - 1.0, r, shade(t, 0.12, night), shade(t, -0.06, night), 0.55)
 }
 
 fn draw_disc(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, hover: f32) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
     let s = c.s
     let face = r * 0.83
     paint(mut fb, c, cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 2.0) { x, y =>
@@ -119,33 +132,37 @@ fn draw_disc(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, hove
         let d = length(dx, dy)
         let lean = (-dx * 0.5 - dy * 0.86) / (d + 0.001)
         // the side of the knob, then its face
-        let side = shade(tone, -0.24 + lean * 0.24)
-        let top = shade(tone, 0.1 + (-dx * 0.4 - dy) / r * 0.13 + hover * 0.1)
+        let side = shade(tone, -0.24 + lean * 0.24, night)
+        let top = shade(tone, 0.1 + (-dx * 0.4 - dy) / r * 0.13 + hover * 0.1, night)
         let lip = unit(1.0 - (d - face).abs() / 1.3)
         let col = mix(side, top, cover(d - face, s))
-        (shade(col, lip * lean * 0.5), cover(d - r, s))
+        (shade(col, lip * lean * 0.5, night), cover(d - r, s))
     }
 }
 
 fn draw_knob(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, tone: Rgb, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
     draw_disc(mut fb, c, cx, cy, r, tone, k.hover)
     let a = (k.value * 270.0 - 225.0) * 0.017453293
     let dx = std.f32.cos(a)
     let dy = std.f32.sin(a)
     let dark = tone.r < 100.0 || tone.g < 100.0
-    let ink = if dark { IVORY } else { INK }
+    let ink = if dark { z.light } else { z.ink }
     line(mut fb, c, cx + dx * r * 0.34, cy + dy * r * 0.34, cx + dx * r * 0.7, cy + dy * r * 0.7, r * 0.12, ink, 1.0)
 }
 
 /// The big drop you push from glass to velvet.
 fn draw_morph(mut fb: [u32], c: Canvas, cx: f32, cy: f32, k: Look) {
+    let z = skin(c.skin).panel
+    let night = skin(c.skin).dark
     let r = 29.0
     soft_box(mut fb, c, cx - r + 5.0, cy - r + 10.0, r * 2.0 - 10.0, r * 2.0 - 8.0, r - 5.0, 9.0, Rgb { r: 60.0, g: 0.0, b: 10.0 }, 0.6)
-    draw_disc(mut fb, c, cx, cy, r, IVORY, k.hover)
+    draw_disc(mut fb, c, cx, cy, r, z.light, k.hover)
     let ice = Rgb { r: 255.0, g: 120.0, b: 108.0 }
     let col = mix(ice, Rgb { r: 128.0, g: 8.0, b: 28.0 }, k.value)
     draw_drop(mut fb, c, cx, cy + 5.0, 9.4, col, 1.0)
-    ellipse(mut fb, c, cx - 3.6, cy + 5.0, 1.7, 3.6, IVORY, 0.9 - k.value * 0.65)
+    ellipse(mut fb, c, cx - 3.6, cy + 5.0, 1.7, 3.6, z.light, 0.9 - k.value * 0.65)
 }
 
 /// A tiny picture for each glass voice.

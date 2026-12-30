@@ -46,6 +46,7 @@ pub fn describe(id: u64, v: f32, mut out: Label) {
 
 /// The picture for the parameter in hand. `t` is the time in seconds.
 fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, a: f32) {
+    let z = skin(c.skin).screen
     let v = p[id]
     let w = VIEW_R - VIEW_X
     if id >= P_VOICE && id <= P_WARP { return draw_algorithm(mut fb, c, p, t, a) }
@@ -53,7 +54,7 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
         let up = 6.0 + p[P_GATK] * 90.0
         let down = 30.0 + p[P_GDEC] * 170.0
         let off = 10.0 + p[P_GREL] * 70.0
-        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, SKY, a, 0.35, VIEW_B - 6.0) { x =>
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.cool, a, 0.35, VIEW_B - 6.0) { x =>
             let q = x - VIEW_X - 6.0
             let hold = std.f32.exp2(-std.f32.max(q - up, 0.0) / down * 2.4)
             let end = w - 90.0
@@ -65,7 +66,7 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
     if id >= P_SAW && id <= P_PWM {
         let width = 0.5 - p[P_PWM] * 0.42
         let grit = p[P_NOISE]
-        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.2, PINK, a, 0.12, VIEW_MID) { x =>
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.2, z.soft, a, 0.12, VIEW_MID) { x =>
             let q = (x - VIEW_X) / w * 4.0
             let f = q - std.f32.floor(q)
             let h = q * 0.5
@@ -81,7 +82,7 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
         let xs = xd + 60.0
         let xr = xs + 8.0 + p[P_REL] * 78.0
         let level = p[P_SUS]
-        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, PINK, a, 0.35, VIEW_B - 6.0) { x =>
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.soft, a, 0.35, VIEW_B - 6.0) { x =>
             let q = x - VIEW_X
             let k = if q < xa { q / xa } else if q < xd { 1.0 - (1.0 - level) * (q - xa) / (xd - xa) } else if q < xs { level } else if q < xr { level * (1.0 - (q - xs) / (xr - xs)) } else { 0.0 }
             VIEW_B - 6.0 - k * 100.0
@@ -90,16 +91,16 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
     if id >= P_RATE && id <= P_WAH {
         let tall = 14.0 + std.f32.max(p[P_VIB], p[P_WAH]) * 36.0
         let turns = 1.0 + p[P_RATE] * 9.0
-        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, SKY, a, 0.0, VIEW_MID) { x => VIEW_MID - sin_turn((x - VIEW_X) / w * turns) * tall }
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.cool, a, 0.0, VIEW_MID) { x => VIEW_MID - sin_turn((x - VIEW_X) / w * turns) * tall }
         let at = VIEW_X + lfo / turns * w
-        glow(mut fb, c, at, VIEW_MID - sin_turn(lfo) * tall, 16.0, IVORY, 0.6 * a)
-        return fill_circle(mut fb, c, at, VIEW_MID - sin_turn(lfo) * tall, 6.0, IVORY, a)
+        glow(mut fb, c, at, VIEW_MID - sin_turn(lfo) * tall, 16.0, z.light, 0.6 * a)
+        return fill_circle(mut fb, c, at, VIEW_MID - sin_turn(lfo) * tall, 6.0, z.light, a)
     }
     if id == P_CHORUS || id == P_WOBBLE {
         let deep = if id == P_CHORUS { choice(v, 4).to_f32() * 0.045 } else { v * 0.16 }
         for k in 0..3 {
             let way = k.to_f32() - 1.0
-            let col = if k == 0 { SKY } else if k == 1 { IVORY } else { RED }
+            let col = if k == 0 { z.cool } else if k == 1 { z.light } else { z.hot }
             plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 2.6, col, a * (if k == 1 { 0.9 } else { 0.75 }), 0.0, VIEW_MID) { x =>
                 let q = (x - VIEW_X) / w
                 let wind = sin_turn(q + t * 0.5) * deep * way * 2.4
@@ -110,7 +111,7 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
     }
     if id == P_DRIVE {
         let push = 1.0 + v * v * 24.0
-        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, BUTTER, a, 0.2, VIEW_MID) { x => VIEW_MID - soft(sin_turn((x - VIEW_X) / w * 2.5) * push) * 46.0 }
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.warm, a, 0.2, VIEW_MID) { x => VIEW_MID - soft(sin_turn((x - VIEW_X) / w * 2.5) * push) * 46.0 }
     }
     if id == P_ECHO || id == P_TIME {
         let gap = 14.0 + ECHO_STEPS[choice(p[P_TIME], 6).to_u64()] * 11.0
@@ -118,7 +119,7 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
         let r = 21.0f32
         while x < VIEW_R - 4.0 && r > 1.2 {
             let k = 1.0 + sin_turn(t * 0.9 - x * 0.004) * 0.06
-            draw_drop(mut fb, c, x, VIEW_MID + 12.0, r * k, BUTTER, a * (0.35 + r / 32.0))
+            draw_drop(mut fb, c, x, VIEW_MID + 12.0, r * k, z.warm, a * (0.35 + r / 32.0))
             r *= 0.3 + p[P_ECHO] * 0.62
             x += gap
         }
@@ -133,14 +134,14 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
             let s = c.s
             paint(mut fb, c.clip(VIEW_X, VIEW_T, w, VIEW_B - VIEW_T), cx - r - 3.0, VIEW_MID - r * 0.5 - 3.0, cx + r + 3.0, VIEW_MID + r * 0.5 + 3.0) { x, y =>
                 let d = (length((x - cx), (y - VIEW_MID) * 2.2) - r).abs() - 1.6
-                (SKY, cover(d * 0.7, s) * (1.0 - f) * (0.25 + p[P_SPACE] * 0.75) * a)
+                (z.cool, cover(d * 0.7, s) * (1.0 - f) * (0.25 + p[P_SPACE] * 0.75) * a)
             }
         }
-        return draw_drop(mut fb, c, cx, VIEW_MID - 14.0 + sin_turn(t * 0.6) * 4.0, 11.0, IVORY, a)
+        return draw_drop(mut fb, c, cx, VIEW_MID - 14.0 + sin_turn(t * 0.6) * 4.0, 11.0, z.light, a)
     }
     if id == P_GLIDE {
         let soften = 2.0 + v * 60.0
-        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, IVORY, a, 0.0, VIEW_B) { x =>
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.4, z.light, a, 0.0, VIEW_B) { x =>
             let q = (x - VIEW_X) / w * 3.0
             let step = std.f32.floor(q)
             let f = (q - step) * w / 3.0
@@ -151,14 +152,14 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
     }
     if id == P_MORPH {
         let half = w * 0.5
-        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.6, mix(SKY, RED, v), a, 0.1, VIEW_MID) { x =>
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.6, mix(z.cool, z.hot, v), a, 0.1, VIEW_MID) { x =>
             let q = (x - VIEW_X) / half * 1.5 + t * 0.4
             let f = q - std.f32.floor(q)
             let glass = sin_turn(q + sin_turn(q * 2.0) * 0.18)
             VIEW_MID - (glass * (1.0 - v) + (f * 2.0 - 1.0) * v * 0.9) * 36.0
         }
-        text(mut fb, c, "glass", VIEW_X, 236.0, 7.0, 1.7, SKY, a * (1.0 - v * 0.75))
-        return text_end(mut fb, c, "velvet", VIEW_R, 236.0, 7.0, 1.7, RED, a * (0.25 + v * 0.75))
+        text(mut fb, c, "glass", VIEW_X, 236.0, 7.0, 1.7, z.cool, a * (1.0 - v * 0.75))
+        return text_end(mut fb, c, "velvet", VIEW_R, 236.0, 7.0, 1.7, z.hot, a * (0.25 + v * 0.75))
     }
     if id >= P_STEP0 {
         for i in 0..16 {
@@ -167,23 +168,24 @@ fn draw_view(mut fb: [u32], c: Canvas, p: [f32; 58], id: u64, t: f32, lfo: f32, 
             let here = i + P_STEP0 == id
             if n > 0 {
                 let y = VIEW_B - 8.0 - (n - 1).to_f32() * 4.2
-                line(mut fb, c, x, VIEW_B - 4.0, x, y, 2.0, PINK, 0.25 * a)
-                fill_circle(mut fb, c, x, y, if here { 8.0 } else { 5.5 }, if here { BUTTER } else { RED }, a)
+                line(mut fb, c, x, VIEW_B - 4.0, x, y, 2.0, z.soft, 0.25 * a)
+                fill_circle(mut fb, c, x, y, if here { 8.0 } else { 5.5 }, if here { z.warm } else { z.hot }, a)
             } else {
-                fill_circle(mut fb, c, x, VIEW_B - 4.0, if here { 4.0 } else { 2.2 }, if here { BUTTER } else { PINK }, a * 0.6)
+                fill_circle(mut fb, c, x, VIEW_B - 4.0, if here { 4.0 } else { 2.2 }, if here { z.warm } else { z.soft }, a * 0.6)
             }
         }
         return
     }
     // anything else: a bar that fills up
-    fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, w, 28.0, 14.0, IVORY, 0.12 * a)
-    fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, 28.0 + (w - 28.0) * v, 28.0, 14.0, RED, a)
-    fill_circle(mut fb, c, VIEW_X + 14.0 + (w - 28.0) * v, VIEW_MID, 9.0, IVORY, a)
+    fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, w, 28.0, 14.0, z.light, 0.12 * a)
+    fill_box(mut fb, c, VIEW_X, VIEW_MID - 14.0, 28.0 + (w - 28.0) * v, 28.0, 14.0, z.hot, a)
+    fill_circle(mut fb, c, VIEW_X + 14.0 + (w - 28.0) * v, VIEW_MID, 9.0, z.light, a)
 }
 
 const GLIDE_STEPS: [f32; 4] = [0.0, 0.6, 0.25, 1.0]
 
 fn draw_filter(mut fb: [u32], c: Canvas, p: [f32; 58], a: f32) {
+    let z = skin(c.skin).screen
     let w = VIEW_R - VIEW_X
     let cut = 0.08 + p[P_CUTOFF] * 0.86
     let high = p[P_HPF] * 0.7
@@ -193,7 +195,7 @@ fn draw_filter(mut fb: [u32], c: Canvas, p: [f32; 58], a: f32) {
         // first where the envelope pushes it, then where it rests
         let at = if pass == 0 { cut + lift } else { cut }
         if pass == 0 && lift < 0.01 { continue }
-        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, if pass == 0 { 1.6 } else { 3.4 }, BUTTER, a * (if pass == 0 { 0.35 } else { 1.0 }), if pass == 0 { 0.0 } else { 0.35 }, VIEW_B) { x =>
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, if pass == 0 { 1.6 } else { 3.4 }, z.warm, a * (if pass == 0 { 0.35 } else { 1.0 }), if pass == 0 { 0.0 } else { 0.35 }, VIEW_B) { x =>
             let q = (x - VIEW_X) / w
             let over = std.f32.max(q - at, 0.0)
             let near = (q - at) * 16.0
@@ -205,9 +207,46 @@ fn draw_filter(mut fb: [u32], c: Canvas, p: [f32; 58], a: f32) {
 
 /// The six operators of the glass voice, and what feeds what.
 fn draw_algorithm(mut fb: [u32], c: Canvas, p: [f32; 58], t: f32, a: f32) {
+    let z = skin(c.skin).screen
     let algo = ALGORITHMS[choice(p[P_ALGO], 32).to_u64()]
     let row: [i32; 6] = [0; 6]
     let xs: [f32; 6] = [0.0; 6]
+    place_algorithm(algo, mut row, mut xs)
+    let cx = VIEW_X + 118.0
+    let feed = p[P_FEEDBACK]
+    for op in 0..6 {
+        let mods = algo_mods(algo, op)
+        for m in 0..6 {
+            if (mods >> m) & 1 == 1 && m != op {
+                line(mut fb, c, cx + xs[m], row_y(row[m]), cx + xs[op], row_y(row[op]), 2.6, z.cool, a * 0.8)
+                // a bead of signal runs down the wire
+                let q = t * 1.3 + m.to_f32() * 0.21
+                let k = q - std.f32.floor(q)
+                fill_circle(mut fb, c, cx + xs[m] + (xs[op] - xs[m]) * k, row_y(row[m]) + (row_y(row[op]) - row_y(row[m])) * k, 2.8, z.light, a)
+            }
+        }
+    }
+    let loop_op = algo_feedback_to(algo)
+    ring(mut fb, c, cx + xs[loop_op] + 11.0, row_y(row[loop_op]) - 7.0, 9.0, 1.4 + feed * 2.2, z.hot, a * (0.35 + feed * 0.65))
+    for op in 0..6 {
+        let on = algo_heard(algo, op)
+        let x = cx + xs[op]
+        let y = row_y(row[op])
+        fill_box(mut fb, c, x - 11.0, y - 11.0, 22.0, 22.0, 7.0, if on { z.cool } else { z.light }, a)
+        text_mid(mut fb, c, "123456"[op..op + 1], x, y + 4.6, 5.6, 1.8, z.ink, a)
+    }
+    // the shape these six make, near enough
+    let warp = p[P_WARP]
+    let bright = p[P_BRIGHT]
+    plot(mut fb, c, VIEW_X + 238.0, VIEW_T, VIEW_R, VIEW_B, 2.8, z.cool, a, 0.1, VIEW_MID) { x =>
+        let q = (x - VIEW_X - 238.0) / 45.0
+        let m = sin_turn(q * (2.0 + warp * 1.37)) * bright * 0.2 + sin_turn(q * 3.0) * feed * 0.06
+        VIEW_MID - sin_turn(q + m) * 32.0
+    }
+}
+
+/// Gives each operator a row (0 at the bottom) and a place in it, 42 units apart.
+fn place_algorithm(algo: u64, mut row: [i32; 6], mut xs: [f32; 6]) {
     // An operator sits one row above the highest one it feeds.
     for _ in 0..6 {
         for op in 0..6 {
@@ -246,37 +285,6 @@ fn draw_algorithm(mut fb: [u32], c: Canvas, p: [f32; 58], t: f32, a: f32) {
             used = x
         }
     }
-    let cx = VIEW_X + 118.0
-    let feed = p[P_FEEDBACK]
-    for op in 0..6 {
-        let mods = algo_mods(algo, op)
-        for m in 0..6 {
-            if (mods >> m) & 1 == 1 && m != op {
-                line(mut fb, c, cx + xs[m], row_y(row[m]), cx + xs[op], row_y(row[op]), 2.6, SKY, a * 0.8)
-                // a bead of signal runs down the wire
-                let q = t * 1.3 + m.to_f32() * 0.21
-                let k = q - std.f32.floor(q)
-                fill_circle(mut fb, c, cx + xs[m] + (xs[op] - xs[m]) * k, row_y(row[m]) + (row_y(row[op]) - row_y(row[m])) * k, 2.8, IVORY, a)
-            }
-        }
-    }
-    let loop_op = algo_feedback_to(algo)
-    ring(mut fb, c, cx + xs[loop_op] + 11.0, row_y(row[loop_op]) - 7.0, 9.0, 1.4 + feed * 2.2, RED, a * (0.35 + feed * 0.65))
-    for op in 0..6 {
-        let on = algo_heard(algo, op)
-        let x = cx + xs[op]
-        let y = row_y(row[op])
-        fill_box(mut fb, c, x - 11.0, y - 11.0, 22.0, 22.0, 7.0, if on { SKY } else { IVORY }, a)
-        text_mid(mut fb, c, "123456"[op..op + 1], x, y + 4.6, 5.6, 1.8, INK, a)
-    }
-    // the shape these six make, near enough
-    let warp = p[P_WARP]
-    let bright = p[P_BRIGHT]
-    plot(mut fb, c, VIEW_X + 238.0, VIEW_T, VIEW_R, VIEW_B, 2.8, SKY, a, 0.1, VIEW_MID) { x =>
-        let q = (x - VIEW_X - 238.0) / 45.0
-        let m = sin_turn(q * (2.0 + warp * 1.37)) * bright * 0.2 + sin_turn(q * 3.0) * feed * 0.06
-        VIEW_MID - sin_turn(q + m) * 32.0
-    }
 }
 
 /// Whether two operators feed the same one.
@@ -292,11 +300,12 @@ fn row_y(row: i32) -> f32 { VIEW_B - 14.0 - row.to_f32() * 31.0 }
 
 /// The wave you hear, in the colour of the blend.
 fn draw_scope(mut fb: [u32], c: Canvas, tele: [f32], morph: f32, a: f32) {
+    let z = skin(c.skin).screen
     let peak = 0.05f32
     for i in 0..256 { peak = std.f32.max(peak, tele[136 + i].abs()) }
     let gain = 46.0 * std.f32.min(1.0 / peak, 2.4)
     let w = VIEW_R - VIEW_X
-    plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.2, mix(SKY, Rgb { r: 255.0, g: 84.0, b: 72.0 }, ramp(0.2, 0.8, morph)), a, 0.0, VIEW_MID) { x =>
+    plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.2, mix(z.cool, z.hot, ramp(0.2, 0.8, morph)), a, 0.0, VIEW_MID) { x =>
         let q = std.f32.clamp((x - VIEW_X) / w * 255.0, 0.0, 254.0)
         let i = q.to_u64()
         let f = q - i.to_f32()

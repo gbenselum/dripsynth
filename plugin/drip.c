@@ -69,6 +69,7 @@ typedef struct Drip {
     _Atomic float values[PARAMS];
     atomic_bool dirty[PARAMS]; // changed on the panel or by a loaded project
     atomic_bool active;
+    atomic_int skin; // how the panel looks; the sound never sees it
 
     // Notes played on the panel, on their way to the sound.
     struct { int note; float velocity; } notes[NOTES];
@@ -223,11 +224,13 @@ static void put32(unsigned char *out, uint32_t v) { for (int i = 0; i < 4; i++) 
 static uint32_t get32(const unsigned char *in) { return in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 | (uint32_t)in[3] << 24; }
 
 static void editor_param(Editor *e, int id, float value);
+static void editor_skin(Editor *e, int skin);
 
+// A project keeps "drip", how many parameters follow, those, and then the skin.
 static Result CALL component_get_state(void *p, struct Steinberg_IBStream *s) {
     Drip *d = OF(Drip, component, p);
     if (!s) return Steinberg_kInvalidArgument;
-    unsigned char bytes[8 + PARAMS * 4] = "drip";
+    unsigned char bytes[8 + PARAMS * 4 + 4] = "drip";
     put32(bytes + 4, PARAMS);
     for (int i = 0; i < PARAMS; i++) {
         float v = atomic_load(&d->values[i]);
@@ -235,6 +238,7 @@ static Result CALL component_get_state(void *p, struct Steinberg_IBStream *s) {
         memcpy(&bits, &v, 4);
         put32(bytes + 8 + i * 4, bits);
     }
+    put32(bytes + 8 + PARAMS * 4, (uint32_t)atomic_load(&d->skin));
     return move_all(s, bytes, sizeof bytes, true) ? OK : NO;
 }
 
@@ -243,8 +247,7 @@ static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
     if (!s) return Steinberg_kInvalidArgument;
     unsigned char bytes[8 + PARAMS * 4];
     if (!move_all(s, bytes, 8, false) || memcmp(bytes, "drip", 4) != 0) return NO;
-    uint32_t n = get32(bytes + 4);
-    if (n > PARAMS) n = PARAMS; // a later drip may save more
+    uint32_t all = get32(bytes + 4), n = all > PARAMS ? PARAMS : all; // a later drip may save more
     if (!move_all(s, bytes + 8, (i32)n * 4, false)) return NO;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t bits = get32(bytes + 8 + i * 4);
@@ -253,6 +256,12 @@ static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
         atomic_store(&d->values[i], clean(v));
         atomic_store(&d->dirty[i], true);
         editor_param(d->editor, (int)i, clean(v));
+    }
+    // The first drip had no skins, so its projects end here.
+    unsigned char skin[4];
+    if (all == n && move_all(s, skin, 4, false) && get32(skin) < 64) {
+        atomic_store(&d->skin, (int)get32(skin));
+        editor_skin(d->editor, (int)get32(skin));
     }
     return OK;
 }
@@ -565,6 +574,18 @@ static void editor_param(Editor *e, int id, float value) {
     if (e) drip_panel_param(&e->panel, id, value);
 }
 
+static void editor_skin(Editor *e, int skin) {
+    if (e) drip_panel_skin(&e->panel, skin);
+}
+
+// Another skin is a change to the project, though not one a host can automate.
+static void unsaved(Steinberg_Vst_IComponentHandler *h) {
+    Steinberg_Vst_IComponentHandler2 *more = NULL;
+    if (!h || h->lpVtbl->queryInterface(h, Steinberg_Vst_IComponentHandler2_iid, (void **)&more) != OK || !more) return;
+    more->lpVtbl->setDirty(more, 1);
+    more->lpVtbl->release(more);
+}
+
 // Passes what happened on the panel to the host and to the sound.
 static void editor_drain(Editor *e) {
     Drip *d = e->drip;
@@ -578,6 +599,11 @@ static void editor_drain(Editor *e) {
             d->notes[in % NOTES].note = id;
             d->notes[in % NOTES].velocity = kind == 2 ? out[1] : 0;
             atomic_store_explicit(&d->note_in, in + 1, memory_order_release);
+            continue;
+        }
+        if (kind == 6) {
+            atomic_store(&d->skin, id);
+            unsaved(h);
             continue;
         }
         if (id < 0 || id >= PARAMS) continue;
@@ -801,6 +827,7 @@ static struct Steinberg_IPlugView *CALL controller_view(void *p, Steinberg_FIDSt
     e->height = d->height ? d->height : 738;
     drip_panel_init(&e->panel);
     for (int i = 0; i < PARAMS; i++) drip_panel_param(&e->panel, i, atomic_load(&d->values[i]));
+    editor_skin(e, atomic_load(&d->skin));
     d->editor = e;
     return (struct Steinberg_IPlugView *)&e->view;
 }

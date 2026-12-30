@@ -83,8 +83,13 @@ pub fn c_panel_blur(mut p: Panel) { p.blur() }
 @export("drip_panel_param")
 pub fn c_panel_param(mut p: Panel, id: i32, value: f32) { p.param(id, value) }
 
+/// Puts on a skin: 0 for plastic, 1 for dx, 2 for juno, 3 for drip. It never changes the sound.
+@export("drip_panel_skin")
+pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
+
 /// Takes one event. `out` becomes its id and value. Returns its kind: 0 for none, 1 for a
-/// parameter, 2 and 3 for a note on and off, 4 and 5 for the start and end of a drag.
+/// parameter, 2 and 3 for a note on and off, 4 and 5 for the start and end of
+/// a drag, and 6 for a skin that was picked, whose number is the id.
 @export("drip_panel_poll")
 pub fn c_panel_poll(mut p: Panel, mut out: [f32]) -> i32 {
     if out.len() < 2 { return 0 }

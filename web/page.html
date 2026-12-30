@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <title>drip</title>
-<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a glossy, dripping red case. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and 16 sounds. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
+<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a white, brown, charcoal or red case: pick a skin. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and 16 sounds. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#f7cdc5;color:#5a0f18;font:16px/1.5 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;background:#dee1e0;color:#1a1e22;font:16px/1.5 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
 #stage{position:fixed;inset:0;display:grid;place-items:center}
 canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 #stage.turn canvas{transform:rotate(90deg)}
-#say{position:fixed;inset:auto 0 max(12px,1.5vh);text-align:center;pointer-events:none;margin:0;padding:0 16px;transition:opacity .6s}
+#say{position:fixed;inset:auto 0 max(12px,1.5vh);text-align:right;pointer-events:none;margin:0;padding:0 24px;transition:opacity .6s}
 #say.gone{opacity:0}
 @media(pointer:coarse){#say span{display:none}}
 @media(prefers-reduced-motion:reduce){#say{transition:none}}
 </style>
 </head>
 <body>
-<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound."></canvas></main>
+<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Below the case you can pick a skin: plastic, dx, juno or drip."></canvas></main>
 <p id="say" role="status">Tap a key<span>, or press space to start the beat</span></p>
 <script id="sound">
 /*SOUND*/
@@ -31,7 +31,9 @@ const $ = id => document.getElementById(id);
 const stage = $('stage'), canvas = $('panel'), say = $('say');
 const ctx = canvas.getContext('2d', { alpha: false });
 const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
-const COUNT = 58, PLAY = 34, SAVED = 'drip.panel.1';
+const COUNT = 58, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin';
+// the table and the ink of each skin, to match core/skins.blood
+const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
 
 const tell = text => { say.textContent = text; say.classList.remove('gone'); };
 
@@ -62,6 +64,13 @@ const start = async () => {
     clearTimeout(saving);
     saving = setTimeout(() => { try { localStorage.setItem(SAVED, JSON.stringify([...values])); } catch {} }, 300);
   };
+
+  // ---- how it looks
+  const dress = i => { [document.documentElement.style.background, document.body.style.color] = TABLES[i]; document.body.style.background = TABLES[i][0]; };
+  try {
+    const i = Number(localStorage.getItem(SKIN));
+    if (TABLES[i]) { w.drip_panel_skin(panel, i); dress(i); }
+  } catch {}
 
   // ---- sound, which a browser only allows after a click or a key
   let audio = null, send = null, waiting = [];
@@ -113,6 +122,7 @@ const start = async () => {
       if (kind === 1) { values[id] = value; post(['param', id, value]); save(); }
       if (kind === 2) post(['note', id, value]);
       if (kind === 3) post(['note', id, 0]);
+      if (kind === 6) { dress(id); try { localStorage.setItem(SKIN, id); } catch {} }
     }
   };
 
@@ -234,14 +244,14 @@ const install = async () => {
   if (!desktop?.window) return;
   const icon = document.createElement('canvas'), g = icon.getContext('2d');
   icon.width = icon.height = 256;
-  g.fillStyle = '#ee3a28'; g.beginPath(); g.roundRect(12, 12, 232, 232, 56); g.fill();
-  g.fillStyle = '#fbf3e6'; g.beginPath(); g.moveTo(128, 44);
+  g.fillStyle = '#f6f6f3'; g.beginPath(); g.roundRect(12, 12, 232, 232, 56); g.fill();
+  g.fillStyle = '#187ce2'; g.beginPath(); g.moveTo(128, 44);
   g.bezierCurveTo(140, 84, 192, 112, 192, 152); g.arc(128, 152, 64, 0, Math.PI); g.bezierCurveTo(64, 112, 116, 84, 128, 44); g.fill();
-  g.fillStyle = '#5a0f18';
+  g.fillStyle = '#ffffff';
   for (const x of [104, 152]) { g.beginPath(); g.ellipse(x, 148, 8, 11, 0, 0, 7); g.fill(); }
-  g.strokeStyle = '#5a0f18'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.arc(128, 164, 11, 0.3, 2.84); g.stroke();
+  g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.arc(128, 164, 11, 0.3, 2.84); g.stroke();
   desktop.app.dock.setIcon(icon.toDataURL('image/png')).catch(() => {});
-  desktop.window.setOptions({ width: 1240, height: 880, minWidth: 720, minHeight: 520, backgroundColor: '#f7cdc5' }).catch(() => {});
+  desktop.window.setOptions({ width: 1240, height: 880, minWidth: 720, minHeight: 520, backgroundColor: '#dee1e0' }).catch(() => {});
 };
 install().catch(() => {});
 start().catch(() => tell('drip needs a browser with WebAssembly.'));
