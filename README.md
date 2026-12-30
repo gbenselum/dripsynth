@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
-<p align="center"><b>A small synthesizer with three big engines and a drop who sings along.</b><br>
-654 sounds · a fat mono synth · a drum machine with 12 kits · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
+<p align="center"><b>A small synthesizer with four big engines and a drop who sings along.</b><br>
+754 sounds · a fat mono synth · a drum machine with 12 kits · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
@@ -19,15 +19,20 @@ Two of its engines play together, with a big slider that morphs between them:
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
 
-The third takes over the same knobs when you press **mono**:
+Two more take over the same knobs when you pick one of their sounds:
 
+- **wave 88** stacks up to four waves, such as piano, strings, choir and flute, into one sound.
 - **mono 70** is one fat voice: three oscillators pushed into a singing four-pole filter.
 
-Around them are a sequencer, an arpeggiator, chords, echo and reverb. What you see first stays small and simple, and everything deeper is behind two buttons: **advanced** under the case, and the small arrows at the end of the pattern.
+Around them are a sequencer, an arpeggiator, chords, echo and reverb. What you see first stays small and simple, and everything deeper is behind two buttons on the case: the one in the top right corner, and the small arrows at the end of the pattern.
+
+<p align="center"><img src="media/menu.jpg" width="720" alt="The menu: synth, mono or drums, five skins, and buttons for sounds, advanced, and keyboard and midi"></p>
+
+The corner button opens the menu. Choose **synth**, **mono** or **drums**, pick a skin, or go on to the sounds, the advanced pages, or the keyboard and MIDI settings.
 
 ## Listen
 
-One sound from each synth bank, straight out of one drip. The mono synth and the drum machine have clips of their own further down. Press a picture to download its clip (under 1 MB each).
+One sound from each synth bank, straight out of one drip. The wave bank, the mono synth and the drum machine have clips of their own further down. Press a picture to download its clip (under 1 MB each).
 
 <table>
 <tr>
@@ -74,7 +79,7 @@ The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` ch
 
 <p align="center"><img src="media/library.jpg" width="720" alt="The library: banks along the top, kinds of sound below, and 72 sounds on a page"></p>
 
-Press **library** under the case, or click the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
+Press **sounds** in the menu, or the three lines next to the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
 
 | Bank | Sounds | What is in it |
 |---|---|---|
@@ -87,8 +92,9 @@ Press **library** under the case, or click the name on the screen, to open it. C
 | **beats** | 48 | 12 drum kits and 36 single drums and effects |
 | **more fm** | 77 | Later sounds for the same FM keyboard, without those that nearly repeat one in **fm 83** |
 | **mono 70** | 97 | Basses, leads, brass, drums and odd noises for the mono synth: 44 from the patch sheets of the best-known mono synth of the seventies, and 53 of drip's own |
+| **wave 88** | 100 | Layered waves in the manner of the late eighties: house piano, club organ, glassy pads, choirs, strings, flutes and basses, all made for drip |
 
-The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The mono sounds set the knobs as the old patch sheets do, on an engine written for drip from published descriptions and measurements of the original. Six of them were adjusted by hand. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
+The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The mono sounds set the knobs as the old patch sheets do, on an engine written for drip from published descriptions and measurements of the original. Six of them were adjusted by hand. The wave sounds copy nobody's: every wave is worked out by drip while it starts, and nothing is sampled. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
 
 A sound keeps its place in the list for good, so songs you save keep working.
 
@@ -100,12 +106,19 @@ Press the small arrows at the end of the pattern. Tap the grid to add a note, dr
 
 The strip below sets how loud each step is. Tap its name for the chance that a step plays, repeats, and slides. **drag midi** gives you the pattern as a MIDI file: drag it into your song from the plugin, or save it from the app.
 
+## The wave bank
+
+<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/wave.mp4"><img src="media/wave.webp" width="720" alt="Opening the library at wave 88, playing a house piano, turning a layer of an organ up and down, and playing a glassy pad"></a><br>
+<b><a href="https://github.com/jondot/dripsynth/raw/main/media/wave.mp4">▶ Get the clip with sound</a></b></p>
+
+Pick any sound from **wave 88**. Each is made of up to four waves on top of each other, and the first sliders of **velvet** become their levels, **1** to **4**. Move one and the screen shows which wave it is. The filter, envelope, echo and everything else work as they always do.
+
 ## The mono synth
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/mono.mp4"><img src="media/mono.webp" width="720" alt="drip turning into a mono synth: the drop becomes a whale, a bass line plays while the filter opens, the whale sets something up on its phone, and the panel puts on its walnut skin"></a><br>
 <b><a href="https://github.com/jondot/dripsynth/raw/main/media/mono.mp4">▶ Get the clip with sound</a></b></p>
 
-Press **mono** under the case, or pick a sound from the **mono 70** bank. The panel stays where it is, in whatever skin you like, and its knobs take on new jobs. The drop turns into a whale. **synth** brings the drop back.
+Choose **mono** in the menu, or pick a sound from the **mono 70** bank. The panel stays where it is, in whatever skin you like, and its knobs take on new jobs. The drop turns into a whale. **synth** brings the drop back.
 
 - **Oscillators.** Three, each with six waves and six ranges: click a button to step through them. **sync** ties the second to the first, and with **keys** off the third leaves the keyboard and moves the others instead.
 - **Mixer.** Turn it up and it starts to growl. **fb** sends the output back in, for more growl.
@@ -121,7 +134,7 @@ Press **mono** under the case, or pick a sound from the **mono 70** bank. The pa
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drums.mp4"><img src="media/drums.webp" width="720" alt="drip turning into a drum machine: the drop becomes a bunny, a beat plays, and hands add hits to it"></a><br>
 <b><a href="https://github.com/jondot/dripsynth/raw/main/media/drums.mp4">▶ Get the clip with sound</a></b></p>
 
-Press **drums** under the case. The whole panel turns into a drum machine, and the drop turns into a bunny. **synth** brings the drop back, and each side keeps what you made.
+Choose **drums** in the menu. The whole panel turns into a drum machine, and the drop turns into a bunny. **synth** brings the drop back, and each side keeps what you made.
 
 - **Pads.** Play them with the mouse or the keys `z x c v`, `a s d f` and `q w e r`. The last pad, `r`, picks a roll: then hold any pad and it repeats in time.
 - **Grid.** Eleven drums, sixteen steps. Click for a hit, or drag to paint a row. **m** and **s** mute a drum or play it alone.
@@ -154,11 +167,11 @@ Everywhere in the panel, **undo** goes back a step, and **a** and **b** hold two
 
 ## MIDI
 
-<p align="center"><img src="media/settings.jpg" width="720" alt="The settings screen with an MPK mini connected, waiting for a knob to be turned"></p>
+<p align="center"><img src="media/settings.jpg" width="720" alt="The settings screen: the keyboard on the left, and what each knob does on the right"></p>
 
 Plug in a keyboard and play. In the app, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
 
-Press **settings** under the case to see what drip hears, and to choose the keyboard, channel, octave, touch, bend range and drum kit for the pads.
+Press **keyboard + midi** in the menu to see what drip hears, and to choose the keyboard, channel, octave, touch, bend range and drum kit for the pads.
 
 To give a knob another job, press a name on the right, then turn the knob. The small **x** forgets it, and **forget all** goes back to the start.
 
@@ -173,6 +186,12 @@ Keys, pitch bend, mod wheel, aftertouch, sustain pedal, volume and the usual kno
 **M-VAVE FM-1.** Its keys play drip. As it comes from the shop it sends only notes, so its knobs can't move anything. With the free CTL-1 or NOCT FM firmware they can, and drip knows their numbers.
 
 Some hosts keep program changes and a few controllers to themselves.
+
+## Play it from the computer's keys
+
+<p align="center"><img src="media/computer-keys.jpg" width="720" alt="The computer page: a picture of the computer's keyboard with a note on each key, and a piano below"></p>
+
+The row from `a` plays the white keys and the row above it the black ones. To change that, press **keyboard + midi** in the menu, then **computer**. Start from **piano**, **two rows**, **white keys** or **azerty**, or press any note and then the key you want for it. The drum pads and the buttons for octave, sound and play can move too. drip remembers it.
 
 ## Make a whole song
 
@@ -197,7 +216,7 @@ A drop in the synth, a whale in the mono synth and a bunny in the drum machine. 
 
 ## Skins
 
-Pick one under the case. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
+Pick one in the menu. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
 
 - **plastic** is a white box with a few loud knobs. drip starts with this one.
 - **fm 83** is dark brown with teal keys, red numbers and a green screen.
@@ -228,4 +247,4 @@ Every push is built and tried on Windows, Mac and Linux by `.github/workflows/bu
 
 `plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH. `plugin/clap/` holds the headers of [CLAP](https://github.com/free-audio/clap) 1.2.6, under the license in that folder.
 
-The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Moog Music, Akai or M-VAVE.
+The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Korg, Moog Music, Akai or M-VAVE.

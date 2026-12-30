@@ -1,5 +1,11 @@
 # What changed
 
+## 1.3.0
+
+- A new bank, **wave 88**: 100 sounds made of layered waves, from house piano and club organ to glassy pads and choirs. That makes 754. The first four sliders of **velvet** set the layers
+- Every button is on the case now. The one in the top right corner opens a menu with **synth**, **mono** and **drums**, the skins, and the way to the sounds, the advanced pages and the settings
+- Any computer key can play any note, pad or button: see **keyboard + midi**, then **computer**. It starts with four layouts to pick from
+
 ## 1.2.0
 
 - A mono synth, **mono 70**: press **mono** under the case and the knobs take on new jobs. Three oscillators, a mixer you can push, a filter that sings, and a page of its own under **advanced**
