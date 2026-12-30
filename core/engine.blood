@@ -36,6 +36,7 @@ pub struct Engine {
     /// The notes the sequencer and arpeggiator hold, and when to let go.
     seq_note: i32,
     seq_off: f64,
+    tail: Tail,
     arp_note: i32,
     arp_off: f64,
     keys: [f32; 128],
@@ -255,6 +256,7 @@ pub fn Engine.all_off(mut e: Engine) {
     for i in 0..VOICES { if e.voices[i].active == 1 { release_voice(mut e.voices[i]) } }
     for i in 0..16 { e.drums[i].choke = 1 }
     e.seq_note = -1
+    e.tail.left = 0
     e.arp_note = -1
 }
 
@@ -289,24 +291,12 @@ fn Engine.arp_next(mut e: Engine, mode: i32) -> i32 {
 }
 
 fn Engine.on_step(mut e: Engine, step: i64) {
-    let at = (((step % 16) + 16) % 16).to_u64()
+    let len = pattern_len(e.deep).to_i64()
+    let at = (((step % len) + len) % len).to_i32()
     // All the way up, a note rings until the next one.
     let gate = if e.target[P_GATE] > 0.97 { 1000.0 } else { 0.1 + 0.95 * e.target[P_GATE].to_f64() }
-    let accent = if at % 4 == 0 { 0.95 } else if at % 2 == 0 { 0.75 } else { 0.62 }
-    if e.target[P_PLAY] >= 0.5 {
-        e.step = at.to_i32()
-        let pitch = choice(e.target[P_STEP0 + at], 26)
-        if pitch > 0 {
-            if e.seq_note >= 0 {
-                let old = e.seq_note
-                e.stop(old, SEQ)
-            }
-            let note = 48 + (choice(e.target[P_OCT], 5) - 2) * 12 + pitch - 13
-            e.start(note, accent, SEQ)
-            e.seq_note = note
-            e.seq_off = e.beat + gate
-        }
-    }
+    let accent = usual_loud(at)
+    if e.target[P_PLAY] >= 0.5 { e.play_step(at, gate) }
     let arp = choice(e.target[P_ARP], 4)
     if arp > 0 {
         let note = e.arp_next(arp)
@@ -331,6 +321,7 @@ pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
         let off = beat - e.beat
         if e.host_playing == 0 || off > 0.25 || off < -0.25 {
             e.next_step = std.f64.ceil(beat - 0.0001).to_i64()
+            e.shift_tail(off)
         }
         e.beat = beat
     } else if e.host_playing == 1 {
@@ -355,7 +346,12 @@ fn Engine.advance(mut e: Engine, n: u64) {
         e.running = 0
         e.step = -1
     }
-    if e.target[P_PLAY] < 0.5 { e.step = -1 }
+    if e.target[P_PLAY] < 0.5 {
+        e.step = -1
+        e.tail.left = 0
+        // a long note doesn't outlast the pattern
+        if e.seq_off > e.beat + 1.1 { e.seq_off = e.beat }
+    }
     if e.running == 1 {
         let late = if e.next_step % 2 != 0 { e.target[P_SWING].to_f64() * 0.5 } else { 0.0 }
         if e.beat >= e.next_step.to_f64() + late {
@@ -363,6 +359,7 @@ fn Engine.advance(mut e: Engine, n: u64) {
             e.next_step = step + 1
             e.on_step(step)
         }
+        e.hit_again()
         e.beat += n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
     }
     if e.seq_note >= 0 && (e.running == 0 || e.beat >= e.seq_off) {
@@ -557,7 +554,9 @@ pub const TELEMETRY: u64 = 448
 pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     if out.len() < TELEMETRY { return }
     out[0] = e.level
-    out[1] = e.step.to_f32()
+    // the sixteen steps on the front only show the first bar
+    out[1] = if e.step < 16 { e.step.to_f32() } else { -1.0 }
+    out[392] = e.step.to_f32()
     out[2] = (e.beat * 0.25 - std.f64.floor(e.beat * 0.25)).to_f32()
     out[3] = (e.hits & 0xffffu32).to_f32()
     out[4] = e.running.to_f32()

@@ -1,6 +1,14 @@
 /// Easy ways to play: keys that stay in a scale, and chords from one finger.
 namespace drip
 
+/// Which of the twelve notes are in the scale, one bit for each from c up. All white when none is chosen.
+fn scale_notes(deep: [f32; 640]) -> u32 { 2741u32 }
+
+fn scale_chosen(deep: [f32; 640]) -> bool { false }
+
+/// Whether the keys play something else than what is written on them.
+fn easy(deep: [f32; 640]) -> bool { false }
+
 pub fn ease_rest(id: u64) -> f32 { 0.0 }
 
 pub fn ease_choices(id: u64) -> i32 { 0 }
