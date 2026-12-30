@@ -1,6 +1,7 @@
 # Builds drip for every system, tries each plugin on that system, and turns a tag into a release.
 #
-# To release: set VERSION, write what changed in CHANGELOG.md, then push the tag v<version>.
+# To release: set VERSION and write what changed in CHANGELOG.md. Then push the tag v<version>, or
+# press "Run workflow" under Actions with "release" ticked, which makes the tag too.
 name: build
 on:
   push:
@@ -8,13 +9,18 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release the version in VERSION
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.release || false }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 defaults:
   run:
@@ -41,11 +47,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: A tag must say the same version as the VERSION file
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: A release needs its own number and notes
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release
         run: |
-          [[ $GITHUB_REF_NAME == "v$(cat VERSION)" ]]
-          grep -q "^## $(cat VERSION)$" CHANGELOG.md
+          version=$(cat VERSION)
+          grep -qxF "## $version" CHANGELOG.md
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+              [[ $GITHUB_REF_NAME == "v$version" ]]
+          else
+              [[ $GITHUB_REF == refs/heads/main ]]
+              [[ -z $(git ls-remote --tags origin "refs/tags/v$version") ]]
+          fi
       - name: Get the tools
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
@@ -150,7 +162,7 @@ jobs:
           grep -q ' 0 tests failed' log.txt
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (inputs.release && github.ref == 'refs/heads/main')
     needs: try
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -169,4 +181,4 @@ jobs:
           awk -v v="$(cat VERSION)" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           printf '\n' >> notes.md
           cat .github/downloads.md >> notes.md
-          gh release create "$GITHUB_REF_NAME" get/* --verify-tag --title "drip $(cat VERSION)" --notes-file notes.md
+          gh release create "v$(cat VERSION)" get/* --target "$GITHUB_SHA" --title "drip $(cat VERSION)" --notes-file notes.md

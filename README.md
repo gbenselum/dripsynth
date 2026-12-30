@@ -162,7 +162,7 @@ Pick one under the case. It changes how drip looks, never how it sounds, and bot
 You need Blood 0.0.26. On Linux you also need a C compiler and the X11 headers, and on a Mac you need Xcode's command line tools.
 `./build.sh windows` and `./build.sh mac` build those plugins from Linux; the top of the script lists what they need.
 
-Every push is built and tried on Windows, Mac and Linux by `.github/workflows/build.yml`. To make a release, set the number in `VERSION`, write what changed in `CHANGELOG.md`, and push a tag such as `v1.0.0`.
+Every push is built and tried on Windows, Mac and Linux by `.github/workflows/build.yml`. To make a release, set the number in `VERSION`, write what changed in `CHANGELOG.md`, then press **Run workflow** under Actions with **release** ticked, or push a tag such as `v1.0.0`.
 
 ## Where things are
 
