@@ -15,7 +15,7 @@ The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` ch
 
 ## The library
 
-Click the name on the screen to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
+Press **library** under the case, or click the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
 
 | Bank | Sounds | What is in it |
 |---|---|---|
@@ -30,6 +30,26 @@ Click the name on the screen to open it. Click a sound to load it and hear it, a
 The dx and juno sounds follow the original names and order, but they are new sounds made for drip. They hold no data from the originals and will not match them exactly.
 
 A sound keeps its place in the list for good, so songs you save keep working.
+
+## MIDI
+
+Plug in a keyboard and play. In the app, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
+
+Press **settings** under the case to see what drip hears, and to choose the keyboard, channel, octave, touch, bend range and drum kit for the pads.
+
+To give a knob another job, press a name on the right, then turn the knob. The small **x** forgets it, and **forget all** goes back to the start.
+
+Keys, pitch bend, mod wheel, aftertouch, sustain pedal, volume and the usual knob numbers work with any keyboard. Pads on channel 10 play drums. Program changes pick sounds, and bank select picks the bank. The app can also follow a MIDI clock.
+
+**Akai MPK mini.** drip knows the factory settings. The eight knobs are morph, cutoff, resonance, envelope, attack, release, echo and space.
+
+- On the mk2, knob 1 and the joystick send the same number, so knob 1 is the mod wheel and knob 4 is morph.
+- On the MPK mini IV, the knobs are known only for its DAW program. If they do nothing, teach them.
+- A plugin can't see the name of your keyboard. Pick it once at **made for**.
+
+**M-VAVE FM-1.** Its keys play drip. As it comes from the shop it sends only notes, so its knobs can't move anything. With the free CTL-1 or NOCT FM firmware they can, and drip knows their numbers.
+
+Some hosts keep program changes and a few controllers to themselves.
 
 ## Make a whole song
 

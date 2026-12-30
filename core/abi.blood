@@ -101,7 +101,8 @@ pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
 
 /// Takes one event. `out` becomes its id and value. Returns its kind: 0 for none, 1 for a
 /// parameter, 2 and 3 for a note on and off, 4 and 5 for the start and end of
-/// a drag, and 6 for a skin that was picked, whose number is the id.
+/// a drag, 6 for a skin that was picked, whose number is the id, 7 for a MIDI setting, 8 for a
+/// parameter that waits for a knob, and 9 for an input that was picked.
 @export("drip_panel_poll")
 pub fn c_panel_poll(mut p: Panel, mut out: [f32]) -> i32 {
     if out.len() < 2 { return 0 }
@@ -137,3 +138,96 @@ fn copy_label(l: Label, mut out: [u8]) -> u32 {
     for i in 0..n { out[i] = l.b[i] }
     n.to_u32()
 }
+
+// ---- MIDI
+//
+// A `Midi` turns what a keyboard sends into changes. Feed it bytes, or notes and controllers, then
+// poll it, hand each answer to `drip_midi_apply`, and show the ones that move a parameter.
+
+@export("drip_midi_size")
+pub fn c_midi_size() -> u32 { std.mem.size_of<Midi>().to_u32() }
+
+@export("drip_midi_init")
+pub fn c_midi_init(mut m: Midi) { m.init() }
+
+/// Raw MIDI, however it was cut up, and when it came, in seconds.
+@export("drip_midi_bytes")
+pub fn c_midi_bytes(mut m: Midi, bytes: [u8], time: f64) { for i in 0..bytes.len() { m.byte(bytes[i].to_i32(), time) } }
+
+/// A key of a channel from 0 to 15. A velocity of 0 lets go.
+@export("drip_midi_note")
+pub fn c_midi_note(mut m: Midi, channel: i32, note: i32, velocity: f32) { m.note(channel, note, velocity) }
+
+/// Controllers 0 to 127, and 128 for pressure, 129 for the pitch wheel and 130 for a program. The
+/// value goes from 0 to 1.
+@export("drip_midi_control")
+pub fn c_midi_control(mut m: Midi, channel: i32, controller: i32, value: f32) { m.control(channel, controller, value) }
+
+/// Pressure on one key.
+@export("drip_midi_pressure")
+pub fn c_midi_pressure(mut m: Midi, channel: i32, note: i32, value: f32) { m.push_key(channel, note, value) }
+
+/// Lets go of all that came in, for when a keyboard is unplugged.
+@export("drip_midi_quiet")
+pub fn c_midi_quiet(mut m: Midi) { m.quiet() }
+
+/// Notices when a clock has stopped coming. Call it a few times a second.
+@export("drip_midi_time")
+pub fn c_midi_time(mut m: Midi, time: f64) { m.time(time) }
+
+/// Says where a parameter is, so that the next knob knows.
+@export("drip_midi_param")
+pub fn c_midi_param(mut m: Midi, id: i32, value: f32) { m.param(id, value) }
+
+/// Gives the next controller that moves to a parameter, or to none when it is -1.
+@export("drip_midi_learn")
+pub fn c_midi_learn(mut m: Midi, id: i32) { m.learn(id) }
+
+@export("drip_midi_set")
+pub fn c_midi_set(mut m: Midi, id: i32, value: i32) { m.change(id, value) }
+
+@export("drip_midi_get")
+pub fn c_midi_get(m: Midi, id: i32) -> i32 { if id < 0 || id >= 144 { 0 } else { m.set[id.to_u64()] } }
+
+/// How many settings there are, and what each is before anyone touches it.
+@export("drip_setting_count")
+pub fn c_setting_count() -> u32 { SETTINGS.to_u32() }
+
+@export("drip_setting_rest")
+pub fn c_setting_rest(id: i32) -> i32 { if id < 0 { 0 } else { setting_rest(id.to_u64()) } }
+
+/// What came in last, packed, with a count so that it always differs.
+@export("drip_midi_last")
+pub fn c_midi_last(m: Midi) -> u32 { m.last }
+
+/// Takes one answer. `out` becomes its id and value. Returns its kind, or 0 for none. Kinds 1 and
+/// 10 moved a parameter, and kind 11 changed a setting; the rest are only for the engine.
+@export("drip_midi_poll")
+pub fn c_midi_poll(mut m: Midi, mut out: [f32]) -> i32 {
+    if out.len() < 2 { return 0 }
+    let e = m.poll()
+    out[0] = e.id.to_f32()
+    out[1] = e.value
+    e.kind
+}
+
+@export("drip_midi_apply")
+pub fn c_midi_apply(mut e: Engine, kind: i32, id: i32, value: f32) { e.midi(kind, id, value) }
+
+/// The profile for a device's name, or 0.
+@export("drip_midi_profile")
+pub fn c_midi_profile(name: [u8]) -> i32 { profile_for(name) }
+
+@export("drip_panel_setting")
+pub fn c_panel_setting(mut p: Panel, id: i32, value: i32) { p.rule(id, value) }
+
+/// `state` is 0 in a plugin. In a page it is 1 before it asked for MIDI, 2 while it asks, 3 when
+/// it was told no, 4 where there is none, and 5 when it has it.
+@export("drip_panel_link")
+pub fn c_panel_link(mut p: Panel, state: i32, inputs: i32, input: i32) { p.linked(state, inputs, input) }
+
+@export("drip_panel_input")
+pub fn c_panel_input(mut p: Panel, index: i32, name: [u8]) { p.input_name(index, name) }
+
+@export("drip_panel_heard")
+pub fn c_panel_heard(mut p: Panel, last: u32) { p.heard(last) }

@@ -17,12 +17,11 @@ class DripSound {
     this.tele = block(this.size * 4);
     w.drip_engine_init(this.engine, rate);
   }
-  take([kind, a, b]) {
+  take([kind, a, b, c]) {
     const { w, engine } = this;
     if (kind === 'param') w.drip_param(engine, a, b);
     if (kind === 'note') w.drip_note(engine, a, b);
-    if (kind === 'bend') w.drip_bend(engine, a);
-    if (kind === 'off') w.drip_all_off(engine);
+    if (kind === 'midi') w.drip_midi_apply(engine, a, b, c);
   }
   render(left, right) {
     const { w } = this, n = left.length;

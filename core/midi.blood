@@ -1,0 +1,719 @@
+/// Everything drip knows about MIDI. A page or a plugin feeds it bytes or controllers, and it
+/// answers with notes for the engine and new places for the knobs. It never allocates or waits.
+namespace drip
+
+// The settings, each one whole number. Projects save them in this order, so only add at the end.
+/// 0 to hear every channel, or the one to hear.
+pub const S_CHANNEL: u64 = 0
+/// How far the pitch wheel goes, in semitones.
+pub const S_BEND: u64 = 1
+/// How a key's speed becomes loudness: easy, normal, hard or full.
+pub const S_FEEL: u64 = 2
+/// Octaves up, plus 3.
+pub const S_OCTAVE: u64 = 3
+/// Semitones up, plus 12.
+pub const S_SHIFT: u64 = 4
+/// The kit that channel 10 plays, or 0 to play it like the other channels.
+pub const S_PADS: u64 = 5
+/// Whether a knob jumps to where it is, first has to meet drip's own, or has no ends.
+pub const S_KNOBS: u64 = 6
+/// Whether to follow another device's clock.
+pub const S_CLOCK: u64 = 7
+/// What is plugged in: 0 to go by its name, or a profile.
+pub const S_PROFILE: u64 = 8
+/// The profile its name stands for.
+pub const S_FOUND: u64 = 9
+/// For each controller, the parameter it was taught plus one, or 0.
+pub const S_MAP: u64 = 16
+pub const SETTINGS: u64 = 144
+
+const TOPS: [i32; 10] = [16, 24, 3, 6, 24, 12, 2, 1, 6, 6]
+const RESTS: [i32; 10] = [0, 2, 1, 3, 12, 1, 0, 1, 0, 0]
+
+pub const ANY: i32 = 1
+pub const MPK1: i32 = 2
+pub const MPK2: i32 = 3
+pub const MPK3: i32 = 4
+pub const MPK4: i32 = 5
+pub const FM1: i32 = 6
+pub const PROFILES: i32 = 7
+pub const PROFILE_NAMES: [str; 7] = ["by its name", "any keyboard", "mpk mini 1", "mpk mini 2", "mpk mini 3, plus", "mpk mini 4", "fm-1"]
+
+// What a controller can move, besides a parameter. Some turn the same thing in both halves of drip.
+const T_TONE: i32 = 100
+const T_ATTACK: i32 = 101
+const T_DECAY: i32 = 102
+const T_RELEASE: i32 = 103
+const T_WHEEL: i32 = 200
+const T_EXPRESS: i32 = 201
+const T_PEDAL: i32 = 202
+const T_SLIDE: i32 = 203
+const T_NEXT: i32 = 204
+const T_BACK: i32 = 205
+const T_PLAY: i32 = 206
+const T_STOP: i32 = 207
+
+/// The velvet knob and the glass knob that turn together.
+const PAIRS: [[u64; 2]; 4] = [[15, 4], [19, 7], [20, 8], [22, 9]]
+
+/// What eight knobs in two rows do: morph, tone, resonance, envelope, attack, release, echo, space.
+const EIGHT: [i32; 8] = [1, 100, 16, 17, 101, 103, 29, 30]
+
+/// The controllers past the 128 of MIDI, numbered as VST3 does.
+pub const CC_PRESSURE: i32 = 128
+pub const CC_BEND: i32 = 129
+pub const CC_PROGRAM: i32 = 130
+
+// What `poll` answers with.
+/// A knob turned a parameter.
+pub const M_PARAM: i32 = 1
+pub const M_ON: i32 = 2
+pub const M_OFF: i32 = 3
+/// Semitones.
+pub const M_BEND: i32 = 4
+/// The modulation wheel, how hard keys are pressed, and expression, each from 0 to 1.
+pub const M_WHEEL: i32 = 5
+pub const M_PRESS: i32 = 6
+pub const M_EXPRESS: i32 = 7
+/// The id is the kit times 128, plus the note.
+pub const M_DRUM: i32 = 8
+pub const M_HUSH: i32 = 9
+/// A parameter of a sound that was picked from afar.
+pub const M_LOAD: i32 = 10
+/// A setting changed, because it was taught.
+pub const M_SET: i32 = 11
+pub const M_TEMPO: i32 = 12
+/// The clock's place in quarter notes. The id is 1 while it runs.
+pub const M_PLACE: i32 = 13
+
+@repr(C)
+pub struct Midi {
+    set: [i32; 144],
+    /// Where drip's knobs are.
+    values: [f32; 74],
+    /// For each channel and key, the note it started plus one. A key that comes up stops that
+    /// note, whatever was set in between.
+    keys: [u8; 2048],
+    /// Keys that came up while the pedal was down.
+    waits: [u8; 2048],
+    /// How many keys hold each note.
+    sounding: [u8; 128],
+    poly: [u8; 128],
+    pedal: [i32; 16],
+    /// The last value of each controller, or -1.
+    was: [i32; 128],
+    bank: i32,
+    bank_low: i32,
+    rpn: i32,
+    rpn_low: i32,
+    /// The bend range in semitones and cents, and how far the wheel is.
+    range: f32,
+    bend: f32,
+    press: i32,
+    slide: f32,
+    /// The parameter that waits for a knob, plus one.
+    learning: i32,
+    last: u32,
+    count: u32,
+    /// 1 once an mpk mini 4's knob has shown that it has ends.
+    ends: i32,
+    // the message that is coming in
+    status: i32,
+    first: i32,
+    // the clock
+    rolling: i32,
+    ticks: i32,
+    tempo: f32,
+    tick_at: f64,
+    head: u32,
+    tail: u32,
+    queue: [Event; 512],
+}
+
+/// Gets a zeroed `Midi` ready to use.
+pub fn Midi.init(mut m: Midi) {
+    for i in 0..10 { m.set[i] = RESTS[i] }
+    for i in 0..128 { m.was[i] = -1 }
+    preset(0, mut m.values)
+    m.range = 2.0
+    m.rpn = 127
+    m.rpn_low = 127
+    m.bank = -1
+    m.bank_low = -1
+    m.first = -1
+    m.slide = 0.35
+}
+
+/// The nearest value a setting can have.
+pub fn setting_clamp(id: u64, value: i32) -> i32 {
+    if id < 10 { return std.num.clamp(value, 0, TOPS[id]) }
+    if id < S_MAP { return 0 }
+    if value < 0 || value > 74 { 0 } else { value }
+}
+
+pub fn setting_rest(id: u64) -> i32 { if id < 10 { RESTS[id] } else { 0 } }
+
+pub fn Midi.change(mut m: Midi, id: i32, value: i32) {
+    if id < 0 || id >= 144 { return }
+    let i = id.to_u64()
+    let v = setting_clamp(i, value)
+    if v == m.set[i] && i != S_BEND { return }
+    m.set[i] = v
+    if i == S_BEND {
+        m.range = v.to_f32()
+        m.send(M_BEND, 0, m.bend * m.range)
+    }
+    if i == S_CLOCK && v == 0 { m.lose_clock() }
+    if i == S_PROFILE || i == S_FOUND {
+        for k in 0..128 { m.was[k] = -1 }
+        m.ends = 0
+    }
+}
+
+/// Waits for a controller and gives it this parameter, or stops waiting when `param` is -1.
+pub fn Midi.learn(mut m: Midi, param: i32) {
+    m.learning = if param < 0 || param >= 74 { 0 } else { param + 1 }
+}
+
+/// A parameter moved elsewhere.
+pub fn Midi.param(mut m: Midi, id: i32, value: f32) {
+    if id >= 0 && id < 74 && std.f32.is_finite(value) { m.values[id.to_u64()] = std.f32.clamp(value, 0.0, 1.0) }
+}
+
+fn Midi.send(mut m: Midi, kind: i32, id: i32, value: f32) {
+    m.queue[(m.head & 511u32).to_u64()] = Event { kind: kind, id: id, value: value }
+    m.head = m.head.wrapping_add(1u32)
+}
+
+pub fn Midi.poll(mut m: Midi) -> Event {
+    if m.tail == m.head { return Event { kind: 0, id: 0, value: 0.0 } }
+    let e = m.queue[(m.tail & 511u32).to_u64()]
+    m.tail = m.tail.wrapping_add(1u32)
+    e
+}
+
+/// Keeps what came in for the settings screen: a kind (1 a note, 2 a controller, 3 a bend, 4 a
+/// program, 5 pressure), the channel, two numbers, and a count that tells one from the next.
+fn Midi.heard(mut m: Midi, kind: u32, channel: i32, a: i32, b: i32) {
+    m.count = m.count.wrapping_add(1u32)
+    m.last = kind | (channel.to_u32() << 3u32) | ((a & 127).to_u32() << 7u32) | ((b & 127).to_u32() << 14u32) | ((m.count & 2047u32) << 21u32)
+}
+
+fn Midi.hears(m: Midi, channel: i32) -> bool { m.set[S_CHANNEL] == 0 || m.set[S_CHANNEL] == channel + 1 }
+
+/// The profile in use.
+pub fn profile_of(set: [i32; 144]) -> i32 {
+    let p = if set[S_PROFILE] > 0 { set[S_PROFILE] } else { set[S_FOUND] }
+    if p == 0 { ANY } else { p }
+}
+
+/// What a controller moves: what it was taught, or what the device's profile says. -1 for nothing.
+pub fn cc_target(set: [i32; 144], channel: i32, cc: i32) -> i32 {
+    if cc < 0 || cc > 119 { return -1 }
+    let own = set[S_MAP + cc.to_u64()]
+    if own > 0 { return own - 1 }
+    let p = profile_of(set)
+    if p == MPK1 || p == MPK2 || p == MPK3 || p == MPK4 {
+        // pads can send controllers too, and on these they do it on channel 10
+        if channel == 9 { return -1 }
+        // the first one has its knobs in this odd order
+        if p == MPK1 && cc >= 17 && cc <= 20 { return EIGHT[(cc - 17).to_u64()] }
+        if p == MPK1 && cc >= 13 && cc <= 16 { return EIGHT[(cc - 9).to_u64()] }
+        // knob 1 of the second one is also its joystick, so it stays the wheel, and morph moves over
+        if p == MPK2 && cc == 4 { return P_MORPH.to_i32() }
+        if p == MPK2 && cc >= 2 && cc <= 8 { return EIGHT[(cc - 1).to_u64()] }
+        if p == MPK3 && cc >= 70 && cc <= 77 { return EIGHT[(cc - 70).to_u64()] }
+        if p == MPK3 {
+            // the buttons of a plus
+            if cc == 115 { return T_BACK }
+            if cc == 116 { return T_NEXT }
+            if cc == 117 { return T_STOP }
+            if cc == 118 { return T_PLAY }
+        }
+        if p == MPK4 && cc >= 24 && cc <= 31 { return EIGHT[(cc - 24).to_u64()] }
+    }
+    if p == FM1 {
+        // the four banks of four knobs that its add-on firmwares send
+        if cc >= 16 && cc <= 27 {
+            let twelve: [i32; 12] = [1, 17, 29, 30, 27, 33, 67, 26, 10, 11, 12, 13]
+            return twelve[(cc - 16).to_u64()]
+        }
+        if cc == 110 { return T_PLAY }
+        if cc == 111 { return T_STOP }
+    }
+    if p == ANY && cc >= 13 && cc <= 20 {
+        // nobody else uses these for long, so the first mpk mini works without a profile
+        return EIGHT[(if cc >= 17 { cc - 17 } else { cc - 9 }).to_u64()]
+    }
+    match cc {
+        1 | 2 => T_WHEEL
+        5 => P_GLIDE.to_i32()
+        7 => P_MASTER.to_i32()
+        11 => T_EXPRESS
+        64 => T_PEDAL
+        65 => T_SLIDE
+        70 => P_MORPH.to_i32()
+        71 => P_RESO.to_i32()
+        72 => T_RELEASE
+        73 => T_ATTACK
+        74 => T_TONE
+        75 => T_DECAY
+        76 => P_RATE.to_i32()
+        77 => P_VIB.to_i32()
+        78 => P_LATE.to_i32()
+        91 => P_SPACE.to_i32()
+        92 => P_TREM.to_i32()
+        93 => P_CHORUS.to_i32()
+        94 => P_ECHO.to_i32()
+        _ => -1
+    }
+}
+
+/// Whether a target turns this parameter.
+fn target_has(target: i32, id: i32) -> bool {
+    if target < 100 || target > T_RELEASE { return target == id }
+    let two = PAIRS[(target - 100).to_u64()]
+    two[0].to_i32() == id || two[1].to_i32() == id
+}
+
+/// The controller that turns a parameter, or -1. One it was taught comes first.
+pub fn cc_of(set: [i32; 144], id: i32) -> i32 {
+    for cc in 0..120 { if set[S_MAP + cc] == id + 1 { return cc.to_i32() } }
+    for i in 0..120 {
+        // any keyboard shows the numbers most of them use, which are the high ones
+        let cc = if profile_of(set) == ANY { 119 - i.to_i32() } else { i.to_i32() }
+        if target_has(cc_target(set, 0, cc), id) { return cc }
+    }
+    -1
+}
+
+/// The words for a target, for the settings screen.
+pub fn target_name(target: i32) -> str {
+    if target >= 0 && target < 74 { return PARAM_NAMES[target.to_u64()] }
+    match target {
+        T_TONE => "tone"
+        T_ATTACK => "attack"
+        T_DECAY => "decay"
+        T_RELEASE => "release"
+        T_WHEEL => "vibrato"
+        T_EXPRESS => "expression"
+        T_PEDAL => "pedal"
+        T_SLIDE => "glide"
+        T_NEXT => "next sound"
+        T_BACK => "sound before"
+        T_PLAY => "play"
+        T_STOP => "stop"
+        _ => "nothing yet"
+    }
+}
+
+// ---- notes
+
+fn Midi.drop_key(mut m: Midi, slot: u64) {
+    if m.keys[slot] == 0u8 { return }
+    let note = m.keys[slot].to_u64() - 1
+    m.keys[slot] = 0u8
+    m.waits[slot] = 0u8
+    if m.sounding[note] > 0u8 { m.sounding[note] = m.sounding[note] - 1u8 }
+    if m.sounding[note] == 0u8 { m.send(M_OFF, note.to_i32(), 0.0) }
+}
+
+/// A key went down, or came up when `velocity` is 0.
+pub fn Midi.note(mut m: Midi, channel: i32, note: i32, velocity: f32) {
+    if channel < 0 || channel > 15 || note < 0 || note > 127 || !std.f32.is_finite(velocity) { return }
+    let v = std.f32.clamp(velocity, 0.0, 1.0)
+    m.heard(1u32, channel, note, (v * 127.0 + 0.5).to_i32())
+    let slot = (channel * 128 + note).to_u64()
+    if v <= 0.0 {
+        // whatever has changed since it went down, it has to be able to come up
+        if m.poly[note.to_u64()] > 0u8 {
+            m.poly[note.to_u64()] = 0u8
+            m.squeeze()
+        }
+        if m.keys[slot] == 0u8 { return }
+        if m.pedal[channel.to_u64()] == 1 { m.waits[slot] = 1u8 } else { m.drop_key(slot) }
+        return
+    }
+    if !m.hears(channel) { return }
+    let loud = match m.set[S_FEEL] {
+        0 => v * (2.0 - v)
+        2 => v * v
+        3 => 1.0
+        _ => v
+    }
+    if channel == 9 && m.set[S_PADS] > 0 { return m.send(M_DRUM, m.set[S_PADS] * 128 + note, loud) }
+    let to = note + (m.set[S_OCTAVE] - 3) * 12 + m.set[S_SHIFT] - 12
+    if m.keys[slot] > 0u8 && m.keys[slot].to_i32() != to + 1 { m.drop_key(slot) }
+    if to < 0 || to > 127 { return }
+    if m.keys[slot] == 0u8 { m.sounding[to.to_u64()] = m.sounding[to.to_u64()] + 1u8 }
+    m.keys[slot] = (to + 1).to_u8()
+    m.waits[slot] = 0u8
+    m.send(M_ON, to, loud)
+}
+
+fn Midi.lift_pedal(mut m: Midi, channel: i32) {
+    if m.pedal[channel.to_u64()] == 0 { return }
+    m.pedal[channel.to_u64()] = 0
+    let from = (channel * 128).to_u64()
+    for i in from..from + 128 { if m.waits[i] == 1u8 { m.drop_key(i) } }
+}
+
+/// How hard the keys are pressed: the hardest of them all.
+fn Midi.squeeze(mut m: Midi) {
+    let most = m.press
+    for i in 0..128 { most = std.num.max(most, m.poly[i].to_i32()) }
+    m.send(M_PRESS, 0, most.to_f32() / 127.0)
+}
+
+/// Pressure on one key.
+pub fn Midi.push_key(mut m: Midi, channel: i32, note: i32, value: f32) {
+    if channel < 0 || channel > 15 || note < 0 || note > 127 || !std.f32.is_finite(value) { return }
+    let v = (std.f32.clamp(value, 0.0, 1.0) * 127.0 + 0.5).to_i32()
+    m.heard(5u32, channel, v, 0)
+    // a drum has no use for it, and a key that is up has none left
+    if !m.hears(channel) || m.keys[(channel * 128 + note).to_u64()] == 0u8 { return }
+    m.poly[note.to_u64()] = v.to_u8()
+    m.squeeze()
+}
+
+/// Lets go of everything that came in, for when a cable is pulled. What the panel plays goes on.
+pub fn Midi.quiet(mut m: Midi) {
+    for i in 0..16 { m.pedal[i] = 0 }
+    for i in 0..2048 { m.drop_key(i) }
+    for i in 0..128 { m.poly[i] = 0u8 }
+    m.press = 0
+    m.bend = 0.0
+    m.status = 0
+    m.first = -1
+    m.send(M_BEND, 0, 0.0)
+    m.send(M_WHEEL, 0, 0.0)
+    m.send(M_PRESS, 0, 0.0)
+    m.send(M_EXPRESS, 0, 1.0)
+}
+
+// ---- controllers
+
+/// A controller of a channel. `value` goes from 0 to 1.
+pub fn Midi.control(mut m: Midi, channel: i32, cc: i32, value: f32) {
+    if channel < 0 || channel > 15 || cc < 0 || cc > CC_PROGRAM || !std.f32.is_finite(value) { return }
+    let part = std.f32.clamp(value, 0.0, 1.0)
+    let v = (part * 127.0 + 0.5).to_i32()
+    if cc == CC_BEND {
+        let at = (part * 16383.0 + 0.5).to_i32() - 8192
+        m.heard(3u32, channel, (at + 8192) >> 7, 0)
+        if !m.hears(channel) { return }
+        m.bend = at.to_f32() / (if at < 0 { 8192.0 } else { 8191.0 })
+        return m.send(M_BEND, 0, m.bend * m.range)
+    }
+    if cc == CC_PRESSURE {
+        m.heard(5u32, channel, v, 0)
+        if !m.hears(channel) || (channel == 9 && m.set[S_PADS] > 0) { return }
+        m.press = v
+        return m.squeeze()
+    }
+    if cc == CC_PROGRAM {
+        m.heard(4u32, channel, v, 0)
+        if m.hears(channel) { m.program(v) }
+        return
+    }
+    m.heard(2u32, channel, cc, v)
+    if !m.hears(channel) {
+        if cc == 64 && v < 64 { m.lift_pedal(channel) }
+        return
+    }
+    let slot = cc.to_u64()
+    if cc >= 120 {
+        if cc == 120 {
+            for i in 0..2048 {
+                m.keys[i] = 0u8
+                m.waits[i] = 0u8
+            }
+            for i in 0..128 { m.sounding[i] = 0u8 }
+            m.send(M_HUSH, 0, 0.0)
+        } else if cc == 121 {
+            m.lift_pedal(channel)
+            for i in 0..128 { m.poly[i] = 0u8 }
+            m.press = 0
+            m.bend = 0.0
+            m.rpn = 127
+            m.rpn_low = 127
+            m.send(M_BEND, 0, 0.0)
+            m.send(M_WHEEL, 0, 0.0)
+            m.send(M_PRESS, 0, 0.0)
+            m.send(M_EXPRESS, 0, 1.0)
+        } else if cc != 122 {
+            // 123 lets go of the notes, and so do the four modes after it
+            m.pedal[channel.to_u64()] = 0
+            let from = (channel * 128).to_u64()
+            for i in from..from + 128 { m.drop_key(i) }
+        }
+        return
+    }
+    if m.learning > 0 && cc != 0 && cc != 32 && (cc < 96 || cc > 101) {
+        let id = m.learning
+        m.learning = 0
+        for i in 0..128 {
+            if m.set[S_MAP + i] == id {
+                m.set[S_MAP + i] = 0
+                m.send(M_SET, (S_MAP + i).to_i32(), 0.0)
+            }
+        }
+        m.set[S_MAP + slot] = id
+        m.was[slot] = v
+        return m.send(M_SET, (S_MAP + slot).to_i32(), id.to_f32())
+    }
+    // choosing a bank, and the bend range that a song can ask for
+    if cc == 0 { m.bank = v }
+    if cc == 32 { m.bank_low = v }
+    if cc == 101 { m.rpn = v }
+    if cc == 100 { m.rpn_low = v }
+    if cc == 98 || cc == 99 { m.rpn = 127 }
+    if (cc == 6 || cc == 38) && m.rpn == 0 && m.rpn_low == 0 {
+        let whole = std.f32.floor(m.range)
+        m.range = if cc == 6 { std.num.min(v, 24).to_f32() } else { whole + std.num.min(v, 99).to_f32() / 100.0 }
+        return m.send(M_BEND, 0, m.bend * m.range)
+    }
+    if cc == 0 || cc == 32 || (cc >= 96 && cc <= 101) { return }
+
+    let target = cc_target(m.set, channel, cc)
+    let before = m.was[slot]
+    m.was[slot] = v
+    if target < 0 { return }
+    let pushed = v >= 64 && before < 64
+    match target {
+        T_WHEEL => m.send(M_WHEEL, 0, part)
+        T_EXPRESS => m.send(M_EXPRESS, 0, part)
+        T_PEDAL => { if v >= 64 { m.pedal[channel.to_u64()] = 1 } else { m.lift_pedal(channel) } }
+        T_SLIDE => {
+            let now = m.values[P_GLIDE]
+            if v < 64 && now > 0.01 {
+                m.slide = now
+                m.give(P_GLIDE, 0.0)
+            }
+            if v >= 64 && now <= 0.01 { m.give(P_GLIDE, m.slide) }
+        }
+        T_NEXT => { if pushed { m.load(choice(m.values[P_PRESET], SOUND_SLOTS) + 1) } }
+        T_BACK => { if pushed { m.load(choice(m.values[P_PRESET], SOUND_SLOTS) - 1) } }
+        T_PLAY => { if v >= 64 { m.give(P_PLAY, 1.0) } }
+        T_STOP => { if v >= 64 { m.give(P_PLAY, 0.0) } }
+        _ => m.turn(target, cc, before, v, pushed)
+    }
+}
+
+/// Moves the parameter behind a knob.
+fn Midi.turn(mut m: Midi, target: i32, cc: i32, before: i32, v: i32, pushed: bool) {
+    let two: [u64; 2] = [0; 2]
+    if target >= 100 {
+        two = PAIRS[(target - 100).to_u64()]
+        // go by the half that is heard most
+        if m.values[P_MORPH] < 0.5 { two = [two[1], two[0]] }
+    } else {
+        two = [target.to_u64(), target.to_u64()]
+    }
+    let id = two[0]
+    // a button starts and stops the pattern
+    if id == P_PLAY {
+        if pushed { m.give(id, 1.0 - m.values[id]) }
+        return
+    }
+    let now = m.values[id]
+    let n = param_choices(id)
+    let to = v.to_f32() / 127.0
+    // the knobs of an mpk mini 4 have no ends in one of its programs and might in another, and no
+    // hand turns fast enough to send the numbers in the middle
+    let four = profile_of(m.set) == MPK4 && cc >= 24 && cc <= 31
+    if four && v > 24 && v < 104 { m.ends = 1 }
+    if m.set[S_KNOBS] == 2 || (four && m.ends == 0) {
+        // it only says which way it went, and how fast
+        let by = if v < 64 { v } else { v - 128 }
+        if by == 0 { return }
+        to = if n > 0 { choice_value(std.num.clamp(choice(now, n) + (if by > 0 { 1 } else { -1 }), 0, n - 1), n) } else { std.f32.clamp(now + by.to_f32() / 127.0, 0.0, 1.0) }
+    } else if m.set[S_KNOBS] == 1 {
+        let from = if before < 0 { to } else { before.to_f32() / 127.0 }
+        let with = (from - now).abs() < 0.012 || (to - now).abs() < 0.012 || (n > 0 && (choice(from, n) == choice(now, n) || choice(to, n) == choice(now, n)))
+        if !with && (from - now) * (to - now) > 0.0 { return }
+    }
+    if id == P_PRESET { return m.load(std.num.min(choice(to, PRESET_COUNT), PRESET_COUNT - 1)) }
+    m.give(id, to)
+    if target >= 100 { m.give(two[1], to) }
+}
+
+fn Midi.give(mut m: Midi, id: u64, value: f32) {
+    let n = param_choices(id)
+    let v = if n > 0 { choice_value(choice(value, n), n) } else { value }
+    if v == m.values[id] { return }
+    m.values[id] = v
+    m.send(M_PARAM, id.to_i32(), v)
+}
+
+/// Picks a sound of the bank that was asked for, or of the first one. A number past the end of a
+/// bank goes on into the next.
+fn Midi.program(mut m: Midi, n: i32) {
+    let bank = if m.bank > 0 { m.bank } else { std.num.max(m.bank_low, 0) }
+    if bank >= BANK_COUNT { return }
+    let at = BANK_START[bank.to_u64()] + n
+    if at < PRESET_COUNT { m.load(at) }
+}
+
+fn Midi.load(mut m: Midi, index: i32) {
+    let row: [f32; 74] = [0.0; 74]
+    sound_row(index, m.values, mut row)
+    for i in 0..74 {
+        if row[i] == m.values[i] { continue }
+        m.values[i] = row[i]
+        m.send(M_LOAD, i.to_i32(), row[i])
+    }
+}
+
+/// Where the knobs go for a sound. The volume and the play button stay as they are, and so does
+/// your tune, unless the sound is one of the first sixteen, which each bring their own.
+pub fn sound_row(index: i32, now: [f32; 74], mut row: [f32; 74]) {
+    let n = (index % PRESET_COUNT + PRESET_COUNT) % PRESET_COUNT
+    preset(n, mut row)
+    row[P_MASTER] = now[P_MASTER]
+    row[P_PLAY] = now[P_PLAY]
+    row[P_PRESET] = choice_value(n, SOUND_SLOTS)
+    if n >= 16 {
+        row[P_BPM] = now[P_BPM]
+        row[P_SWING] = now[P_SWING]
+        for i in P_STEP0..P_TONE { row[i] = now[i] }
+    }
+}
+
+// ---- bytes from a cable
+
+/// One byte, and when it came, in seconds.
+pub fn Midi.byte(mut m: Midi, b: i32, time: f64) {
+    if b < 0 || b > 255 { return }
+    if b >= 0xf8 { return m.beat(b, time) } // these may come in the middle of anything
+    if b >= 0x80 {
+        m.status = b
+        m.first = -1
+        return
+    }
+    // sysex, or nothing we know of, runs until the next status
+    if m.status < 0x80 || m.status == 0xf0 || m.status > 0xf2 { return }
+    let kind = m.status & 0xf0
+    if kind != 0xc0 && kind != 0xd0 && m.status != 0xf1 && m.first < 0 {
+        m.first = b
+        return
+    }
+    let a = m.first
+    // keep the status: more pairs may follow without one
+    m.first = -1
+    let channel = m.status & 15
+    let part = b.to_f32() / 127.0
+    match kind {
+        0x80 => m.note(channel, a, 0.0)
+        0x90 => m.note(channel, a, part)
+        0xa0 => m.push_key(channel, a, part)
+        0xb0 => m.control(channel, a, part)
+        0xc0 => m.control(channel, CC_PROGRAM, part)
+        0xd0 => m.control(channel, CC_PRESSURE, part)
+        0xe0 => m.control(channel, CC_BEND, (a + b * 128).to_f32() / 16383.0)
+        _ => {
+            if m.status == 0xf2 { m.ticks = (a + b * 128) * 6 - 1 }
+            m.status = 0
+        }
+    }
+}
+
+fn Midi.place(mut m: Midi) {
+    m.send(M_TEMPO, 0, m.tempo)
+    m.send(M_PLACE, m.rolling, std.num.max(m.ticks, 0).to_f32() / 24.0)
+}
+
+/// The clock, 24 times a quarter note, and its start and stop.
+fn Midi.beat(mut m: Midi, b: i32, time: f64) {
+    if m.set[S_CLOCK] == 0 { return }
+    if b == 0xfa || b == 0xfb {
+        if b == 0xfa { m.ticks = -1 }
+        m.rolling = 2 // the next tick is the first beat
+    } else if b == 0xfc && m.rolling > 0 {
+        m.rolling = 0
+        m.give(P_PLAY, 0.0)
+        m.place()
+    } else if b == 0xf8 {
+        let gap = (time - m.tick_at).to_f32()
+        m.tick_at = time
+        if gap > 0.002 && gap < 0.25 {
+            let bpm = std.f32.clamp(2.5 / gap, 20.0, 400.0)
+            // ticks come early and late, so lean on the ones before
+            m.tempo = if m.tempo < 1.0 { bpm } else { 2.5 / (2.5 / m.tempo + (gap - 2.5 / m.tempo) * 0.06) }
+        }
+        m.ticks += 1
+        let begins = m.rolling == 2
+        if m.rolling > 0 {
+            m.rolling = 1
+            if begins || m.ticks % 6 == 0 { m.place() }
+            if begins { m.give(P_PLAY, 1.0) }
+        } else if m.ticks % 24 == 0 {
+            m.place()
+        }
+    }
+}
+
+fn Midi.lose_clock(mut m: Midi) {
+    if m.rolling > 0 { m.give(P_PLAY, 0.0) }
+    let had = m.tempo > 0.0 || m.rolling > 0
+    m.rolling = 0
+    m.tempo = 0.0
+    m.tick_at = 0.0
+    if had { m.place() }
+}
+
+/// Call this now and then: it notices when the clock is gone.
+pub fn Midi.time(mut m: Midi, time: f64) {
+    if m.tempo > 0.0 && time - m.tick_at > 0.7 { m.lose_clock() }
+}
+
+// ---- who is there
+
+fn has_word(name: [u8], word: view str) -> bool {
+    if name.len() < word.len() { return false }
+    for from in 0..name.len() - word.len() + 1 {
+        let same = true
+        for i in 0..word.len() {
+            let c = name[from + i]
+            if c >= 65u8 && c <= 90u8 { c = c + 32u8 }
+            if c != word.byte(i) {
+                same = false
+                break
+            }
+        }
+        if same { return true }
+    }
+    false
+}
+
+/// The profile for the name a device gives itself, or 0.
+pub fn profile_for(name: [u8]) -> i32 {
+    if has_word(name, "fm-1") || has_word(name, "fm1") { return FM1 }
+    if !has_word(name, "mpk") || !has_word(name, "mini") || has_word(name, "play") { return 0 }
+    if has_word(name, "mini iv") || has_word(name, "mini 4") || has_word(name, "mk4") { return MPK4 }
+    if has_word(name, "plus") || has_word(name, "mini 3") || has_word(name, "mini3") || has_word(name, "mk3") || has_word(name, "iii") { return MPK3 }
+    if has_word(name, "mini2") || has_word(name, "mini 2") || has_word(name, "mk2") || has_word(name, "mkii") || has_word(name, "mk ii") || has_word(name, "mini ii") { return MPK2 }
+    MPK1
+}
+
+// ---- to the engine
+
+/// What `poll` answered, done to the engine.
+pub fn Engine.midi(mut e: Engine, kind: i32, id: i32, value: f32) {
+    if !std.f32.is_finite(value) { return }
+    let part = std.f32.clamp(value, 0.0, 1.0)
+    match kind {
+        M_PARAM | M_LOAD => e.set(id, value)
+        M_ON => e.note_on(id, value)
+        M_OFF => e.note_off(id)
+        M_BEND => { e.bend = std.f32.clamp(value, -24.0, 24.0) }
+        M_WHEEL => { e.play_to[0] = part }
+        M_PRESS => { e.play_to[1] = part }
+        M_EXPRESS => { e.play_to[2] = part }
+        M_DRUM => { if id >= 128 && id < (KIT_COUNT + 1) * 128 { e.strike(id / 128, id % 128, std.f32.max(part, 0.05)) } }
+        M_HUSH => e.all_off()
+        M_TEMPO => { e.clock_bpm = std.f32.clamp(value, 0.0, 400.0) }
+        M_PLACE => e.transport(e.clock_bpm, id, value.to_f64())
+        _ => {}
+    }
+}

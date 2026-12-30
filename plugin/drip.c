@@ -29,10 +29,13 @@ typedef Steinberg_tresult Result;
 typedef Steinberg_int32 i32;
 
 enum {
-    PARAMS = 74, OLD_PARAMS = 58, P_PRESET = 39, P_VIBRATO = 24,
+    PARAMS = 74, OLD_PARAMS = 58, P_PRESET = 39,
     // These only carry MIDI controllers to the sound, so hosts hide them.
-    MIDI_BEND = 100, MIDI_PEDAL, MIDI_OFF, MIDI_END,
-    ALL_PARAMS = PARAMS + (MIDI_END - MIDI_BEND),
+    MIDI_BEND = 100, MIDI_PEDAL, MIDI_OFF, MIDI_PROGRAM, MIDI_END,
+    // Then one for each controller of each channel.
+    CC_FIRST = 1000, CCS = 131, CC_END = CC_FIRST + 16 * CCS, CC_BEND = 129, CC_PROGRAM = 130,
+    EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
+    SETTINGS = 144, S_CHANNEL = 0, QUEUES = 128,
     TELEMETRY = 392, RECTS = 512, NOTES = 64,
     WIDTH = 1200, HEIGHT = 820,
 };
@@ -58,18 +61,27 @@ typedef struct Drip {
     Steinberg_Vst_IEditControllerVtbl *controller;
     Steinberg_Vst_IMidiMappingVtbl *midi;
     Steinberg_Vst_IProcessContextRequirementsVtbl *needs;
+    Steinberg_Vst_IUnitInfoVtbl *units;
     atomic_uint refs;
 
     drip_Engine *engine;
     double rate;
-    bool pedal;
-    bool waiting[128]; // let go while the pedal was down
-    uint32_t since;    // samples since the last telemetry
+    drip_Midi *ears;             // what MIDI means; only the audio thread touches it
+    uint32_t moved[CCS * 16 / 32 + 1]; // controllers the host has moved so far
+    uint32_t since;              // samples since the last telemetry
 
     _Atomic float values[PARAMS];
     atomic_bool dirty[PARAMS]; // changed on the panel or by a loaded project
     atomic_bool active;
     atomic_int skin; // how the panel looks; the sound never sees it
+
+    // The settings, on their way to the sound and, when a knob was taught, back to the panel.
+    atomic_int rules[SETTINGS];
+    atomic_bool ruled[SETTINGS], any_ruled;
+    atomic_bool taught[SETTINGS], any_taught;
+    atomic_int learn; // the parameter that waits for a knob, -1 for none, -2 for nothing new
+    atomic_uint heard;
+    atomic_bool turned[PARAMS], any_turned; // moved by a knob, for the panel to show
 
     // Notes played on the panel, on their way to the sound.
     struct { int note; float velocity; } notes[NOTES];
@@ -89,42 +101,96 @@ static void look(Drip *d) {
     atomic_flag_clear_explicit(&d->looking, memory_order_release);
 }
 
+// Does what MIDI came to mean, and tells the panel and the host of the knobs that moved.
+static void hear(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at) {
+    float out[2];
+    for (int kind; (kind = drip_midi_poll(d->ears, out, 2)) != 0;) {
+        int id = (int)out[0];
+        if (kind == 11) {
+            atomic_store(&d->rules[id], (int)out[1]);
+            atomic_store(&d->taught[id], true);
+            atomic_store(&d->any_taught, true);
+            continue;
+        }
+        drip_midi_apply(d->engine, kind, id, out[1]);
+        if (kind != 1 && kind != 10) continue;
+        atomic_store_explicit(&d->values[id], out[1], memory_order_relaxed);
+        atomic_store(&d->turned[id], true);
+        atomic_store(&d->any_turned, true);
+        struct Steinberg_Vst_IParameterChanges *c = data ? data->outputParameterChanges : NULL;
+        Steinberg_Vst_ParamID tag = (uint32_t)id;
+        i32 index = 0;
+        struct Steinberg_Vst_IParamValueQueue *q = c ? c->lpVtbl->addParameterData(c, &tag, &index) : NULL;
+        if (q) q->lpVtbl->addPoint(q, at, out[1], &index);
+    }
+}
+
 static void wake(Drip *d) {
     memset(d->engine, 0, sizeof *d->engine);
     drip_engine_init(d->engine, (float)d->rate);
+    memset(d->ears, 0, sizeof *d->ears);
+    drip_midi_init(d->ears);
+    memset(d->moved, 0, sizeof d->moved);
+    for (int i = 0; i < SETTINGS; i++) {
+        atomic_store(&d->ruled[i], false);
+        drip_midi_set(d->ears, i, atomic_load(&d->rules[i]));
+    }
     for (int i = 0; i < PARAMS; i++) {
         atomic_store(&d->dirty[i], false);
         drip_param(d->engine, i, atomic_load(&d->values[i]));
+        drip_midi_param(d->ears, i, atomic_load(&d->values[i]));
     }
-    d->pedal = false;
-    memset(d->waiting, 0, sizeof d->waiting);
+    hear(d, NULL, 0);
     atomic_store(&d->note_out, atomic_load(&d->note_in));
     d->since = 0;
     look(d);
 }
 
-static void play(Drip *d, int note, float velocity) {
-    if (note < 0 || note > 127) return;
-    d->waiting[note] = velocity <= 0 && d->pedal;
-    if (!d->waiting[note]) drip_note(d->engine, note, velocity);
+// What the panel changed since the last block.
+static void catch_up(Drip *d) {
+    for (int i = 0; i < PARAMS; i++) {
+        if (atomic_exchange_explicit(&d->dirty[i], false, memory_order_acquire)) {
+            float v = atomic_load_explicit(&d->values[i], memory_order_relaxed);
+            drip_param(d->engine, i, v);
+            drip_midi_param(d->ears, i, v);
+        }
+    }
+    if (atomic_exchange(&d->any_ruled, false)) {
+        for (int i = 0; i < SETTINGS; i++) {
+            if (atomic_exchange(&d->ruled[i], false)) drip_midi_set(d->ears, i, atomic_load(&d->rules[i]));
+        }
+    }
+    int learn = atomic_exchange(&d->learn, -2);
+    if (learn != -2) drip_midi_learn(d->ears, learn);
+    unsigned out = atomic_load_explicit(&d->note_out, memory_order_relaxed);
+    unsigned in = atomic_load_explicit(&d->note_in, memory_order_acquire);
+    for (; out != in; out++) drip_note(d->engine, d->notes[out % NOTES].note, d->notes[out % NOTES].velocity);
+    atomic_store_explicit(&d->note_out, out, memory_order_release);
 }
 
-// A parameter reaches the sound.
+// A parameter or a controller reaches the sound.
 static void turn(Drip *d, uint32_t id, double value) {
     if (id < PARAMS) {
         atomic_store_explicit(&d->values[id], clean(value), memory_order_relaxed);
         drip_param(d->engine, (int)id, clean(value));
-    } else if (id == MIDI_BEND) {
-        drip_bend(d->engine, (float)(value * 4.0 - 2.0));
-    } else if (id == MIDI_PEDAL) {
-        d->pedal = value >= 0.5;
-        for (int n = 0; n < 128 && !d->pedal; n++) {
-            if (d->waiting[n]) play(d, n, 0);
-        }
-    } else if (id == MIDI_OFF && value > 0) {
-        memset(d->waiting, 0, sizeof d->waiting);
-        drip_all_off(d->engine);
+        drip_midi_param(d->ears, (int)id, clean(value));
+        return;
     }
+    if (id >= CC_FIRST && id < CC_END) {
+        uint32_t which = id - CC_FIRST, bit = 1u << (which % 32), *moved = &d->moved[which / 32];
+        int cc = (int)(which % CCS);
+        // Some hosts begin by sending every parameter where it already rests. That is no hand on a knob.
+        if (!(*moved & bit) && cc != CC_PROGRAM && (cc < 120 || cc > 127) && value == (cc == CC_BEND ? 0.5 : 0.0)) return;
+        *moved |= bit;
+        drip_midi_control(d->ears, (int)which / CCS, cc, clean(value));
+        return;
+    }
+    // These have no channel, so they come from one that is heard.
+    int only = drip_midi_get(d->ears, S_CHANNEL), channel = only > 0 ? only - 1 : 0;
+    if (id == MIDI_BEND) drip_midi_control(d->ears, channel, CC_BEND, clean(value));
+    if (id == MIDI_PROGRAM) drip_midi_control(d->ears, channel, CC_PROGRAM, clean(value));
+    for (int c = 0; id == MIDI_PEDAL && c < 16; c++) drip_midi_control(d->ears, c, 64, clean(value));
+    if (id == MIDI_OFF && value > 0) drip_midi_control(d->ears, channel, 120, 0);
 }
 
 static Result drip_query(Drip *d, const Steinberg_TUID iid, void **out) {
@@ -135,6 +201,7 @@ static Result drip_query(Drip *d, const Steinberg_TUID iid, void **out) {
     else if (same(iid, Steinberg_Vst_IEditController_iid)) *out = &d->controller;
     else if (same(iid, Steinberg_Vst_IMidiMapping_iid)) *out = &d->midi;
     else if (same(iid, Steinberg_Vst_IProcessContextRequirements_iid)) *out = &d->needs;
+    else if (same(iid, Steinberg_Vst_IUnitInfo_iid)) *out = &d->units;
     if (!*out) return Steinberg_kNoInterface;
     atomic_fetch_add(&d->refs, 1);
     return OK;
@@ -150,6 +217,7 @@ static uint32_t drip_release(Drip *d) {
     if (left == 0) {
         let_go_of_handler(d);
         free(d->engine);
+        free(d->ears);
         free(d);
     }
     return left;
@@ -165,6 +233,7 @@ UNKNOWN(processor, processor)
 UNKNOWN(controller, controller)
 UNKNOWN(midi, midi)
 UNKNOWN(needs, needs)
+UNKNOWN(units, units)
 
 // ---- component
 
@@ -225,12 +294,20 @@ static uint32_t get32(const unsigned char *in) { return in[0] | (uint32_t)in[1] 
 
 static void editor_param(Editor *e, int id, float value);
 static void editor_skin(Editor *e, int skin);
+static void editor_rule(Editor *e, int id, int value);
 
-// A project keeps "drip", how many parameters follow, those, and then the skin.
+static void rule(Drip *d, int id, int value) {
+    atomic_store(&d->rules[id], value);
+    atomic_store(&d->ruled[id], true);
+    atomic_store(&d->any_ruled, true);
+}
+
+// A project keeps "drip", how many parameters follow, those, the skin, how many settings follow,
+// and those.
 static Result CALL component_get_state(void *p, struct Steinberg_IBStream *s) {
     Drip *d = OF(Drip, component, p);
     if (!s) return Steinberg_kInvalidArgument;
-    unsigned char bytes[8 + PARAMS * 4 + 4] = "drip";
+    unsigned char bytes[8 + PARAMS * 4 + 8 + SETTINGS * 4] = "drip";
     put32(bytes + 4, PARAMS);
     for (int i = 0; i < PARAMS; i++) {
         float v = atomic_load(&d->values[i]);
@@ -238,7 +315,10 @@ static Result CALL component_get_state(void *p, struct Steinberg_IBStream *s) {
         memcpy(&bits, &v, 4);
         put32(bytes + 8 + i * 4, bits);
     }
-    put32(bytes + 8 + PARAMS * 4, (uint32_t)atomic_load(&d->skin));
+    unsigned char *rest = bytes + 8 + PARAMS * 4;
+    put32(rest, (uint32_t)atomic_load(&d->skin));
+    put32(rest + 4, SETTINGS);
+    for (int i = 0; i < SETTINGS; i++) put32(rest + 8 + i * 4, (uint32_t)atomic_load(&d->rules[i]));
     return move_all(s, bytes, sizeof bytes, true) ? OK : NO;
 }
 
@@ -269,10 +349,20 @@ static Result CALL component_set_state(void *p, struct Steinberg_IBStream *s) {
         }
     }
     // The first drip had no skins, so its projects end here.
-    unsigned char skin[4];
-    if (all == n && move_all(s, skin, 4, false) && get32(skin) < 64) {
+    unsigned char skin[4], more[SETTINGS * 4];
+    bool goes_on = all == n && move_all(s, skin, 4, false) && get32(skin) < 64;
+    if (goes_on) {
         atomic_store(&d->skin, (int)get32(skin));
         editor_skin(d->editor, (int)get32(skin));
+    }
+    // The settings came after that. Without them, they rest.
+    uint32_t kept = goes_on && move_all(s, skin, 4, false) ? get32(skin) : 0;
+    if (kept > SETTINGS) kept = SETTINGS;
+    if (kept && !move_all(s, more, (i32)kept * 4, false)) kept = 0;
+    for (int i = 0; i < SETTINGS; i++) {
+        int v = (uint32_t)i < kept ? (int)get32(more + i * 4) : drip_setting_rest(i);
+        rule(d, i, v);
+        editor_rule(d->editor, i, v);
     }
     return OK;
 }
@@ -328,25 +418,28 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
     }
     time_passes(d, data->processContext);
 
-    for (int i = 0; i < PARAMS; i++) {
-        if (atomic_exchange_explicit(&d->dirty[i], false, memory_order_acquire)) {
-            drip_param(d->engine, i, atomic_load_explicit(&d->values[i], memory_order_relaxed));
-        }
-    }
-    unsigned out = atomic_load_explicit(&d->note_out, memory_order_relaxed);
-    unsigned in = atomic_load_explicit(&d->note_in, memory_order_acquire);
-    for (; out != in; out++) play(d, d->notes[out % NOTES].note, d->notes[out % NOTES].velocity);
-    atomic_store_explicit(&d->note_out, out, memory_order_release);
+    catch_up(d);
+    hear(d, data, 0);
 
-    struct Steinberg_Vst_IParamValueQueue *queues[ALL_PARAMS];
-    i32 points[ALL_PARAMS] = {0};
+    struct Steinberg_Vst_IParamValueQueue *queues[QUEUES];
+    i32 points[QUEUES] = {0};
     int queue_count = 0;
     if (data->inputParameterChanges) {
         struct Steinberg_Vst_IParameterChanges *c = data->inputParameterChanges;
         i32 n = c->lpVtbl->getParameterCount(c);
-        for (i32 i = 0; i < n && queue_count < ALL_PARAMS; i++) {
+        for (i32 i = 0; i < n && i < ALL_PARAMS; i++) {
             struct Steinberg_Vst_IParamValueQueue *q = c->lpVtbl->getParameterData(c, i);
-            if (q) queues[queue_count++] = q;
+            if (!q) continue;
+            if (queue_count < QUEUES) {
+                queues[queue_count++] = q;
+                continue;
+            }
+            // More than anyone can turn at once: go straight to where these end up.
+            i32 when;
+            double value;
+            if (q->lpVtbl->getPoint(q, q->lpVtbl->getPointCount(q) - 1, &when, &value) != OK) continue;
+            turn(d, q->lpVtbl->getParameterId(q), value);
+            hear(d, data, 0);
         }
     }
     struct Steinberg_Vst_IEventList *events = data->inputEvents;
@@ -367,6 +460,7 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
                     break;
                 }
                 turn(d, q->lpVtbl->getParameterId(q), value);
+                hear(d, data, at);
             }
         }
         for (; event_at < event_count; event_at++) {
@@ -376,14 +470,17 @@ static Result process(Drip *d, struct Steinberg_Vst_ProcessData *data) {
                 if (e.sampleOffset < next) next = e.sampleOffset;
                 break;
             }
-            if (e.type == Steinberg_Vst_Event_EventTypes_kNoteOnEvent) play(d, e.Steinberg_Vst_Event_noteOn.pitch, e.Steinberg_Vst_Event_noteOn.velocity);
-            if (e.type == Steinberg_Vst_Event_EventTypes_kNoteOffEvent) play(d, e.Steinberg_Vst_Event_noteOff.pitch, 0);
+            if (e.type == Steinberg_Vst_Event_EventTypes_kNoteOnEvent) drip_midi_note(d->ears, e.Steinberg_Vst_Event_noteOn.channel, e.Steinberg_Vst_Event_noteOn.pitch, e.Steinberg_Vst_Event_noteOn.velocity);
+            if (e.type == Steinberg_Vst_Event_EventTypes_kNoteOffEvent) drip_midi_note(d->ears, e.Steinberg_Vst_Event_noteOff.channel, e.Steinberg_Vst_Event_noteOff.pitch, 0);
+            if (e.type == Steinberg_Vst_Event_EventTypes_kPolyPressureEvent) drip_midi_pressure(d->ears, e.Steinberg_Vst_Event_polyPressure.channel, e.Steinberg_Vst_Event_polyPressure.pitch, e.Steinberg_Vst_Event_polyPressure.pressure);
+            hear(d, data, at);
         }
         if (at >= total) break;
         if (left && right) drip_render(d->engine, left + at, (size_t)(next - at), right + at, (size_t)(next - at));
         at = next;
     }
 
+    atomic_store_explicit(&d->heard, drip_midi_last(d->ears), memory_order_relaxed);
     d->since += (uint32_t)total;
     if (d->since > d->rate / 90) {
         d->since = 0;
@@ -430,19 +527,68 @@ static Steinberg_uint32 CALL needs_get(void *p) {
 static Steinberg_Vst_IProcessContextRequirementsVtbl NEEDS = {needs_query, needs_add, needs_release, needs_get};
 
 static Result CALL midi_get(void *p, i32 bus, Steinberg_int16 channel, Steinberg_Vst_CtrlNumber cc, Steinberg_Vst_ParamID *id) {
-    (void)p, (void)channel;
-    if (bus != 0 || !id) return NO;
-    switch (cc) {
-        case Steinberg_Vst_ControllerNumbers_kPitchBend: *id = MIDI_BEND; return OK;
-        case Steinberg_Vst_ControllerNumbers_kCtrlModWheel: *id = P_VIBRATO; return OK;
-        case Steinberg_Vst_ControllerNumbers_kCtrlSustainOnOff: *id = MIDI_PEDAL; return OK;
-        case Steinberg_Vst_ControllerNumbers_kCtrlAllSoundsOff:
-        case Steinberg_Vst_ControllerNumbers_kCtrlAllNotesOff: *id = MIDI_OFF; return OK;
-        default: return NO;
-    }
+    (void)p;
+    if (bus != 0 || !id || channel < 0 || channel > 15 || cc < 0 || cc >= CCS) return NO;
+    *id = (uint32_t)(CC_FIRST + channel * CCS + cc);
+    return OK;
 }
 
 static Steinberg_Vst_IMidiMappingVtbl MIDI = {midi_query, midi_add, midi_release, midi_get};
+
+// ---- units: only there because hosts want a list of programs before they pass on a program change
+
+static i32 CALL units_count(void *p) { (void)p; return 1; }
+
+static Result CALL units_info(void *p, i32 index, struct Steinberg_Vst_UnitInfo *info) {
+    (void)p;
+    if (index != 0 || !info) return Steinberg_kInvalidArgument;
+    memset(info, 0, sizeof *info);
+    info->id = Steinberg_Vst_kRootUnitId;
+    info->parentUnitId = Steinberg_Vst_kNoParentUnitId;
+    wide(info->name, "drip", 128);
+    info->programListId = MIDI_PROGRAM;
+    return OK;
+}
+
+static Result CALL units_list(void *p, i32 index, struct Steinberg_Vst_ProgramListInfo *info) {
+    (void)p;
+    if (index != 0 || !info) return Steinberg_kInvalidArgument;
+    memset(info, 0, sizeof *info);
+    info->id = MIDI_PROGRAM;
+    wide(info->name, "sounds", 128);
+    info->programCount = 128;
+    return OK;
+}
+
+// The names of the first bank and on. After a bank select the numbers mean other sounds.
+static Result CALL units_program(void *p, Steinberg_Vst_ProgramListID list, i32 index, Steinberg_Vst_String128 name) {
+    (void)p;
+    if (list != MIDI_PROGRAM || index < 0 || index > 127 || !name) return Steinberg_kInvalidArgument;
+    char text[64];
+    text[drip_param_text(P_PRESET, (float)index / 1023, (uint8_t *)text, sizeof text - 1)] = 0;
+    wide(name, text, 128);
+    return OK;
+}
+
+static Result CALL units_attribute(void *p, Steinberg_Vst_ProgramListID list, i32 index, Steinberg_Vst_CString key, Steinberg_Vst_String128 out) { (void)p, (void)list, (void)index, (void)key, (void)out; return NO; }
+static Result CALL units_has_names(void *p, Steinberg_Vst_ProgramListID list, i32 index) { (void)p, (void)list, (void)index; return NO; }
+static Result CALL units_pitch_name(void *p, Steinberg_Vst_ProgramListID list, i32 index, Steinberg_int16 pitch, Steinberg_Vst_String128 out) { (void)p, (void)list, (void)index, (void)pitch, (void)out; return NO; }
+static Steinberg_Vst_UnitID CALL units_selected(void *p) { (void)p; return Steinberg_Vst_kRootUnitId; }
+static Result CALL units_select(void *p, Steinberg_Vst_UnitID id) { (void)p; return id == Steinberg_Vst_kRootUnitId ? OK : NO; }
+
+static Result CALL units_by_bus(void *p, Steinberg_Vst_MediaType type, Steinberg_Vst_BusDirection dir, i32 bus, i32 channel, Steinberg_Vst_UnitID *id) {
+    (void)p, (void)channel;
+    if (!id || bus != 0 || !has_bus(type, dir)) return NO;
+    *id = Steinberg_Vst_kRootUnitId;
+    return OK;
+}
+
+static Result CALL units_data(void *p, i32 id, i32 index, struct Steinberg_IBStream *s) { (void)p, (void)id, (void)index, (void)s; return Steinberg_kNotImplemented; }
+
+static Steinberg_Vst_IUnitInfoVtbl UNITS = {
+    units_query, units_add, units_release, units_count, units_info, units_count, units_list, units_program,
+    units_attribute, units_has_names, units_pitch_name, units_selected, units_select, units_by_bus, units_data,
+};
 
 // ---- controller
 
@@ -456,12 +602,30 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
     (void)p;
     if (!info || index < 0 || index >= ALL_PARAMS) return Steinberg_kInvalidArgument;
     memset(info, 0, sizeof *info);
+    if (index >= EARLY_PARAMS) {
+        int which = index - EARLY_PARAMS, cc = which % CCS;
+        char name[] = "midi 00 cc 000";
+        name[5] = (char)('0' + (which / CCS + 1) / 10);
+        name[6] = (char)('0' + (which / CCS + 1) % 10);
+        name[11] = (char)('0' + cc / 100);
+        name[12] = (char)('0' + cc / 10 % 10);
+        name[13] = (char)('0' + cc % 10);
+        info->id = (uint32_t)(CC_FIRST + which);
+        wide(info->title, name, 128);
+        info->defaultNormalizedValue = cc == CC_BEND ? 0.5 : 0;
+        info->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden;
+        return OK;
+    }
     if (index >= PARAMS) {
-        static const char *const names[] = {"pitch bend", "pedal", "all notes off"};
+        static const char *const names[] = {"pitch bend", "pedal", "all notes off", "program"};
         info->id = (uint32_t)(MIDI_BEND + index - PARAMS);
         wide(info->title, names[index - PARAMS], 128);
         info->defaultNormalizedValue = info->id == MIDI_BEND ? 0.5 : 0;
         info->flags = Steinberg_Vst_ParameterInfo_ParameterFlags_kIsHidden;
+        if (info->id == MIDI_PROGRAM) {
+            info->stepCount = 127;
+            info->flags |= Steinberg_Vst_ParameterInfo_ParameterFlags_kIsProgramChange | Steinberg_Vst_ParameterInfo_ParameterFlags_kIsList;
+        }
         return OK;
     }
     char name[64] = "", *end = name;
@@ -483,11 +647,15 @@ static Result CALL controller_info(void *p, i32 index, struct Steinberg_Vst_Para
     return OK;
 }
 
+// Whether this only carries MIDI.
+static bool is_midi(Steinberg_Vst_ParamID id) { return (id >= MIDI_BEND && id < MIDI_END) || (id >= CC_FIRST && id < CC_END); }
+
 static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue value, Steinberg_Vst_String128 out) {
     (void)p;
     if (!out) return Steinberg_kInvalidArgument;
     char text[64];
-    if (id >= MIDI_BEND && id < MIDI_END) {
+    if (id == MIDI_PROGRAM) return units_program(p, MIDI_PROGRAM, (int)(clean(value) * 127 + 0.5f), out);
+    if (is_midi(id)) {
         int n = (int)(clean(value) * 100 + 0.5f), i = 0;
         if (n >= 100) text[i++] = '1';
         if (n >= 10) text[i++] = (char)('0' + n / 10 % 10);
@@ -504,8 +672,15 @@ static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_
 
 // Finds the value whose text is what was typed.
 static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_TChar *typed, Steinberg_Vst_ParamValue *out) {
-    if (!typed || !out || id >= PARAMS) return NO;
-    int choices = drip_param_choices((int)id), steps = choices > 0 ? choices - 1 : 1000;
+    if (!typed || !out || (id >= PARAMS && !is_midi(id))) return NO;
+    if (is_midi(id) && id != MIDI_PROGRAM) {
+        int n = 0, i = 0;
+        for (; typed[i] >= '0' && typed[i] <= '9' && n <= 100; i++) n = n * 10 + typed[i] - '0';
+        if (i == 0 || typed[i] || n > 100) return NO;
+        *out = n / 100.0;
+        return OK;
+    }
+    int choices = id == MIDI_PROGRAM ? 128 : drip_param_choices((int)id), steps = choices > 0 ? choices - 1 : 1000;
     Steinberg_Vst_String128 text;
     for (int i = 0; i <= steps; i++) {
         controller_text(p, id, (double)i / steps, text);
@@ -521,24 +696,24 @@ static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg
 
 static Steinberg_Vst_ParamValue CALL controller_plain(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     (void)p;
-    int choices = id < PARAMS ? drip_param_choices((int)id) : 0;
+    int choices = id == MIDI_PROGRAM ? 128 : id < PARAMS ? drip_param_choices((int)id) : 0;
     return choices > 1 ? floor(clean(v) * (choices - 1) + 0.5) : v;
 }
 
 static Steinberg_Vst_ParamValue CALL controller_normal(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     (void)p;
-    int choices = id < PARAMS ? drip_param_choices((int)id) : 0;
+    int choices = id == MIDI_PROGRAM ? 128 : id < PARAMS ? drip_param_choices((int)id) : 0;
     return choices > 1 ? v / (choices - 1) : v;
 }
 
 static Steinberg_Vst_ParamValue CALL controller_get(void *p, Steinberg_Vst_ParamID id) {
     if (id < PARAMS) return atomic_load(&OF(Drip, controller, p)->values[id]);
-    return id == MIDI_BEND ? 0.5 : 0;
+    return id == MIDI_BEND || (id >= CC_FIRST && id < CC_END && (id - CC_FIRST) % CCS == CC_BEND) ? 0.5 : 0;
 }
 
 static Result CALL controller_set(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
     Drip *d = OF(Drip, controller, p);
-    if (id >= MIDI_BEND && id < MIDI_END) return OK;
+    if (is_midi(id)) return OK;
     if (id >= PARAMS) return Steinberg_kInvalidArgument;
     atomic_store(&d->values[id], clean(v)); // the sound hears of it in `process`
     editor_param(d->editor, (int)id, clean(v));
@@ -589,7 +764,11 @@ static void editor_skin(Editor *e, int skin) {
     if (e) drip_panel_skin(&e->panel, skin);
 }
 
-// Another skin is a change to the project, though not one a host can automate.
+static void editor_rule(Editor *e, int id, int value) {
+    if (e) drip_panel_setting(&e->panel, id, value);
+}
+
+// Another skin or setting is a change to the project, though not one a host can automate.
 static void unsaved(Steinberg_Vst_IComponentHandler *h) {
     Steinberg_Vst_IComponentHandler2 *more = NULL;
     if (!h || h->lpVtbl->queryInterface(h, Steinberg_Vst_IComponentHandler2_iid, (void **)&more) != OK || !more) return;
@@ -617,7 +796,16 @@ static void editor_drain(Editor *e) {
             unsaved(h);
             continue;
         }
-        if (id < 0 || id >= PARAMS) continue;
+        if (kind == 7 && id >= 0 && id < SETTINGS) {
+            rule(d, id, (int)out[1]);
+            unsaved(h);
+            continue;
+        }
+        if (kind == 8) {
+            atomic_store(&d->learn, id);
+            continue;
+        }
+        if (kind > 5 || id < 0 || id >= PARAMS) continue;
         uint32_t bit = 1u << (id % 32), *held = &e->held[id / 32];
         if (kind == 4 && !(*held & bit)) {
             *held |= bit;
@@ -656,6 +844,23 @@ void editor_density(Editor *e, double density) {
     editor_fit(e);
 }
 
+// Shows what came in by MIDI.
+static void editor_hear(Editor *e) {
+    Drip *d = e->drip;
+    drip_panel_heard(&e->panel, atomic_load(&d->heard));
+    if (atomic_exchange(&d->any_turned, false)) {
+        for (int i = 0; i < PARAMS; i++) {
+            if (atomic_exchange(&d->turned[i], false)) drip_panel_param(&e->panel, i, atomic_load(&d->values[i]));
+        }
+    }
+    if (atomic_exchange(&d->any_taught, false)) {
+        for (int i = 0; i < SETTINGS; i++) {
+            if (atomic_exchange(&d->taught[i], false)) editor_rule(e, i, atomic_load(&d->rules[i]));
+        }
+        unsaved(d->handler);
+    }
+}
+
 Picture editor_tick(Editor *e) {
     if (!e->front) return (Picture){0};
     double now = window_seconds(), dt = now - e->last;
@@ -665,6 +870,7 @@ Picture editor_tick(Editor *e) {
         memcpy(e->telemetry, d->telemetry, sizeof e->telemetry);
         atomic_flag_clear_explicit(&d->looking, memory_order_release);
     }
+    editor_hear(e);
     size_t n = (size_t)e->w * (size_t)e->h;
     int count = drip_panel_frame(&e->panel, e->front, n, e->back, n, e->w, e->h, (float)(dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt), e->telemetry, TELEMETRY, e->rects, RECTS);
     if (e->window) window_cursor(e->window, drip_panel_cursor(&e->panel));
@@ -712,6 +918,7 @@ static void view_shut(Editor *e) {
     editor_blur(e);
     window_close(e->window);
     e->window = NULL;
+    atomic_store(&e->drip->learn, -1); // nobody is left to see it
 }
 
 static uint32_t editor_release(Editor *e) {
@@ -839,6 +1046,8 @@ static struct Steinberg_IPlugView *CALL controller_view(void *p, Steinberg_FIDSt
     drip_panel_init(&e->panel);
     for (int i = 0; i < PARAMS; i++) drip_panel_param(&e->panel, i, atomic_load(&d->values[i]));
     editor_skin(e, atomic_load(&d->skin));
+    for (int i = 0; i < SETTINGS; i++) editor_rule(e, i, atomic_load(&d->rules[i]));
+    drip_panel_link(&e->panel, 0, 0, 0);
     d->editor = e;
     return (struct Steinberg_IPlugView *)&e->view;
 }
@@ -913,18 +1122,22 @@ static Result CALL factory_create(void *p, Steinberg_FIDString cid, Steinberg_FI
     Drip *d = calloc(1, sizeof *d);
     if (!d) return Steinberg_kOutOfMemory;
     d->engine = calloc(1, sizeof *d->engine);
-    if (!d->engine) { free(d); return Steinberg_kOutOfMemory; }
+    d->ears = calloc(1, sizeof *d->ears);
+    if (!d->engine || !d->ears) { free(d->engine); free(d->ears); free(d); return Steinberg_kOutOfMemory; }
     d->component = &COMPONENT;
     d->processor = &PROCESSOR;
     d->controller = &CONTROLLER;
     d->midi = &MIDI;
     d->needs = &NEEDS;
+    d->units = &UNITS;
     atomic_init(&d->refs, 1);
     atomic_flag_clear(&d->looking);
     d->rate = 48000;
     float row[PARAMS];
     drip_preset(0, row, PARAMS);
     for (int i = 0; i < PARAMS; i++) atomic_init(&d->values[i], row[i]);
+    for (int i = 0; i < SETTINGS; i++) atomic_init(&d->rules[i], drip_setting_rest(i));
+    atomic_init(&d->learn, -2);
     wake(d);
     Result r = drip_query(d, iid, out);
     drip_release(d);

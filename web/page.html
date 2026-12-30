@@ -19,7 +19,7 @@ canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-use
 </style>
 </head>
 <body>
-<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Click the name of the sound to open the library. Below the case you can pick a skin: plastic, dx, juno or drip."></canvas></main>
+<main id="stage"><canvas id="panel" tabindex="0" role="application" aria-label="drip, a synthesizer. Letter keys A to apostrophe play notes, Z and X change the octave, space starts and stops the sequencer, left and right arrows change the sound. Click the name of the sound to open the library. Below the case you can pick a skin, open the library or change the settings, where a MIDI keyboard connects."></canvas></main>
 <p id="say" role="status">Tap a key<span>, or press space to start the beat</span></p>
 <script id="sound">
 /*SOUND*/
@@ -31,7 +31,9 @@ const $ = id => document.getElementById(id);
 const stage = $('stage'), canvas = $('panel'), say = $('say');
 const ctx = canvas.getContext('2d', { alpha: false });
 const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
-const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin';
+const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin', RULES = 'drip.midi.1', INPUT = 'drip.midi.in';
+// a setting and the answers of the MIDI side, to match core/midi.blood
+const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11;
 // the table and the ink of each skin, to match core/skins.blood
 const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
 
@@ -46,8 +48,10 @@ const start = async () => {
     return at;
   };
   const panel = block(w.drip_panel_size()), out = block(16), rects = block(512 * 4);
+  const midi = block(w.drip_midi_size()), mail = block(256);
   const teleSize = w.drip_telemetry_size(), tele = block(teleSize * 4), row = block(COUNT * 4);
   w.drip_panel_init(panel);
+  w.drip_midi_init(midi);
 
   // ---- what the knobs say, kept in this browser between visits
   w.drip_preset(0, row, COUNT);
@@ -67,6 +71,19 @@ const start = async () => {
     saving = setTimeout(() => { try { localStorage.setItem(SAVED, JSON.stringify([...values])); } catch {} }, 300);
   };
 
+  // ---- the settings, kept the same way
+  const RULE_COUNT = w.drip_setting_count(), rules = Array.from({ length: RULE_COUNT }, (_, i) => w.drip_setting_rest(i));
+  const rule = (id, value, keep = true) => {
+    w.drip_midi_set(midi, id, value);
+    rules[id] = w.drip_midi_get(midi, id);
+    w.drip_panel_setting(panel, id, rules[id]);
+    if (keep) try { localStorage.setItem(RULES, JSON.stringify(rules)); } catch {}
+  };
+  try {
+    const old = JSON.parse(localStorage.getItem(RULES));
+    if (Array.isArray(old) && old.every(Number.isInteger)) old.slice(0, RULE_COUNT).forEach((v, i) => { if (i !== S_FOUND) rule(i, v, false); });
+  } catch {}
+
   // ---- how it looks
   const dress = i => { [document.documentElement.style.background, document.body.style.color] = TABLES[i]; document.body.style.background = TABLES[i][0]; };
   try {
@@ -81,10 +98,11 @@ const start = async () => {
   const rest = () => { idle.render(nothing, nothing); latest = idle.telemetry(); };
   const post = message => {
     if (send) return send(message);
-    if (message[0] === 'note') waiting.push(message);
+    if (message[0] === 'midi') { if (message[1] === M_PARAM || message[1] === M_LOAD) post(['param', message[2], message[3]]); }
+    else if (message[0] === 'note') waiting.push(message);
     else if (message[1] !== PLAY) { idle.take(message); rest(); }
   };
-  values.forEach((v, i) => post(['param', i, v]));
+  values.forEach((v, i) => { w.drip_midi_param(midi, i, v); post(['param', i, v]); });
   const wake = async () => {
     if (audio) { if (audio.state !== 'running') audio.resume().catch(() => {}); return; }
     try {
@@ -121,9 +139,12 @@ const start = async () => {
   const drain = () => {
     for (let kind; (kind = w.drip_panel_poll(panel, out, 2)) !== 0;) {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
-      if (kind === 1) { values[id] = value; post(['param', id, value]); save(); }
+      if (kind === 1) { values[id] = value; w.drip_midi_param(midi, id, value); post(['param', id, value]); save(); }
       if (kind === 2) post(['note', id, value]);
       if (kind === 3) post(['note', id, 0]);
+      if (kind === 7) rule(id, value);
+      if (kind === 8) w.drip_midi_learn(midi, id);
+      if (kind === 9) connect(id);
       if (kind === 6) { dress(id); try { localStorage.setItem(SKIN, id); } catch {} }
     }
   };
@@ -221,24 +242,81 @@ const start = async () => {
   addEventListener('blur', hush);
   document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
 
-  // ---- MIDI, where the browser lets a page have it
-  const midi = async () => {
-    let access;
-    try { access = await navigator.requestMIDIAccess?.(); } catch {}
-    if (!access) return;
-    const hear = ({ data: [status, a, b] }) => {
-      const kind = status & 0xf0;
-      if (kind === 0x90 && b > 0) post(['note', a, b / 127]);
-      else if (kind === 0x80 || kind === 0x90) post(['note', a, 0]);
-      else if (kind === 0xe0) post(['bend', ((a | b << 7) - 8192) / 4096]);
-      else if (kind === 0xb0 && a === 1) { values[24] = b / 127; w.drip_panel_param(panel, 24, b / 127); post(['param', 24, b / 127]); }
-      else if (kind === 0xb0 && a === 123) post(['off']);
-    };
-    const listen = () => access.inputs.forEach(i => { i.onmidimessage = hear; });
-    access.onstatechange = listen;
-    listen();
+  // ---- MIDI, where the browser lets a page have it. What it means is worked out in core/midi.blood.
+  const answer = () => {
+    for (let kind; (kind = w.drip_midi_poll(midi, out, 2)) !== 0;) {
+      const [id, value] = new Float32Array(w.memory.buffer, out, 2);
+      if (kind === M_SET) { rule(id, value); continue; }
+      if (kind === M_PARAM || kind === M_LOAD) { values[id] = value; w.drip_panel_param(panel, id, value); save(); }
+      post(['midi', kind, id, value]);
+    }
+    w.drip_panel_heard(panel, w.drip_midi_last(midi));
   };
-  addEventListener('pointerdown', midi, { once: true });
+  // Browsers want a click before the first sound, and a MIDI key is not one.
+  const rouse = () => {
+    if (send && audio.state === 'running') return;
+    if (navigator.userActivation?.hasBeenActive) wake(); else tell('Click anywhere once to turn the sound on.');
+  };
+  let access = null, asking = false, chosen = '', wanted = '', known = new Set();
+  try { wanted = localStorage.getItem(INPUT) ?? ''; } catch {}
+  const hear = e => {
+    if (chosen && e.target.id !== chosen) return;
+    if (e.data[0] < 0xf0) rouse();
+    // a very long message can only be sysex, which means nothing here
+    const n = Math.min(e.data.length, 256);
+    new Uint8Array(w.memory.buffer, mail, n).set(e.data.subarray(0, n));
+    w.drip_midi_bytes(midi, mail, n, e.timeStamp / 1000);
+    answer();
+  };
+  const listen = () => {
+    const inputs = [...access.inputs.values()].filter(i => i.state !== 'disconnected');
+    const here = new Set(inputs.map(i => i.id));
+    // whatever a pulled cable was holding would sound for ever
+    if ([...known].some(id => !here.has(id))) { w.drip_midi_quiet(midi); answer(); }
+    known = here;
+    // the keyboard picked last is picked again when it comes back; until then any will do
+    if (!here.has(chosen)) chosen = (wanted && inputs.find(i => i.name === wanted)?.id) || '';
+    for (const i of inputs) if (i.onmidimessage !== hear) i.onmidimessage = hear;
+    const profile = i => {
+      const name = new TextEncoder().encode(i.name ?? '').subarray(0, 256);
+      new Uint8Array(w.memory.buffer, mail, name.length).set(name);
+      return [w.drip_midi_profile(mail, name.length), name.length];
+    };
+    inputs.slice(0, 8).forEach((i, k) => { const [, n] = profile(i); w.drip_panel_input(panel, k + 1, mail, n); });
+    const found = inputs.filter(i => !chosen || i.id === chosen).map(i => profile(i)[0]).find(p => p > 0) ?? 0;
+    if (found !== rules[S_FOUND]) rule(S_FOUND, found, false);
+    w.drip_panel_link(panel, 5, inputs.length, chosen ? inputs.findIndex(i => i.id === chosen) + 1 : 0);
+  };
+  const connect = async (index = 0) => {
+    if (access) {
+      const next = index > 0 ? [...access.inputs.values()].filter(i => i.state !== 'disconnected')[index - 1]?.id ?? '' : '';
+      if (next !== chosen) { w.drip_midi_quiet(midi); answer(); }
+      chosen = next;
+      wanted = access.inputs.get(next)?.name ?? '';
+      try { localStorage.setItem(INPUT, wanted); } catch {}
+      return listen();
+    }
+    const policy = document.permissionsPolicy ?? document.featurePolicy;
+    if (!navigator.requestMIDIAccess || policy?.allowsFeature?.('midi') === false) return w.drip_panel_link(panel, 4, 0, 0);
+    if (asking) return;
+    asking = true;
+    w.drip_panel_link(panel, 2, 0, 0);
+    try {
+      access = await navigator.requestMIDIAccess();
+      access.onstatechange = listen;
+      listen();
+    } catch (e) {
+      w.drip_panel_link(panel, e?.name === 'NotSupportedError' ? 4 : 3, 0, 0);
+    }
+    asking = false;
+  };
+  setInterval(() => { w.drip_midi_time(midi, performance.now() / 1000); answer(); }, 250);
+  addEventListener('pagehide', () => { w.drip_midi_quiet(midi); answer(); });
+  document.addEventListener('freeze', () => { w.drip_midi_quiet(midi); answer(); });
+  w.drip_panel_link(panel, navigator.requestMIDIAccess ? 1 : 4, 0, 0);
+  // Someone who said yes before needn't say it again.
+  navigator.permissions?.query({ name: 'midi' }).then(p => { if (p.state === 'granted') connect(); }).catch(() => {});
+  addEventListener('pointerdown', () => { if (!access) connect(); }, { once: true });
 };
 // ---- as an installed desktop app: its own window size and icon
 const install = async () => {
