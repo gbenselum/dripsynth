@@ -36,15 +36,25 @@ void CGImageRelease(CGImageRef image);
 
 enum {
     NSEventModifierFlagShift = 1 << 17,
+    NSEventModifierFlagControl = 1 << 18,
+    NSEventModifierFlagOption = 1 << 19,
     NSEventModifierFlagCommand = 1 << 20,
+    NSDragOperationNone = 0,
+    NSDragOperationCopy = 1,
+    NSModalResponseOK = 1,
     NSTrackingMouseEnteredAndExited = 0x01,
     NSTrackingMouseMoved = 0x02,
     NSTrackingActiveAlways = 0x80,
     NSTrackingInVisibleRect = 0x200,
 };
 
-@class NSString, NSDictionary, NSWindow;
+typedef NSUInteger NSDragOperation;
+typedef NSInteger NSDraggingContext;
+typedef NSInteger NSModalResponse;
+
+@class NSString, NSDictionary, NSWindow, NSView, NSPasteboard, NSImage, NSDraggingSession;
 extern NSString *const NSRunLoopCommonModes;
+extern NSString *const NSPasteboardTypeFileURL;
 
 __attribute__((objc_root_class))
 @interface NSObject {
@@ -55,6 +65,65 @@ __attribute__((objc_root_class))
 - (id)retain;
 - (oneway void)release;
 - (void)dealloc;
+@end
+
+@interface NSString : NSObject
++ (NSString *)stringWithUTF8String:(const char *)s;
+- (const char *)UTF8String;
+- (NSString *)lowercaseString;
+- (NSUInteger)length;
+- (unsigned short)characterAtIndex:(NSUInteger)i;
+@end
+
+@interface NSArray : NSObject
++ (NSArray *)arrayWithObject:(id)object;
+- (NSUInteger)count;
+- (id)objectAtIndex:(NSUInteger)i;
+@end
+
+@interface NSURL : NSObject
++ (Class)class;
++ (NSURL *)fileURLWithPath:(NSString *)path;
+- (BOOL)isFileURL;
+- (BOOL)hasDirectoryPath;
+- (NSString *)pathExtension;
+- (const char *)fileSystemRepresentation;
+@end
+
+@interface NSPasteboard : NSObject
+- (BOOL)canReadObjectForClasses:(NSArray *)classes options:(NSDictionary *)options;
+- (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)options;
+@end
+
+@protocol NSDraggingInfo
+- (NSPasteboard *)draggingPasteboard;
+- (id)draggingSource;
+@end
+
+@protocol NSDraggingSource
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
+@end
+
+@interface NSDraggingItem : NSObject
+- (id)initWithPasteboardWriter:(id)writer;
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
+@end
+
+@interface NSWorkspace : NSObject
++ (NSWorkspace *)sharedWorkspace;
+- (NSImage *)iconForFile:(NSString *)path;
+@end
+
+@interface NSSavePanel : NSObject
++ (NSSavePanel *)savePanel;
+- (void)setNameFieldStringValue:(NSString *)name;
+- (void)setDelegate:(id)delegate;
+- (void)beginWithCompletionHandler:(void (^)(NSModalResponse answer))handler;
+- (NSURL *)URL;
+@end
+
+@interface NSOpenPanel : NSSavePanel
++ (NSOpenPanel *)openPanel;
 @end
 
 @interface NSTimer : NSObject
@@ -89,6 +158,7 @@ __attribute__((objc_root_class))
 + (NSUInteger)pressedMouseButtons;
 - (NSPoint)locationInWindow;
 - (NSUInteger)modifierFlags;
+- (NSString *)characters;
 - (CGFloat)scrollingDeltaY;
 - (BOOL)hasPreciseScrollingDeltas;
 @end
@@ -98,6 +168,7 @@ __attribute__((objc_root_class))
 @end
 
 @interface NSResponder : NSObject
+- (void)keyDown:(NSEvent *)e;
 @end
 
 @interface NSView : NSResponder
@@ -107,6 +178,9 @@ __attribute__((objc_root_class))
 - (void)setFrameSize:(NSSize)size;
 - (void)addSubview:(NSView *)view;
 - (void)removeFromSuperview;
+- (NSView *)superview;
+- (void)registerForDraggedTypes:(NSArray *)types;
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source;
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)view;
 - (void)setLayer:(CALayer *)layer;
 - (CALayer *)layer;
@@ -118,4 +192,7 @@ __attribute__((objc_root_class))
 
 @interface NSWindow : NSResponder
 - (CGFloat)backingScaleFactor;
+- (NSView *)contentView;
+- (NSResponder *)firstResponder;
+- (BOOL)makeFirstResponder:(NSResponder *)responder;
 @end

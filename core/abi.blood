@@ -126,6 +126,24 @@ pub fn c_panel_cursor(p: Panel) -> i32 {
     if p.hot >= 0 || p.over > 0 { 1 } else { 0 }
 }
 
+/// Copies the name a host shows to `out`: it stands alone, where the panel's needs its neighbours.
+@export("drip_host_name")
+pub fn c_host_name(id: i32, mut out: [u8]) -> u32 {
+    if id < 0 || id >= 74 { return 0u32 }
+    copy_text(HOST_NAMES[id.to_u64()], mut out)
+}
+
+/// The folder a host may put a parameter in, or a deep value when 74 is added to its id.
+@export("drip_host_group")
+pub fn c_host_group(id: i32) -> i32 { if id < 0 { 0 } else { host_group(id.to_u64()) } }
+
+/// The name of a folder. There is one for each number from 0 until this returns 0.
+@export("drip_host_group_name")
+pub fn c_host_group_name(group: i32, mut out: [u8]) -> u32 {
+    if group < 0 || group >= 8 { return 0u32 }
+    copy_text(HOST_GROUPS[group.to_u64()], mut out)
+}
+
 /// Writes a parameter's value the way the panel shows it, and returns its length.
 @export("drip_param_text")
 pub fn c_param_text(id: i32, value: f32, mut out: [u8]) -> u32 {
@@ -188,6 +206,12 @@ pub fn c_render_all(mut e: Engine, mut left: [f32], mut right: [f32], side: [f32
 @export("drip_drum_outs")
 pub fn c_drum_outs() -> u32 { DRUM_OUTS.to_u32() }
 
+@export("drip_drum_name")
+pub fn c_drum_name(which: i32, mut out: [u8]) -> u32 {
+    if which < 0 || which >= 11 { return 0u32 }
+    copy_text(DRUM_NAMES[which.to_u64()], mut out)
+}
+
 // ---- files and letters
 
 /// Hands the panel a file that was opened or dropped on it. Returns how many sounds it held.
@@ -199,6 +223,21 @@ pub fn c_panel_take(mut p: Panel, bytes: [u8]) -> i32 { p.take_file(bytes) }
 /// nothing has changed, and the host should not write over what it has.
 @export("drip_panel_restore")
 pub fn c_panel_restore(mut p: Panel, bytes: [u8]) -> i32 { p.restore_book(bytes) }
+
+/// Another drip wrote the book since this one last read or wrote it, when it was `base`. Brings in
+/// what they changed and keeps what changed here. Returns -1 for a broken file, as above.
+@export("drip_panel_merge")
+pub fn c_panel_merge(mut p: Panel, base: [u8], theirs: [u8]) -> i32 { p.merge_book(base, theirs) }
+
+/// The host brings what belongs to the number of a sound itself, as below, so the panel needn't.
+/// Call it after the values you pass on, before the next frame.
+@export("drip_panel_answered")
+pub fn c_panel_answered(mut p: Panel) { p.answered() }
+
+/// For a host without an open panel: the number of a sound changed from `was`, and nothing else.
+/// Give all 74 parameters and then all deep values as they are now, with the new number, and the book. Returns 1 when `row` has something else to set. It asks for no memory.
+@export("drip_book_answer")
+pub fn c_book_answer(book: [u8], was: i32, mut row: [f32]) -> i32 { answer_from(book, was, mut row) }
 
 /// Writes a file: 1 for the sound, 2 for all your sounds, 3 for the pattern as MIDI. Returns its
 /// length. One that doesn't fit isn't written, so ask with a short `out` first.

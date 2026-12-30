@@ -35,7 +35,7 @@ linux() {
     mkdir -p "$dir"
     blood_build --emit staticlib -o "$dir/core.a"
     ${CC:-cc} -std=c11 -D_GNU_SOURCE -O2 $warn -fPIC -fvisibility=hidden -shared -I"$work" \
-        plugin/drip.c plugin/window_x11.c "$dir/core.a" \
+        plugin/drip.c plugin/files.c plugin/window_x11.c "$dir/core.a" \
         -lX11 -lm -lpthread -ldl -Wl,-z,defs -Wl,--exclude-libs,ALL -s -o "$dir/drip.so"
     bundle "$(uname -m)-linux" drip.so "$dir/drip.so"
 }
@@ -73,7 +73,8 @@ windows() {
     printf '%s\n' 'LIBRARY api-ms-win-core-synch-l1-2-0.dll' EXPORTS WaitOnAddress WakeByAddressSingle WakeByAddressAll > "$dir/sync.def"
     "$zig" dlltool -m i386:x86-64 -d "$dir/sync.def" -l "$dir/libsync.a"
     "$zig" cc -target x86_64-windows-gnu -std=c11 -O2 $warn -shared -s -I"$work" \
-        plugin/drip.c plugin/window_win32.c "$dir"/objects/*.o "$dir/libsync.a" -lgdi32 -luser32 -o "$dir/drip.dll"
+        plugin/drip.c plugin/files.c plugin/window_win32.c "$dir"/objects/*.o "$dir/libsync.a" \
+        -lgdi32 -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -o "$dir/drip.dll"
     bundle x86_64-win drip.vst3 "$dir/drip.dll"
 }
 
@@ -100,11 +101,12 @@ mac_half() { # Blood's name, zig's name, the linker's name
     local dir=$work/mac-$3 lib=$work/mac-lib
     objects "macos-$1" "$dir"
     "$zig" cc -target "$2-macos.15.0" -std=c11 -O2 $warn -fPIC -fvisibility=hidden -I"$work" -c plugin/drip.c -o "$dir/drip.o"
+    "$zig" cc -target "$2-macos.15.0" -std=c11 -O2 $warn -fPIC -fvisibility=hidden -c plugin/files.c -o "$dir/files.o"
     "$zig" cc -target "$2-macos.15.0" -O2 $warn -fPIC -fvisibility=hidden -I"$work" -c plugin/window_mac.m -o "$dir/window.o"
     # AppKit's names are looked up when the plugin loads, as its lists of names come only with Xcode.
     ld64.lld-18 -arch "$3" -platform_version macos 15.0 15.0 -bundle -adhoc_codesign -dead_strip -S -undefined dynamic_lookup \
         -exported_symbol _GetPluginFactory -exported_symbol _bundleEntry -exported_symbol _bundleExit \
-        "$dir/drip.o" "$dir/window.o" "$dir"/objects/*.o "$lib"/*.tbd -o "$dir/drip"
+        "$dir/drip.o" "$dir/files.o" "$dir/window.o" "$dir"/objects/*.o "$lib"/*.tbd -o "$dir/drip"
 }
 
 mac() {
@@ -125,7 +127,7 @@ mac_here() {
     local dir=$work/mac-here
     mkdir -p "$dir"
     blood_build --emit staticlib -o "$dir/core.a"
-    clang -O2 $warn -fvisibility=hidden -bundle -I"$work" plugin/drip.c plugin/window_mac.m "$dir/core.a" \
+    clang -O2 $warn -fvisibility=hidden -bundle -I"$work" plugin/drip.c plugin/files.c plugin/window_mac.m "$dir/core.a" \
         -framework Cocoa -framework QuartzCore -o "$dir/drip"
     mac_plist "$dir/drip"
     codesign --force --sign - out/drip.vst3

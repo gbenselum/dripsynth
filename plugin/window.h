@@ -20,6 +20,9 @@ void window_close(Pane *w);
 void window_resize(Pane *w, int width, int height);
 void window_cursor(Pane *w, int cursor); // 0 arrow, 1 finger, 2 grabbing hand
 double window_seconds(void);
+void window_letters(Pane *w, int wanted); // whether the panel waits for letters, which then come here
+void window_ask(Pane *w, int kind, const char *name); // asks for a file to open for kind 0, or where to save
+void window_drag(Pane *w, const char *path); // lets go of the panel and drags a file instead
 extern const char *const WINDOW_TYPE;
 
 // drip.c has these. Places are fractions of the window's width and height.
@@ -27,6 +30,8 @@ void editor_pointer(Editor *e, int kind, double x, double y, double delta, int f
 void editor_blur(Editor *e);
 Picture editor_tick(Editor *e);            // draws the next frame, about 60 times a second
 Picture editor_picture(const Editor *e);   // the last frame again, all of it
+int editor_key(Editor *e, int code, int shift, int shortcut, int down); // 1 if it was of use
+void editor_file(Editor *e, int kind, const char *path); // what `window_ask` found, or 0 and a dropped file
 void editor_density(Editor *e, double pixels_per_unit);
 
 enum { POINTER_MOVE, POINTER_DOWN, POINTER_UP, POINTER_DOUBLE, POINTER_WHEEL };

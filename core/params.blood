@@ -109,3 +109,36 @@ pub const PARAM_NAMES: [str; 74] = [
 
 /// Whether a parameter's value glides to where it is sent.
 pub fn is_smooth(id: u64) -> bool { id < P_STEP0 || id >= P_TONE }
+
+/// What a host calls the parameters. It lists all of them in a row, far from the panel, so each
+/// says what it belongs to.
+pub const HOST_NAMES: [str; 74] = [
+    "volume", "morph", "glass voice", "glass algorithm", "glass brightness", "glass feedback", "glass warp",
+    "glass attack", "glass decay", "glass release",
+    "velvet saw", "velvet pulse", "velvet sub", "velvet noise", "velvet pulse width",
+    "filter cutoff", "filter resonance", "filter envelope", "filter high pass",
+    "velvet attack", "velvet decay", "velvet sustain", "velvet release", "lfo rate", "vibrato", "wah",
+    "chorus", "drive", "echo time", "echo level", "space level", "space size", "glide", "tape wobble",
+    "pattern play", "tempo", "pattern swing", "arp mode", "playing octave", "sound", "step gate", "chord",
+    "step 1 note", "step 2 note", "step 3 note", "step 4 note", "step 5 note", "step 6 note", "step 7 note", "step 8 note",
+    "step 9 note", "step 10 note", "step 11 note", "step 12 note", "step 13 note", "step 14 note", "step 15 note", "step 16 note",
+    "glass from sound", "drum kit", "velvet wave shape", "velvet pulse mode", "velvet stack", "note bend", "note bend time",
+    "trill", "trill rate", "bit crush", "mono mode", "sound octave", "vibrato delay", "tremolo", "sound level", "envelope target",
+]
+
+/// The folders a host can sort them into. Folder 0 is drip itself.
+pub const HOST_GROUPS: [str; 8] = ["drip", "glass", "velvet", "motion", "effects", "pattern", "playing", "operators"]
+const HOST_GROUP_OF: str = "00111111112222222222222333444444645556605655555555555555551022233334603302"
+
+/// The folder of a parameter, or of a deep value, whose ids follow those of the parameters.
+pub fn host_group(id: u64) -> i32 {
+    if id < P_COUNT { return HOST_GROUP_OF.byte(id).to_i32() - 48 }
+    let deep = id - P_COUNT
+    if deep < D_MOTION { return 7 }
+    if deep < D_STUDIO { return 3 }
+    if deep < D_PATTERN { return 4 }
+    if deep < D_EASE { 5 } else { 6 }
+}
+
+/// What the separate outputs of the drums are called, in the order of `drum_of`.
+pub const DRUM_NAMES: [str; 11] = ["kick", "snare", "rim", "clap", "closed hat", "open hat", "tom", "crash", "ride", "cowbell", "shaker"]
