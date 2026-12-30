@@ -1,39 +1,946 @@
-/// Motion: more slow waves and envelopes, and what they move.
+/// Motion: more slow waves and envelopes, and what they move. There is one set for the whole
+/// synth and not one per note, so a chord moves together, like a hand on a knob would.
 namespace drip
 
-pub fn motion_rest(id: u64) -> f32 { 0.0 }
+pub const WAVES: u64 = 3
+pub const ENVELOPES: u64 = 2
+pub const SLOTS: u64 = 12
 
-pub fn motion_choices(id: u64) -> i32 { 0 }
+/// Where things sit among the deep values. A wave: shape, speed, beat, fade, restart, once.
+const M_WAVE: u64 = 192
+/// An envelope: attack, hold, decay, sustain, release, first key only.
+const M_SHAPE: u64 = 216
+/// Two knobs that do nothing by themselves.
+const M_MACRO: u64 = 232
+/// A slot: source, target, amount.
+const M_SLOT: u64 = 240
+const M_END: u64 = 288
 
-pub fn motion_text(id: u64, v: f32, mut l: Label) { percent(v, mut l) }
+const WAVE_SHAPES: [str; 7] = ["sine", "triangle", "rise", "fall", "square", "steps", "smooth"]
+const DICE_STEPS: i32 = 5
 
-pub fn motion_name(id: u64, mut l: Label) {}
+/// How long a wave takes when it follows the beat, in sixteenth notes. The first runs free.
+const BEATS: [f32; 15] = [0.0, 128.0, 64.0, 32.0, 16.0, 12.0, 8.0, 6.0, 4.0, 3.0, 2.6666667, 2.0, 1.3333334, 1.0, 0.5]
+const BEAT_NAMES: [str; 15] = ["free", "8 bars", "4 bars", "2 bars", "1 bar", "1/2.", "1/2", "1/4.", "1/4", "1/8.", "1/4t", "1/8", "1/8t", "1/16", "1/32"]
+
+const SOURCES: u64 = 16
+const SOURCE_NAMES: [str; 16] = [
+    "wave 1", "wave 2", "wave 3", "main lfo", "shape 1", "shape 2", "macro 1", "macro 2",
+    "wheel", "pressure", "pitch bend", "expression", "how hard", "which key", "random", "step",
+]
+const FROM_SHAPE: u64 = 4
+const FROM_WHEEL: u64 = 8
+
+/// What a slot can move: a parameter, or one of these. In the order of the list on the page, which
+/// goes down its five columns. New ones would shift the old, so they need a list of their own.
+const NOTHING: i32 = -1
+const ALL_PITCH: i32 = -2
+const TARGETS: u64 = 40
+const TARGET_IDS: [i32; 40] = [
+    -1, -2, 0, 72, 1, 4, 5, 6,
+    7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22,
+    23, 24, 25, 70, 71, 66, 63, 64,
+    27, 67, 33, 29, 30, 31, 32, 62,
+]
+
+fn moved_name(k: u64) -> str {
+    match TARGET_IDS[k] {
+        NOTHING => "nothing"
+        ALL_PITCH => "pitch"
+        7 => "glass attack"
+        8 => "glass decay"
+        9 => "glass release"
+        63 => "note slide"
+        64 => "slide time"
+        _ => PARAM_NAMES[TARGET_IDS[k].to_u64()]
+    }
+}
+
+// ---- the values
+
+/// A wave or an envelope rests where it sounds nice, as it does nothing until a slot uses it.
+pub fn motion_rest(id: u64) -> f32 {
+    if id >= M_SLOT { return if id < M_END && (id - M_SLOT) % 4 == 2 { 0.5 } else { 0.0 } }
+    if id >= M_MACRO { return 0.0 }
+    if id >= M_SHAPE {
+        return match (id - M_SHAPE) % 8 {
+            0 => 0.1
+            2 => 0.45
+            3 => 0.3
+            4 => 0.4
+            _ => 0.0
+        }
+    }
+    if (id - M_WAVE) % 8 == 1 { 0.5 } else { 0.0 }
+}
+
+pub fn motion_choices(id: u64) -> i32 {
+    if id >= M_END { return 0 }
+    if id >= M_SLOT {
+        return match (id - M_SLOT) % 4 {
+            0 => 16
+            1 => 40
+            _ => 0
+        }
+    }
+    if id >= M_MACRO { return 0 }
+    if id >= M_SHAPE { return if (id - M_SHAPE) % 8 == 5 { 2 } else { 0 } }
+    match (id - M_WAVE) % 8 {
+        0 => 7
+        2 => 15
+        4 | 5 => 2
+        _ => 0
+    }
+}
+
+/// From one turn in 50 seconds up to 41 in one.
+fn wave_hz(v: f32) -> f32 { 0.02 * std.f32.exp2(v * 11.0) }
+
+/// Seconds, finer where they are short.
+fn long_time(v: f32) -> f32 { v * v * v * 8.0 }
+
+/// A number with as many digits as people care for.
+fn rough_number(v: f32, mut l: Label) {
+    let n = (v * 100.0 + 0.5).to_i32()
+    l.number(n / 100)
+    if n >= 1000 { return }
+    l.add(".")
+    l.number(n / 10 % 10)
+    if n < 100 { l.number(n % 10) }
+}
+
+pub fn motion_text(id: u64, v: f32, mut l: Label) {
+    let on = if v >= 0.5 { "on" } else { "off" }
+    if id >= M_SLOT {
+        return match (id - M_SLOT) % 4 {
+            0 => l.add(SOURCE_NAMES[choice(v, 16).to_u64()])
+            1 => l.add(moved_name(choice(v, 40).to_u64()))
+            _ => signed(std.f32.floor((v - 0.5) * 200.0 + 0.5).to_i32(), mut l)
+        }
+    }
+    if id >= M_MACRO { return percent(v, mut l) }
+    if id >= M_SHAPE && (id - M_SHAPE) % 8 == 3 { return percent(v, mut l) }
+    if id >= M_SHAPE && (id - M_SHAPE) % 8 == 5 { return l.add(on) }
+    if id < M_SHAPE {
+        match (id - M_WAVE) % 8 {
+            0 => return l.add(WAVE_SHAPES[choice(v, 7).to_u64()])
+            1 => {
+                rough_number(wave_hz(v), mut l)
+                return l.add(" hz")
+            }
+            2 => return l.add(BEAT_NAMES[choice(v, 15).to_u64()])
+            4 | 5 => return l.add(on)
+            _ => {}
+        }
+    }
+    let s = long_time(v)
+    if s < 0.9995 {
+        l.number((s * 1000.0 + 0.5).to_i32())
+        return l.add(" ms")
+    }
+    rough_number(s, mut l)
+    l.add(" s")
+}
+
+/// Only what moves smoothly has a name, as the rest would jump when a host automates it.
+pub fn motion_name(id: u64, mut l: Label) {
+    if id >= M_END || motion_choices(id) > 0 { return }
+    if id >= M_SLOT {
+        if (id - M_SLOT) % 4 != 2 { return }
+        l.add("motion ")
+        l.number(((id - M_SLOT) / 4).to_i32() + 1)
+        return l.add(" amount")
+    }
+    if id >= M_MACRO {
+        if id >= M_MACRO + 2 { return }
+        l.add("macro ")
+        return l.number((id - M_MACRO).to_i32() + 1)
+    }
+    let shape = id >= M_SHAPE
+    let at = id - (if shape { M_SHAPE } else { M_WAVE })
+    let what = if shape {
+        match at % 8 { 0 => " attack", 1 => " hold", 2 => " decay", 3 => " sustain", 4 => " release", _ => "" }
+    } else {
+        match at % 8 { 1 => " speed", 3 => " fade in", _ => "" }
+    }
+    if what.len() == 0 { return }
+    l.add(if shape { "shape " } else { "wave " })
+    l.number((at / 8).to_i32() + 1)
+    l.add(what)
+}
+
+// ---- the engine's part
 
 @repr(C)
 @derive(Copy)
-pub struct Motion { on: i32 }
+pub struct Motion {
+    /// 0 while no slot does anything, so that it costs nothing.
+    on: i32,
+    /// Whether a slot wants something. `on` stays up a little longer, to come to rest softly.
+    wants: i32,
+    /// The song in sixteenth notes, which runs on by itself while nothing plays.
+    beat: f64,
+    seen: f64,
+    turn: [f32; 3],
+    round: [i32; 3],
+    /// Seconds since the first key, for the fade.
+    since: f32,
+    /// Attack, hold, decay, release: 1 to 4. 0 is asleep.
+    stage: [i32; 2],
+    level: [f32; 2],
+    held_for: [f32; 2],
+    let_go: [f32; 2],
+    vel: f32,
+    key: f32,
+    luck: f32,
+    notes: i32,
+    /// What the sources say, the first of them the waves.
+    says: [f32; 16],
+    /// What each slot adds, and where.
+    out: [f32; 12],
+    to: [i32; 12],
+    /// The slots as numbers, looked up when a value moves.
+    from: [i32; 12],
+    goal: [i32; 12],
+    much: [f32; 12],
+    /// Semitones for all notes.
+    pitch: f32,
+    /// How loud the last block ended.
+    gain: f32,
+}
+
+pub fn motion_still() -> Motion {
+    Motion {
+        on: 0, wants: 0, beat: 0.0, seen: 0.0, turn: [0.0; 3], round: [0; 3], since: 0.0, stage: [0; 2], level: [0.0; 2],
+        held_for: [0.0; 2], let_go: [0.0; 2], vel: 0.0, key: 0.0, luck: 0.0, notes: 0, says: [0.0; 16], out: [0.0; 12],
+        to: [0; 12], from: [0; 12], goal: [0; 12], much: [0.0; 12], pitch: 0.0, gain: 0.0,
+    }
+}
+
+/// A number from -1 to 1 that is always the same for the same throw.
+pub fn dice(which: u32, throw: i32) -> f32 {
+    let h = ((throw & 1023).to_u32().wrapping_add(which.wrapping_mul(7919u32)).wrapping_add(1u32)).wrapping_mul(2654435761u32)
+    h = (h ^ (h >> 15u32)).wrapping_mul(2246822519u32)
+    h = h ^ (h >> 13u32)
+    (h >> 8u32).to_f32() / 8388608.0 - 1.0
+}
+
+/// A wave from -1 to 1. `x` is how far it is in this turn, and `round` counts them.
+pub fn wave_at(shape: i32, x: f32, which: u32, round: i32) -> f32 {
+    match shape {
+        0 => sin_turn(x)
+        1 => {
+            let y = x + 0.25
+            1.0 - 4.0 * (y - std.f32.floor(y) - 0.5).abs()
+        }
+        2 => x * 2.0 - 1.0
+        3 => 1.0 - x * 2.0
+        4 => if x < 0.5 { 1.0 } else { -1.0 }
+        DICE_STEPS => dice(which, round)
+        _ => {
+            let a = dice(which, round)
+            a + (dice(which, round + 1) - a) * x * x * (3.0 - 2.0 * x)
+        }
+    }
+}
+
+/// Looks the slots up again after a value moved.
+pub fn Motion.wake(mut m: Motion, deep: [f32; 640]) {
+    m.wants = 0
+    for i in 0..SLOTS {
+        let at = M_SLOT + i * 4
+        m.from[i] = choice(deep[at], 16)
+        m.goal[i] = choice(deep[at + 1], 40)
+        let a = deep[at + 2] * 2.0 - 1.0
+        // up to two octaves, and fine near the middle
+        m.much[i] = if TARGET_IDS[m.goal[i].to_u64()] == ALL_PITCH { a * a.abs() * 24.0 } else { a }
+        if m.goal[i] > 0 && a != 0.0 { m.wants = 1 }
+    }
+    if m.wants == 1 { m.on = 1 }
+}
+
+/// A key went down.
+pub fn Motion.press(mut m: Motion, deep: [f32; 640], note: i32, vel: f32, first: bool) {
+    m.vel = vel
+    m.key = std.f32.clamp((note - 60).to_f32() / 36.0, -1.0, 1.0)
+    m.notes = (m.notes + 1) & 1023
+    m.luck = dice(9u32, m.notes)
+    if first { m.since = 0.0 }
+    for k in 0..WAVES {
+        let at = M_WAVE + k * 8
+        if deep[at + 4] >= 0.5 || deep[at + 5] >= 0.5 {
+            m.turn[k] = 0.0
+            m.round[k] = 0
+        }
+    }
+    for k in 0..ENVELOPES { if first || deep[M_SHAPE + k * 8 + 5] < 0.5 { m.stage[k] = 1 } }
+}
+
+fn Motion.run_wave(mut m: Motion, deep: [f32; 640], k: u64, dt: f32, bpm: f32) {
+    let at = M_WAVE + k * 8
+    let beats = BEATS[choice(deep[at + 2], 15).to_u64()]
+    let once = deep[at + 5] >= 0.5
+    if beats > 0.0 && !once && deep[at + 4] < 0.5 {
+        // it is where the song is
+        let x = m.beat / beats.to_f64()
+        let whole = std.f64.floor(x)
+        m.turn[k] = std.f32.min((x - whole).to_f32(), 0.99999)
+        m.round[k] = (whole.to_i64() & 1023).to_i32()
+    } else {
+        m.turn[k] += dt * (if beats > 0.0 { bpm / 15.0 / beats } else { wave_hz(deep[at + 1]) })
+        if m.turn[k] >= 1.0 {
+            if once {
+                m.turn[k] = 1.0
+            } else {
+                m.turn[k] -= std.f32.floor(m.turn[k])
+                m.round[k] = (m.round[k] + 1) & 1023
+            }
+        }
+    }
+    let v = wave_at(choice(deep[at], 7), m.turn[k], k.to_u32(), m.round[k])
+    let fade = long_time(deep[at + 3])
+    m.says[k] = if m.since < fade { v * m.since / fade } else { v }
+}
+
+fn Motion.run_shape(mut m: Motion, deep: [f32; 640], k: u64, dt: f32, held: bool) {
+    let at = M_SHAPE + k * 8
+    if !held && m.stage[k] > 0 && m.stage[k] < 4 { m.stage[k] = 4 }
+    if m.stage[k] == 1 {
+        m.level[k] += dt / (0.001 + long_time(deep[at]))
+        if m.level[k] >= 1.0 {
+            m.level[k] = 1.0
+            m.held_for[k] = 0.0
+            m.stage[k] = 2
+        }
+    } else if m.stage[k] == 2 {
+        m.held_for[k] += dt
+        if m.held_for[k] >= long_time(deep[at + 1]) { m.stage[k] = 3 }
+    } else if m.stage[k] >= 3 {
+        let rest = if m.stage[k] == 3 { deep[at + 3] } else { 0.0 }
+        let time = 0.002 + long_time(if m.stage[k] == 3 { deep[at + 2] } else { deep[at + 4] })
+        m.level[k] += (rest - m.level[k]) * (1.0 - std.f32.exp2(-dt * 6.0 / time))
+        if m.stage[k] == 4 && m.level[k] < 0.0001 {
+            m.level[k] = 0.0
+            m.stage[k] = 0
+        }
+    }
+    m.says[FROM_SHAPE + k] = m.level[k]
+}
+
+/// Moves everything on, and adds it to the knobs. The other sources are in `says` by now.
+pub fn Motion.step(mut m: Motion, deep: [f32; 640], mut live: [f32; 74], dt: f32, bpm: f32, held: bool) {
+    m.since += dt
+    for k in 0..WAVES { m.run_wave(deep, k, dt, bpm) }
+    for k in 0..ENVELOPES { m.run_shape(deep, k, dt, held) }
+    let busy = m.wants == 1
+    m.pitch = 0.0
+    for i in 0..SLOTS {
+        // a slot that goes elsewhere lets go of its old knob first, and a jump takes a millisecond
+        let same = m.to[i] == m.goal[i]
+        let aim = if same && m.goal[i] > 0 { m.says[m.from[i].to_u64()] * m.much[i] } else { 0.0 }
+        m.out[i] += (aim - m.out[i]) * 0.3
+        if !same || m.goal[i] == 0 {
+            if m.out[i].abs() < 0.001 {
+                m.out[i] = 0.0
+                m.to[i] = m.goal[i]
+            } else {
+                busy = true
+            }
+        }
+        if m.out[i].abs() > 0.0005 { busy = true }
+        let id = TARGET_IDS[m.to[i].to_u64()]
+        if id == ALL_PITCH { m.pitch += m.out[i] } else if id >= 0 { live[id.to_u64()] += m.out[i] }
+    }
+    for i in 0..SLOTS {
+        let id = TARGET_IDS[m.to[i].to_u64()]
+        if id >= 0 { live[id.to_u64()] = std.f32.clamp(live[id.to_u64()], 0.0, 1.0) }
+    }
+    if !busy {
+        m.on = 0
+        m.pitch = 0.0
+        for i in 0..SLOTS { m.out[i] = 0.0 }
+    }
+}
 
 /// A key went down. `first` tells whether no other was held.
-fn Engine.motion_key(mut e: Engine, note: i32, vel: f32, first: bool) {}
+fn Engine.motion_key(mut e: Engine, note: i32, vel: f32, first: bool) { e.motion.press(e.deep, note, vel, first) }
 
 /// Adds the movement to `e.live`, which starts out as a copy of `e.now`.
-fn Engine.move_knobs(mut e: Engine, dt: f32) {}
+fn Engine.move_knobs(mut e: Engine, dt: f32) {
+    if e.motion.on == 0 { return }
+    // a host tells the time once in a while, and in between it runs on
+    if e.beat != e.motion.seen {
+        e.motion.beat = e.beat
+        e.motion.seen = e.beat
+    } else {
+        e.motion.beat += (dt * e.bpm() / 15.0).to_f64()
+    }
+    let held = false
+    for i in 0..VOICES { if e.voices[i].active == 1 && e.voices[i].held == 1 { held = true } }
+    // drums are hit and never held, so there an envelope runs until it has rung out
+    if choice(e.target[P_KIT], KIT_COUNT + 1) > 0 { held = true }
+    e.motion.says[3] = sin_turn(e.lfo)
+    e.motion.says[6] = e.deep[M_MACRO]
+    e.motion.says[7] = e.deep[M_MACRO + 1]
+    e.motion.says[FROM_WHEEL] = e.play[0]
+    e.motion.says[9] = e.play[1]
+    e.motion.says[10] = std.f32.clamp(e.bend * 0.5, -1.0, 1.0)
+    e.motion.says[11] = e.play[2]
+    e.motion.says[12] = e.motion.vel
+    e.motion.says[13] = e.motion.key
+    e.motion.says[14] = e.motion.luck
+    e.motion.says[15] = std.num.max(e.step, 0).to_f32() / 15.0
+    e.motion.step(e.deep, mut e.live, dt, e.bpm(), held)
+}
+
+/// What the page shows: 400 the waves, 403 where they are, 406 the envelopes, 408 their stage,
+/// 410 what each slot adds, 422 whether anything moves.
+fn Engine.motion_tell(e: Engine, mut out: [f32]) {
+    let m = e.motion
+    out[422] = m.on.to_f32()
+    if m.on == 0 {
+        for i in 400u64..422u64 { out[i] = 0.0 }
+        return
+    }
+    for k in 0..WAVES {
+        out[400 + k] = m.says[k]
+        out[403 + k] = m.round[k].to_f32() + std.f32.min(m.turn[k], 0.9999)
+    }
+    for k in 0..ENVELOPES {
+        out[406 + k] = m.level[k]
+        out[408 + k] = m.stage[k].to_f32()
+    }
+    for i in 0..SLOTS { out[410 + i] = if TARGET_IDS[m.to[i].to_u64()] == ALL_PITCH { m.out[i] / 24.0 } else { m.out[i] } }
+}
 
 // ---- the page
 
-pub const MOTION_DIALS: u64 = 0
+@repr(C)
+pub struct MotionPage {
+    /// The list that is open: 0 for none, or 1 + twice the slot, and 1 more for its targets.
+    list: i32,
+    /// The point of an envelope in hand.
+    node: i32,
+    from_x: f32,
+    dragged: i32,
+    drawn_at: f32,
+    last: f32,
+}
 
-pub fn motion_dial(p: Panel, i: u64) -> Dial { no_dial() }
+const WAVE_W: f32 = 204.0
+const SLOT_Y: f32 = 260.0
+const SLOT_STEP: f32 = 33.0
+const AMOUNT_X: f32 = 280.0
+const AMOUNT_W: f32 = 124.0
+const CHOICES_Y: f32 = 278.0
+
+fn wave_x(k: u64) -> f32 { 66.0 + k.to_f32() * 216.0 }
+
+// what the dials are, in order
+const A_WAVE: u64 = 0
+const A_SHAPE: u64 = 18
+const A_MACRO: u64 = 22
+const A_IDEA: u64 = 24
+const IDEAS: u64 = 6
+const A_OWN: u64 = 30
+const A_ROW: u64 = 31
+const A_LIST: u64 = 79
+const A_ITEM: u64 = 80
+pub const MOTION_DIALS: u64 = 120
+
+const IDEA_NAMES: [str; 6] = ["wobbly filter", "breathing", "random sparkle", "slow drift", "little pluck", "magic wheel"]
+
+/// The deep value of a slot's part.
+fn slot_at(slot: u64, part: u64) -> u64 { M_SLOT + slot * 4 + part }
+
+fn Panel.slot_used(p: Panel, slot: u64) -> bool {
+    p.deep[slot_at(slot, 0)] != 0.0 || p.deep[slot_at(slot, 1)] != 0.0 || p.deep[slot_at(slot, 2)] != 0.5
+}
+
+/// The slot that a row shows. The used ones come first, then a free one to add. -1 is no row.
+fn Panel.slot_of(p: Panel, row: u64) -> i32 {
+    let seen = 0u64
+    let free = -1i32
+    for i in 0..SLOTS {
+        if p.slot_used(i) {
+            if seen == row { return i.to_i32() }
+            seen += 1
+        } else if free < 0 {
+            free = i.to_i32()
+        }
+    }
+    if seen == row { free } else { -1 }
+}
+
+fn Panel.motion_empty(p: Panel) -> bool {
+    for i in 0..SLOTS { if p.slot_used(i) { return false } }
+    true
+}
+
+fn slot_place(row: u64) -> (f32, f32) { (66.0 + (row / 6).to_f32() * 494.0, SLOT_Y + (row % 6).to_f32() * SLOT_STEP) }
+
+fn motion_box(shape: Shape, id: u64, x: f32, y: f32, w: f32, h: f32, move name: str, tone: i32) -> Dial {
+    Dial { shape: shape, id: id.to_i32(), x: x, y: y, w: w, h: h, name: name, tone: tone }
+}
+
+pub fn motion_dial(p: Panel, i: u64) -> Dial {
+    if i < A_SHAPE {
+        let k = i / 6
+        let id = M_WAVE + k * 8
+        let x = wave_x(k)
+        let tone = k.to_i32()
+        return match i % 6 {
+            0 => motion_box(.Area, id, x, 100.0, WAVE_W, 74.0, "", tone)
+            1 => if choice(p.deep[id + 2], 15) > 0 { no_dial() } else { knob((id + 1).to_i32(), x + 30.0, 207.0, "speed", tone) }
+            2 => motion_box(.Pick, id + 2, x + 124.0, 181.0, 80.0, 20.0, "", tone)
+            3 => knob((id + 3).to_i32(), x + 88.0, 207.0, "fade", tone)
+            4 => motion_box(.Switch, id + 4, x + 124.0, 204.0, 80.0, 20.0, "key", tone)
+            _ => motion_box(.Switch, id + 5, x + 124.0, 227.0, 80.0, 20.0, "once", tone)
+        }
+    }
+    if i < A_MACRO {
+        let k = (i - A_SHAPE) / 2
+        let id = M_SHAPE + k * 8
+        let tone = k.to_i32() * 4
+        return if i % 2 == 0 { motion_box(.Area, id, wave_x(3 + k), 100.0, WAVE_W, 106.0, "", tone) } else { motion_box(.Switch, id + 5, wave_x(3 + k) + 84.0, 214.0, 120.0, 22.0, "first key", tone) }
+    }
+    let list = p.motion.list
+    if i >= A_LIST {
+        if list == 0 { return no_dial() }
+        if i == A_LIST { return motion_box(.Area, 0, 60.0, 252.0, 1080.0, 216.0, "", 0) }
+        let n = i - A_ITEM
+        if list % 2 == 1 {
+            if n >= SOURCES { return no_dial() }
+            return motion_box(.Button, 0, 180.0 + (n / 4).to_f32() * 212.0, CHOICES_Y + 16.0 + (n % 4).to_f32() * 36.0, 204.0, 30.0, "", 1)
+        }
+        return motion_box(.Button, 0, 74.0 + (n / 8).to_f32() * 212.0, CHOICES_Y + (n % 8).to_f32() * 23.0, 204.0, 21.0, "", 1)
+    }
+    if list > 0 { return no_dial() }
+    if i < A_IDEA { return knob((M_MACRO + i - A_MACRO).to_i32(), 1094.0, 292.0 + (i - A_MACRO).to_f32() * 92.0, if i == A_MACRO { "macro 1" } else { "macro 2" }, 1) }
+    let empty = p.motion_empty()
+    if i < A_ROW {
+        if !empty { return no_dial() }
+        if i == A_OWN { return motion_box(.Button, 0, 432.0, 410.0, 230.0, 30.0, "start from nothing", 2) }
+        let n = i - A_IDEA
+        return motion_box(.Button, 0, 152.0 + (n % 3).to_f32() * 270.0, 312.0 + (n / 3).to_f32() * 44.0, 250.0, 34.0, IDEA_NAMES[n].clone(), n.to_i32() % 3)
+    }
+    if empty { return no_dial() }
+    let row = (i - A_ROW) / 4
+    let slot = p.slot_of(row)
+    if slot < 0 { return no_dial() }
+    let s = slot.to_u64()
+    let (x, y) = slot_place(row)
+    if !p.slot_used(s) { return if (i - A_ROW) % 4 == 0 { motion_box(.Button, 0, x, y, 114.0, 26.0, "+ add", 2) } else { no_dial() } }
+    match (i - A_ROW) % 4 {
+        0 => motion_box(.Area, slot_at(s, 0), x, y, 114.0, 26.0, "", 0)
+        1 => motion_box(.Area, slot_at(s, 1), x + 136.0, y, 136.0, 26.0, "", 0)
+        2 => motion_box(.Area, slot_at(s, 2), x + AMOUNT_X, y, AMOUNT_W, 26.0, "", 0)
+        _ => motion_box(.Button, 0, x + 450.0, y, 26.0, 26.0, "", 0)
+    }
+}
+
+/// Fills a slot.
+fn Panel.wire(mut p: Panel, slot: u64, from: i32, to: i32, much: f32) {
+    p.put(slot_at(slot, 0), choice_value(from, 16))
+    for k in 0..TARGETS { if TARGET_IDS[k] == to { p.put(slot_at(slot, 1), choice_value(k.to_i32(), 40)) } }
+    p.put(slot_at(slot, 2), 0.5 + much * 0.5)
+}
+
+/// Sets a wave: its shape, its speed, and its length in the list of beats.
+fn Panel.set_wave(mut p: Panel, k: u64, shape: i32, speed: f32, beat: i32) {
+    p.put(M_WAVE + k * 8, choice_value(shape, 7))
+    p.put(M_WAVE + k * 8 + 1, speed)
+    p.put(M_WAVE + k * 8 + 2, choice_value(beat, 15))
+}
+
+/// Something nice to start from. Cutoff and bright go together, as a sound may only listen to one.
+fn Panel.try_idea(mut p: Panel, idea: u64) {
+    let cutoff = P_CUTOFF.to_i32()
+    let bright = P_BRIGHT.to_i32()
+    match idea {
+        0 => {
+            p.set_wave(0, 0, 0.6, 8)
+            p.wire(0, 0, cutoff, 0.3)
+            p.wire(1, 0, bright, 0.25)
+        }
+        1 => {
+            p.set_wave(0, 0, 0.3, 0)
+            p.wire(0, 0, P_MASTER.to_i32(), 0.3)
+            p.wire(1, 0, cutoff, 0.15)
+            p.wire(2, 0, P_SPACE.to_i32(), 0.15)
+        }
+        2 => {
+            p.set_wave(0, DICE_STEPS, 0.7, 13)
+            p.wire(0, 0, bright, 0.35)
+            p.wire(1, 0, cutoff, 0.3)
+            p.wire(2, 14, P_ECHO.to_i32(), 0.4)
+        }
+        3 => {
+            p.set_wave(0, 6, 0.38, 0)
+            p.set_wave(1, 6, 0.33, 0)
+            p.wire(0, 0, ALL_PITCH, 0.1)
+            p.wire(1, 1, bright, 0.2)
+            p.wire(2, 1, P_PWM.to_i32(), 0.4)
+        }
+        4 => {
+            let ways: [f32; 5] = [0.0, 0.0, 0.34, 0.0, 0.3]
+            for k in 0..5 { p.put(M_SHAPE + k, ways[k]) }
+            p.wire(0, 4, cutoff, 0.5)
+            p.wire(1, 4, bright, 0.35)
+        }
+        _ => {
+            p.set_wave(0, 0, 0.74, 0)
+            p.wire(0, 8, cutoff, 0.5)
+            p.wire(1, 8, bright, 0.3)
+            p.wire(2, 8, P_ECHO.to_i32(), 0.4)
+            p.wire(3, 8, P_SPACE.to_i32(), 0.4)
+        }
+    }
+}
+
+/// The five points of an envelope, for the picture: start, top, end of the hold, sustain, let go,
+/// and silence. Each part keeps a little room when it is short, so that you can grab it.
+fn Panel.shape_points(p: Panel, k: u64) -> [f32; 6] {
+    let at = M_SHAPE + k * 8
+    let x = wave_x(3 + k) + 10.0
+    let a = x + 6.0 + p.deep[at] * 34.0
+    let h = a + 10.0 + p.deep[at + 1] * 28.0
+    let d = h + 10.0 + p.deep[at + 2] * 34.0
+    [x, a, h, d, d + 18.0, d + 28.0 + p.deep[at + 4] * 34.0]
+}
+
+const SHAPE_TOP: f32 = 131.0
+const SHAPE_TALL: f32 = 65.0
+
+/// The curve through the points. `s` is the sustain.
+fn shape_height(q: [f32; 6], s: f32, u: f32) -> f32 {
+    let v = if u < q[1] {
+        (u - q[0]) / (q[1] - q[0])
+    } else if u < q[2] {
+        1.0
+    } else if u < q[3] {
+        let t = (q[3] - u) / (q[3] - q[2])
+        s + (1.0 - s) * t * t
+    } else if u < q[4] {
+        s
+    } else {
+        let t = std.f32.clamp((q[5] - u) / (q[5] - q[4]), 0.0, 1.0)
+        s * t * t
+    }
+    SHAPE_TOP + SHAPE_TALL * (1.0 - std.f32.clamp(v, 0.0, 1.0))
+}
+
+/// The part of the envelope that each point moves sideways.
+const NODE_PART: [u64; 4] = [0, 1, 2, 4]
+/// And which of `shape_points` it is.
+const NODE_AT: [u64; 4] = [1, 2, 3, 5]
+
+/// Tells the host that a hand takes, or lets go of, what an area moves.
+fn Panel.motion_grip(mut p: Panel, i: u64, on: bool) {
+    let kind = if on { EV_DEEP_BEGIN } else { EV_DEEP_END }
+    let d = motion_dial(p, i)
+    if i < A_SHAPE { return p.send(kind, d.id + 1, 0.0) }
+    if i < A_MACRO {
+        p.send(kind, d.id + NODE_PART[p.motion.node.to_u64()].to_i32(), 0.0)
+        if p.motion.node == 2 { p.send(kind, d.id + 3, 0.0) }
+        return
+    }
+    if i >= A_ROW && i < A_LIST && (i - A_ROW) % 4 == 2 { p.send(kind, d.id, 0.0) }
+}
 
 /// A button or an area was pressed. `x` and `y` are where, in units.
-fn Panel.motion_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {}
+fn Panel.motion_press(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
+    p.motion.from_x = x
+    p.motion.dragged = 0
+    let d = motion_dial(p, i)
+    if i < A_SHAPE { return p.motion_grip(i, true) }
+    if i < A_MACRO {
+        // the nearest point
+        let at = p.shape_points((i - A_SHAPE) / 2)
+        let best = 1000.0
+        for k in 0..4u64 {
+            let far = (at[NODE_AT[k]] - x).abs()
+            if far < best {
+                best = far
+                p.motion.node = k.to_i32()
+            }
+        }
+        p.from_y = y
+        return p.motion_grip(i, true)
+    }
+    if i >= A_ITEM { return p.choose_motion(i - A_ITEM) }
+    if i == A_LIST {
+        p.motion.list = 0
+        return
+    }
+    if i == A_OWN {
+        p.motion.list = 1
+        return
+    }
+    if i < A_OWN { return p.try_idea(i - A_IDEA) }
+    let slot = std.num.max(p.slot_of((i - A_ROW) / 4), 0)
+    match (i - A_ROW) % 4 {
+        0 => { p.motion.list = 1 + slot * 2 }
+        1 => { p.motion.list = 2 + slot * 2 }
+        2 => {
+            p.motion_grip(i, true)
+            if double { p.put(d.id.to_u64(), 0.5) } else { p.motion_drag(i, x, y, false) }
+        }
+        _ => p.clear_slot(slot.to_u64())
+    }
+}
+
+fn Panel.clear_slot(mut p: Panel, slot: u64) { for k in 0..3u64 { p.put(slot_at(slot, k), motion_rest(slot_at(slot, k))) } }
+
+/// Takes one from the list. A new slot asks for its target next, and then starts to move.
+fn Panel.choose_motion(mut p: Panel, n: u64) {
+    let slot = ((p.motion.list - 1) / 2).to_u64()
+    if p.motion.list % 2 == 1 {
+        p.put(slot_at(slot, 0), choice_value(n.to_i32(), 16))
+        p.motion.list = if p.deep[slot_at(slot, 1)] == 0.0 { 2 + slot.to_i32() * 2 } else { 0 }
+        return
+    }
+    p.motion.list = 0
+    if n == 0 { return p.clear_slot(slot) }
+    if p.deep[slot_at(slot, 1)] == 0.0 && p.deep[slot_at(slot, 2)] == 0.5 { p.put(slot_at(slot, 2), 0.65) }
+    p.put(slot_at(slot, 1), choice_value(n.to_i32(), 40))
+}
 
 /// An area that is held was dragged.
-fn Panel.motion_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {}
+fn Panel.motion_drag(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
+    if i >= A_IDEA && (i < A_ROW || i >= A_LIST || (i - A_ROW) % 4 != 2) { return }
+    let d = motion_dial(p, i)
+    let slow = if fine { 0.2 } else { 1.0 }
+    let dx = (x - p.motion.from_x) * slow
+    if i >= A_ROW {
+        // it goes where you point
+        let v = if fine { p.deep[d.id.to_u64()] + dx / AMOUNT_W } else { (x - d.x - 5.0) / (AMOUNT_W - 10.0) }
+        p.motion.from_x = x
+        return p.put(d.id.to_u64(), if (v - 0.5).abs() < 0.015 && !fine { 0.5 } else { v })
+    }
+    if p.motion.dragged == 0 && dx.abs() < 3.0 && (i < A_SHAPE || (y - p.from_y).abs() < 3.0) { return }
+    p.motion.dragged = 1
+    if i < A_SHAPE {
+        let at = d.id.to_u64()
+        let beat = choice(p.deep[at + 2], 15)
+        if beat > 0 {
+            let steps = (dx / 14.0).to_i32()
+            if steps == 0 { return }
+            p.put(at + 2, choice_value(std.num.clamp(beat + steps, 1, 14), 15))
+        } else {
+            p.put(at + 1, p.deep[at + 1] + dx / 220.0)
+        }
+        p.motion.from_x = x
+        return
+    }
+    let node = p.motion.node.to_u64()
+    let part = d.id.to_u64() + NODE_PART[node]
+    p.put(part, p.deep[part] + dx / (if node == 1 { 28.0 } else { 34.0 }))
+    if node == 2 { p.put(d.id.to_u64() + 3, p.deep[d.id.to_u64() + 3] - (y - p.from_y) * slow / SHAPE_TALL) }
+    p.motion.from_x = x
+    p.from_y = y
+}
 
-fn Panel.motion_drop(mut p: Panel, i: u64) {}
+fn Panel.motion_drop(mut p: Panel, i: u64) {
+    p.motion_grip(i, false)
+    // a wave that was only tapped takes its next shape
+    if i < A_SHAPE && p.motion.dragged == 0 { p.motion_wheel(i, 1.0) }
+}
 
-fn Panel.motion_wheel(mut p: Panel, i: u64, delta: f32) {}
+fn Panel.motion_wheel(mut p: Panel, i: u64, delta: f32) {
+    if i >= A_LIST || (i >= A_SHAPE && i < A_ROW) { return }
+    let d = motion_dial(p, i)
+    if i >= A_ROW && (i - A_ROW) % 4 == 2 { return p.put(d.id.to_u64(), p.deep[d.id.to_u64()] + delta * 0.02) }
+    p.roll += std.f32.clamp(delta, -1.0, 1.0)
+    let by = p.roll.to_i32()
+    if by == 0 { return }
+    p.roll -= by.to_f32()
+    let id = d.id.to_u64()
+    let n = motion_choices(id)
+    let at = choice(p.deep[id], n) + by
+    // a target never rolls to nothing, or the row would vanish under your hand
+    let low = if i >= A_ROW && (i - A_ROW) % 4 == 1 { 1 } else { 0 }
+    p.put(id, choice_value(if at >= n { low } else if at < low { n - 1 } else { at }, n))
+}
+
+/// Asks for a new picture while something moves, some fifteen times in a second.
+fn Panel.watch_motion(mut p: Panel, tele: [f32]) {
+    if p.open != ADVANCED || p.page != G_MOTION {
+        p.motion.list = 0
+        return
+    }
+    if (p.time - p.motion.drawn_at).abs() < 0.065 { return }
+    let now = tele[422]
+    for i in 400u64..422u64 { now += tele[i] * (i - 395).to_f32() }
+    if now == p.motion.last { return }
+    p.motion.last = now
+    p.motion.drawn_at = p.time
+    p.stale = 1
+}
+
+/// Whether a slot listens to this source.
+fn Panel.listens(p: Panel, source: i32) -> bool {
+    for i in 0..SLOTS { if p.deep[slot_at(i, 1)] > 0.0 && choice(p.deep[slot_at(i, 0)], 16) == source { return true } }
+    false
+}
+
+/// The colour that goes with a source, the same on its card and in its slots.
+fn source_tone(z: Palette, k: i32) -> Rgb {
+    match k {
+        0 | 1 | 2 => family_tone(z, k)
+        4 => z.hot
+        5 => z.light
+        6 | 7 => z.warm
+        _ => z.cool
+    }
+}
+
+fn Panel.draw_wave(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32], k: u64) {
+    let at = M_WAVE + k * 8
+    let x = wave_x(k)
+    let tone = family_tone(z, k.to_i32())
+    let on = p.listens(k.to_i32())
+    let over = p.over == O_DIAL + (k * 6).to_i32() || p.hand == O_DIAL + (k * 6).to_i32()
+    fill_box(mut fb, c, x, 100.0, WAVE_W, 74.0, 9.0, z.deep, if over { 0.95 } else { 0.6 })
+    text(mut fb, c, SOURCE_NAMES[k], x + 10.0, 118.0, 8.4, 2.0, tone, 1.0)
+    let shape = choice(p.deep[at], 7)
+    text_end(mut fb, c, WAVE_SHAPES[shape.to_u64()], x + WAVE_W - 10.0, 118.0, 8.4, 1.9, if over { z.light } else { z.soft }, 1.0)
+    // dice need more turns to show what they do
+    let turns = if shape >= DICE_STEPS { 8.0 } else { 2.0 }
+    let live = on && tele[422] > 0.0
+    let now = if live { tele[403 + k] } else { 0.0 }
+    let from = std.f32.floor(now / turns) * turns
+    let left = x + 12.0
+    let wide = WAVE_W - 24.0
+    let a = if on { 1.0 } else { 0.45 }
+    plot(mut fb, c, left, 122.0, left + wide, 172.0, 2.2, tone, a, 0.0, 147.0) { q =>
+        let t = from + std.f32.clamp((q - left) / wide, 0.0, 0.9999) * turns
+        147.0 - wave_at(shape, t - std.f32.floor(t), k.to_u32(), std.f32.floor(t).to_i32()) * 20.0
+    }
+    if live {
+        let dot = left + (now - from) / turns * wide
+        let t = now - std.f32.floor(now)
+        let y = 147.0 - wave_at(shape, t, k.to_u32(), std.f32.floor(now).to_i32()) * 20.0
+        fill_circle(mut fb, c, dot, y, 6.0, z.ink, 1.0)
+        fill_circle(mut fb, c, dot, y, 4.4, z.light, 1.0)
+    }
+    if choice(p.deep[at + 2], 15) > 0 {
+        // the beat sets the speed now
+        text_mid(mut fb, c, "in time", x + 30.0, 211.0, 7.4, 1.7, z.soft, 1.0)
+    }
+}
+
+fn Panel.draw_shape(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32], k: u64) {
+    let at = M_SHAPE + k * 8
+    let x = wave_x(3 + k)
+    let code = O_DIAL + (A_SHAPE + k * 2).to_i32()
+    let held = p.hand == code
+    let over = held || p.over == code
+    let tone = source_tone(z, 4 + k.to_i32())
+    let on = p.listens(4 + k.to_i32())
+    let a = if on { 1.0 } else { 0.45 }
+    fill_box(mut fb, c, x, 100.0, WAVE_W, 106.0, 9.0, z.deep, if over { 0.95 } else { 0.6 })
+    text(mut fb, c, SOURCE_NAMES[FROM_SHAPE + k], x + 10.0, 118.0, 8.4, 2.0, tone, 1.0)
+    let q = p.shape_points(k)
+    let s = p.deep[at + 3]
+    let low = SHAPE_TOP + SHAPE_TALL
+    plot(mut fb, c, q[0], SHAPE_TOP - 4.0, q[5], low + 4.0, 2.2, tone, a, 0.16 * a, low) { u => shape_height(q, s, u) }
+    let names: [str; 4] = ["attack ", "hold ", "decay ", "release "]
+    for n in 0..4u64 {
+        let u = q[NODE_AT[n]]
+        let y = if n == 3 { low } else { shape_height(q, s, u) }
+        let mine = held && p.motion.node == n.to_i32()
+        fill_circle(mut fb, c, u, y, if mine { 6.4 } else { 5.0 }, z.ink, 1.0)
+        fill_circle(mut fb, c, u, y, if mine { 5.0 } else { 3.4 }, if mine { z.light } else { tone }, if over { 1.0 } else { a })
+        if mine {
+            let l = label()
+            l.add(names[n])
+            motion_text(at + NODE_PART[n], p.deep[at + NODE_PART[n]], mut l)
+            l.draw(mut fb, c, x + WAVE_W - 10.0 - l.width(8.4), 118.0, 8.4, 1.9, z.light, 1.0)
+        }
+    }
+    if !held && over { text_end(mut fb, c, "drag me", x + WAVE_W - 10.0, 118.0, 8.4, 1.9, z.soft, 1.0) }
+    // a light on the curve where the sound is now
+    if !on || tele[408 + k] < 0.5 { return }
+    let v = tele[406 + k]
+    // let go early, it falls from where it was
+    let stage = if tele[408 + k] > 3.5 && v > s { 3 } else { tele[408 + k].to_i32() }
+    let u = match stage {
+        1 => q[0] + v * (q[1] - q[0])
+        2 => (q[1] + q[2]) * 0.5
+        3 => q[3] - std.f32.sqrt(std.f32.clamp((v - s) / std.f32.max(1.0 - s, 0.001), 0.0, 1.0)) * (q[3] - q[2])
+        _ => q[5] - std.f32.sqrt(std.f32.clamp(v / std.f32.max(s, 0.001), 0.0, 1.0)) * (q[5] - q[4])
+    }
+    fill_circle(mut fb, c, u, low - v * SHAPE_TALL, 4.4, z.light, 1.0)
+}
+
+/// Like `pill`, but all names are equally big, with room around the longest.
+fn slot_pill(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, name: view str, fill: Rgb, ink: Rgb, a: f32) {
+    fill_box(mut fb, c, x, y, w, 26.0, 9.0, fill, a)
+    text_mid(mut fb, c, name, x + w * 0.5, y + 16.6, 7.6, 1.8, ink, 1.0)
+}
+
+fn Panel.draw_slot(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32], row: u64) {
+    let slot = p.slot_of(row)
+    if slot < 0 || !p.slot_used(slot.to_u64()) { return }
+    let s = slot.to_u64()
+    let (x, y) = slot_place(row)
+    let code = O_DIAL + (A_ROW + row * 4).to_i32()
+    let touch = if p.hand >= O_DIAL { p.hand } else { p.over }
+    let from = choice(p.deep[slot_at(s, 0)], 16)
+    let to = choice(p.deep[slot_at(s, 1)], 40)
+    let tone = source_tone(z, from)
+    slot_pill(mut fb, c, x, y, 114.0, SOURCE_NAMES[from.to_u64()], tone, z.ink, if touch == code { 0.85 } else { 1.0 })
+    for k in 0..2 { line(mut fb, c, x + 131.0, y + 13.0, x + 126.0, y + 8.0 + k.to_f32() * 10.0, 2.0, z.soft, 1.0) }
+    line(mut fb, c, x + 119.0, y + 13.0, x + 130.0, y + 13.0, 2.0, z.soft, 1.0)
+    slot_pill(mut fb, c, x + 136.0, y, 136.0, moved_name(to.to_u64()), z.deep, z.light, if touch == code + 1 { 0.95 } else { 0.6 })
+    // from the middle to where it is, and a light that shows it moving
+    let v = p.deep[slot_at(s, 2)]
+    let bar = x + AMOUNT_X
+    let mid = bar + AMOUNT_W * 0.5
+    let end = mid + (v - 0.5) * (AMOUNT_W - 10.0)
+    fill_box(mut fb, c, bar, y, AMOUNT_W, 26.0, 7.0, z.deep, if touch == code + 2 { 0.95 } else { 0.6 })
+    fill_box(mut fb, c, std.f32.min(mid, end) - 1.0, y + 5.0, (end - mid).abs() + 2.0, 16.0, 3.0, tone, 0.75)
+    fill_box(mut fb, c, mid - 0.7, y + 3.0, 1.4, 20.0, 0.6, z.soft, 0.8)
+    if tele[422] > 0.0 && v != 0.5 && to > 0 {
+        let at = mid + std.f32.clamp(tele[410 + s], -1.0, 1.0) * (AMOUNT_W * 0.5 - 5.0)
+        fill_circle(mut fb, c, at, y + 13.0, 5.4, z.ink, 1.0)
+        fill_circle(mut fb, c, at, y + 13.0, 3.8, z.light, 1.0)
+    }
+    let l = label()
+    motion_text(slot_at(s, 2), v, mut l)
+    l.draw(mut fb, c, x + 444.0 - l.width(8.4), y + 17.0, 8.4, 1.9, z.light, 1.0)
+    let a = if touch == code + 3 { 1.0 } else { 0.45 }
+    line(mut fb, c, x + 459.0, y + 9.0, x + 467.0, y + 17.0, 2.0, z.light, a)
+    line(mut fb, c, x + 467.0, y + 9.0, x + 459.0, y + 17.0, 2.0, z.light, a)
+}
+
+fn Panel.draw_choices(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
+    let slot = ((p.motion.list - 1) / 2).to_u64()
+    let sources = p.motion.list % 2 == 1
+    fill_box(mut fb, c, 62.0, 251.0, 1076.0, 215.0, 10.0, z.deep, 0.55)
+    text_mid(mut fb, c, if sources { "what moves it" } else { "what should it move" }, 600.0, 270.0, 8.6, 1.9, z.light, 1.0)
+    let now = choice(p.deep[slot_at(slot, if sources { 0 } else { 1 })], if sources { 16 } else { 40 }).to_u64()
+    for n in 0..(if sources { SOURCES } else { TARGETS }) {
+        let d = motion_dial(p, A_ITEM + n)
+        let over = p.over == O_DIAL + (A_ITEM + n).to_i32()
+        let tone = if sources { source_tone(z, n.to_i32()) } else { family_tone(z, (n / 8).to_i32() % 3) }
+        let on = n == now && p.slot_used(slot)
+        if on || over { fill_box(mut fb, c, d.x, d.y, d.w, d.h, 8.0, if on { tone } else { z.ink }, if on { 1.0 } else { 0.8 }) }
+        fill_circle(mut fb, c, d.x + 14.0, d.y + d.h * 0.5, 3.4, if on { z.ink } else { tone }, 1.0)
+        text(mut fb, c, if sources { SOURCE_NAMES[n] } else { moved_name(n) }, d.x + 26.0, d.y + d.h * 0.5 + 4.4, 9.2, 2.0, if on { z.ink } else { z.light }, 1.0)
+    }
+}
 
 /// What lies below the dials.
-fn Panel.draw_motion(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {}
+fn Panel.draw_motion(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    for k in 0..WAVES { p.draw_wave(mut fb, c, z, tele, k) }
+    for k in 0..ENVELOPES { p.draw_shape(mut fb, c, z, tele, k) }
+    if p.motion.list > 0 { return p.draw_choices(mut fb, c, z) }
+    if p.motion_empty() {
+        text_mid(mut fb, c, "let the knobs move by themselves", 547.0, 279.0, 12.0, 2.6, z.light, 1.0)
+        return text_mid(mut fb, c, "tap an idea and play a note", 547.0, 302.0, 8.4, 1.9, z.soft, 1.0)
+    }
+    for row in 0..SLOTS { p.draw_slot(mut fb, c, z, tele, row) }
+}

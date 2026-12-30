@@ -1,0 +1,160 @@
+namespace drip
+
+fn resting() -> [f32; 640] {
+    let d: [f32; 640] = [0.0; 640]
+    for i in 0..DEEP { d[i] = deep_rest(i) }
+    d
+}
+
+fn wire_up(mut d: [f32; 640], slot: u64, from: i32, to: i32, amount: f32) {
+    d[M_SLOT + slot * 4] = choice_value(from, 16)
+    d[M_SLOT + slot * 4 + 1] = choice_value(to, 40)
+    d[M_SLOT + slot * 4 + 2] = amount
+}
+
+fn target_at(id: i32) -> i32 {
+    for k in 0..TARGETS { if TARGET_IDS[k] == id { return k.to_i32() } }
+    0
+}
+
+test "at rest nothing is awake" {
+    let m = motion_still()
+    let d = resting()
+    m.wake(d)
+    assert m.on == 0
+    // a slot without a target, or without an amount, does nothing either
+    wire_up(mut d, 0, 0, 0, 0.9)
+    wire_up(mut d, 1, 0, 5, 0.5)
+    m.wake(d)
+    assert m.on == 0
+    wire_up(mut d, 1, 0, 5, 0.6)
+    m.wake(d)
+    assert m.on == 1
+}
+
+test "every target is a knob that glides, and is there once" {
+    for k in 2..TARGETS {
+        let id = TARGET_IDS[k]
+        assert id >= 0 && is_smooth(id.to_u64()) && param_choices(id.to_u64()) == 0
+        for j in 0..k { assert TARGET_IDS[j] != id }
+        assert moved_name(k).len() > 0
+    }
+}
+
+test "rests are choices, and only what glides has a name" {
+    for id in D_MOTION..D_STUDIO {
+        let n = motion_choices(id)
+        let v = motion_rest(id)
+        if n > 1 { assert (choice_value(choice(v, n), n) - v).abs() < 0.0001 }
+        let l = label()
+        motion_name(id, mut l)
+        if n > 1 { assert l.n == 0 }
+        assert l.n < 24
+    }
+}
+
+test "waves stay between -1 and 1, and smooth ones have no gaps" {
+    for shape in 0..7i32 {
+        for i in 0..400i32 {
+            let v = wave_at(shape, (i % 100).to_f32() / 100.0, 1u32, i / 100)
+            assert v.abs() < 1.00001
+        }
+    }
+    for r in 0..20i32 { assert (wave_at(6, 0.9999, 2u32, r) - wave_at(6, 0.0, 2u32, r + 1)).abs() < 0.001 }
+    assert (wave_at(1, 0.25, 0u32, 0) - 1.0).abs() < 0.001
+    assert wave_at(1, 0.0, 0u32, 0).abs() < 0.001
+}
+
+test "a synced wave is where the song is" {
+    let m = motion_still()
+    let d = resting()
+    d[M_WAVE + 2] = choice_value(8, 15)
+    let live: [f32; 74] = [0.5; 74]
+    m.beat = 1.0
+    m.step(d, mut live, 0.001, 120.0, false)
+    assert (m.turn[0] - 0.25).abs() < 0.0001
+    assert (m.says[0] - 1.0).abs() < 0.001
+    m.beat = 6.0
+    m.step(d, mut live, 0.001, 120.0, false)
+    assert (m.turn[0] - 0.5).abs() < 0.0001
+    assert m.round[0] == 1
+}
+
+test "a wave that runs once stops at its end, and starts again with a key" {
+    let m = motion_still()
+    let d = resting()
+    d[M_WAVE] = choice_value(2, 7)
+    d[M_WAVE + 1] = 0.8
+    d[M_WAVE + 5] = 1.0
+    let live: [f32; 74] = [0.5; 74]
+    for i in 0..3000 { m.step(d, mut live, 0.001, 120.0, true) }
+    assert m.says[0] > 0.99
+    m.press(d, 60, 1.0, false)
+    m.step(d, mut live, 0.001, 120.0, true)
+    assert m.says[0] < -0.9
+}
+
+test "an envelope rises, rests at its sustain, and lets go" {
+    let m = motion_still()
+    let d = resting()
+    let live: [f32; 74] = [0.5; 74]
+    m.press(d, 60, 1.0, true)
+    let top = 0.0
+    for i in 0..4000 {
+        m.step(d, mut live, 0.001, 120.0, true)
+        top = std.f32.max(top, m.level[0])
+    }
+    assert top == 1.0
+    assert (m.level[0] - 0.3).abs() < 0.001
+    for i in 0..4000 { m.step(d, mut live, 0.001, 120.0, false) }
+    assert m.level[0] == 0.0 && m.stage[0] == 0
+}
+
+test "first key only leaves the envelope alone while keys are down" {
+    let m = motion_still()
+    let d = resting()
+    d[M_SHAPE + 5] = 1.0
+    m.press(d, 60, 1.0, true)
+    m.stage = [3, 3]
+    m.press(d, 64, 1.0, false)
+    assert m.stage[0] == 3 && m.stage[1] == 1
+}
+
+test "a slot moves its knob, never past its ends, and goes softly" {
+    let m = motion_still()
+    let d = resting()
+    wire_up(mut d, 0, 6, target_at(15), 1.0)
+    m.wake(d)
+    m.says[6] = 1.0
+    let first: [f32; 74] = [0.5; 74]
+    // the first block only takes hold of the knob
+    m.step(d, mut first, 0.0003, 120.0, false)
+    assert first[15] == 0.5
+    m.step(d, mut first, 0.0003, 120.0, false)
+    assert first[15] > 0.5 && first[15] < 0.9
+    let live: [f32; 74] = [0.5; 74]
+    for i in 0..200 {
+        live = [0.5; 74]
+        m.step(d, mut live, 0.0003, 120.0, false)
+    }
+    assert live[15] == 1.0
+    assert live[16] == 0.5
+    // back to rest, it sleeps again after a moment
+    wire_up(mut d, 0, 0, 0, 0.5)
+    m.wake(d)
+    assert m.on == 1
+    for i in 0..200 { m.step(d, mut live, 0.0003, 120.0, false) }
+    assert m.on == 0 && m.out[0] == 0.0
+}
+
+test "all pitch goes up to two octaves" {
+    let m = motion_still()
+    let d = resting()
+    wire_up(mut d, 0, 6, 1, 1.0)
+    wire_up(mut d, 1, 6, 1, 0.45)
+    m.wake(d)
+    m.says[6] = 1.0
+    let live: [f32; 74] = [0.5; 74]
+    for i in 0..200 { m.step(d, mut live, 0.0003, 120.0, false) }
+    assert (m.pitch - 23.76).abs() < 0.01
+}

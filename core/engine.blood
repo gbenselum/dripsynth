@@ -101,7 +101,10 @@ fn Engine.find_patch(mut e: Engine) {
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     if note < 0 || note > 127 { return }
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
-    if kit > 0 { return e.strike(kit, note, vel) }
+    if kit > 0 {
+        e.motion_key(note, vel, true)
+        return e.strike(kit, note, vel)
+    }
     let sound = e.classic
     e.slow.key(sound)
     let first = true
@@ -445,7 +448,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         hand,
         wah: wave * p[P_WAH] * 2.2,
         glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * 0.35)) },
-        bend: e.bend,
+        bend: e.bend + e.motion.pitch,
         shape: choice(e.target[P_SHAPE], 6),
         stack: p[P_STACK],
         slide: push * push * push * 48.0,
@@ -522,6 +525,10 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
         }
         let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
         let volume = e.live[P_MASTER]
+        let gain = e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
+        // a fast wave on the volume would buzz if it moved in steps
+        let start = if e.motion.on == 1 { e.motion.gain } else { gain }
+        e.motion.gain = gain
         let rack = Rack {
             sr: e.sr,
             crush: e.live[P_CRUSH],
@@ -533,7 +540,8 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
             space: e.live[P_SPACE],
             size: e.live[P_SIZE],
             poly: poly.on == 1,
-            gain: e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0),
+            gain: start,
+            rise: (gain - start) / n.to_f32(),
         }
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {
@@ -586,4 +594,5 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     for i in 0..256 {
         out[136 + i] = e.scope[(start.wrapping_add(from + i.to_u32() * 4u32) & 2047u32).to_u64()]
     }
+    e.motion_tell(mut out)
 }
