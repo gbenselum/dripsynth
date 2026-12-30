@@ -101,7 +101,7 @@ fn walnut_case(mut fb: [u32], c: Canvas) {
         let w = widget(i, WALNUT, c.solo)
         let cx = w.x + w.w * 0.5
         match w.kind {
-            .Knob => text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + (if w.w > 50.0 { 15.0 } else { 12.6 }), 5.6, 1.2, if i >= W_TIME { z.light } else { u.board_ink }, 1.0)
+            .Knob => text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + (if w.w > 50.0 { 15.0 } else { 12.6 }), 5.6, 1.2, if i >= W_TIME { z.light } else { u.board_ink }, 1.0)
             .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Step | .Grid | .Menu => fill_box(mut fb, c, w.x - 1.6, w.y - 1.6, w.w + 3.2, w.h + 5.0, 6.4, rgb(8.0, 6.0, 5.0), 0.85)
             .Play => fill_circle(mut fb, c, cx, w.y + w.h * 0.5 + 1.0, w.w * 0.5 + 1.0, rgb(8.0, 6.0, 5.0), 0.85)
             _ => {}

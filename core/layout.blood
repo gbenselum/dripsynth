@@ -60,6 +60,8 @@ const KNOB_NAMES: [str; 46] = [
     "", "drive", "wobble", "time", "echo", "space", "size", "volume", "", "", "", "", "", "", "", "", "algo", "bright", "feed", "warp", "attack", "decay", "release", "glide", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "tempo", "swing", "gate",
 ]
 const SLIDER_NAMES: [str; 16] = ["saw", "pls", "pwm", "sub", "nse", "hp", "cut", "res", "env", "a", "d", "s", "r", "rate", "vib", "wah"]
+/// The first five while a sound of layered waves plays. The third has nothing to do then.
+const LAYER_NAMES: [str; 5] = ["1", "2", "", "3", "4"]
 const SLIDER_X: [f32; 16] = [570.0, 600.0, 630.0, 660.0, 690.0, 730.0, 760.0, 790.0, 820.0, 860.0, 890.0, 920.0, 950.0, 990.0, 1020.0, 1050.0]
 const TIME_PARAMS: [u64; 3] = [35, 36, 40]
 
@@ -96,7 +98,9 @@ fn slider_group(k: u64, solo: bool) -> u64 {
 fn round_wide(solo: bool) -> f32 { if solo { 52.0 } else { 57.7 } }
 
 /// The word under a knob or a slider.
-fn widget_name(i: u64, solo: bool) -> str {
+fn widget_name(i: u64, c: Canvas) -> str {
+    let solo = c.solo
+    if c.four && i >= W_SLIDER && i < W_SLIDER + 5 { return LAYER_NAMES[i - W_SLIDER] }
     if i >= W_SLIDER && i < W_CHORUS { return if solo { SOLO_SLIDER_NAMES[i - W_SLIDER] } else { SLIDER_NAMES[i - W_SLIDER] } }
     if solo && i >= W_GLASS && i < W_SLIDER { return SOLO_KNOB_NAMES[i - W_GLASS] }
     KNOB_NAMES[i]

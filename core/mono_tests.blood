@@ -11,8 +11,8 @@ test "no two dials of the mono page lie on each other" { provide { std.Unsafe } 
 test "every mono sound can be read, and turns the mono voice on" {
     let good = 0i32
     let voice = Mono { on: 0, v: MONO_REST }
-    for n in MONO_FIRST..PRESET_COUNT { if is_mono_line(n) && sound_mono(n, mut voice) { good += 1 } }
-    assert good == PRESET_COUNT - MONO_FIRST
+    for n in MONO_FIRST..WAVE_FIRST { if is_mono_line(n) && sound_mono(n, mut voice) { good += 1 } }
+    assert good == WAVE_FIRST - MONO_FIRST
     assert !is_mono_line(0) && !is_mono_line(MONO_FIRST - 1)
 }
 

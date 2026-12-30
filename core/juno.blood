@@ -60,7 +60,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
                     line(mut fb, c, cx + dx * (r + 1.8), cy + dy * (r + 1.8), cx + dx * (r + 4.0), cy + dy * (r + 4.0), 1.0, z.light, 0.85)
                 }
                 soft_box(mut fb, c, cx - r + 5.0, cy - r + 9.0, r * 2.0 - 8.0, r * 2.0 - 8.0, r - 4.0, 5.0, k.dark, 0.7)
-                text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + 15.0, 5.8, 1.2, z.light, 1.0)
+                text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + 15.0, 5.8, 1.2, z.light, 1.0)
             }
             .Slider => {
                 for t in 0..11 {
@@ -69,7 +69,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
                 }
                 fill_box(mut fb, c, cx - 4.0, w.y, 8.0, w.h, 1.0, z.deep, 1.0)
                 fill_box(mut fb, c, cx - 2.4, w.y, 4.8, w.h, 1.0, rgb(5.0, 5.0, 7.0), 1.0)
-                text_mid(mut fb, c, widget_name(i, c.solo), cx, 454.0, 5.6, 1.15, z.light, 1.0)
+                text_mid(mut fb, c, widget_name(i, c), cx, 454.0, 5.6, 1.15, z.light, 1.0)
             }
             .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Step | .Grid | .Menu | .Play => fill_box(mut fb, c, w.x - 1.4, w.y - 1.4, w.w + 2.8, w.h + 4.6, 4.0, rgb(10.0, 10.0, 12.0), 1.0)
             _ => {}

@@ -52,6 +52,8 @@ pub struct Engine {
     desk: Desk,
     mono: Mono,
     mono_lfo: f32,
+    waves: Waves,
+    tables: Tables,
     funnel: Funnel,
     drums: [Hit; 16],
     hits: u32,
@@ -104,6 +106,9 @@ fn Engine.find_patch(mut e: Engine) {
     e.patch = own
     e.own_operators()
     e.own_mono(from)
+    let _ = sound_waves(from, mut e.waves)
+    if e.mono.on == 1 { e.waves.on = 0 }
+    if e.waves.on == 1 { e.tables.fill(e.waves, e.sr) }
 }
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
@@ -458,6 +463,8 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         trem: 1.0 - p[P_TREM] * (0.5 + 0.5 * wave) * 0.85,
         gated: amp_mode == 1 || amp_mode == 3,
         flip: if amp_mode >= 2 { -1.0 } else { 1.0 },
+        sixteenth: 15.0 / e.bpm(),
+        fourth: p[P_NOISE],
     }
 }
 

@@ -404,7 +404,7 @@ fn Panel.no_voice(p: Panel) -> bool {
     if p.owns_voice() { return false }
     let slot = choice(p.params[P_TONE], SOUND_SLOTS)
     let (at, end) = part(sound_line(slot), 3)
-    slot > 0 && at < end && (sound_line(slot).byte(at) == '~' || is_mono_line(slot))
+    slot > 0 && at < end && (sound_line(slot).byte(at) == '~' || is_mono_line(slot) || is_wave_line(slot))
 }
 
 /// Starts from one of the glass voices, or from a plain sine for 8.

@@ -50,6 +50,7 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         28 => menu_touch(mut p)
         29 => keys_touch(mut p)
         30 => keys_shuffled(mut p, seed)
+        31 => layers_touch(mut p)
         _ => { assert false }
     }
 }
@@ -515,7 +516,12 @@ test "a keyboard reaches your own sounds in the ninth and tenth bank" {
     m.empty()
     m.byte(0xc0, 0.0)
     m.byte(1, 0.0)
-    assert m.values[P_PRESET] == choice_value(MONO_FIRST + 1, SOUND_SLOTS)
+    assert m.values[P_PRESET] == choice_value(WAVE_FIRST + 1, SOUND_SLOTS)
+    m.three(0xb0, 0, 12)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(1, 0.0)
+    assert m.values[P_PRESET] == choice_value(WAVE_FIRST + 1, SOUND_SLOTS)
 }
 
 /// A bank as an old keyboard sends it: 32 voices of 128 bytes.

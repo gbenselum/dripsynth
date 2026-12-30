@@ -779,7 +779,10 @@ fn Engine.play_block(mut e: Engine, b: Block, slow: Slow, q: PolyBlock, m: MonoB
     for i in 0..48 { e.fx.halves[i] = Half { s: [NEW; 10] } }
     e.fx.rate = times
     // the filter of a voice remembers a number that depends on the rate
-    for i in 0..VOICES { e.voices[i].g *= old.to_f32() / times.to_f32() }
+    for i in 0..VOICES {
+        e.voices[i].g *= old.to_f32() / times.to_f32()
+        e.voices[i].waves.g *= old.to_f32() / times.to_f32()
+    }
     let coming = split
     coming.from = 0.0
     e.play_at(times, b, slow, q, m, k, coming, mut parts, mut left, mut right)
@@ -822,7 +825,7 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         for i in 0..VOICES {
-            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, single, hiss, mut two, mut four, mut l, mut r) }
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, e.tables, single, hiss, mut two, mut four, mut l, mut r) }
         }
         if single { e.funnel.run(mono_over(m.chords, b.sr), n, four, mut l, mut r) }
         if poly.on == 1 { e.desk.run(e.live[P_HPF], b.sr, n, two, mut l, mut r) }

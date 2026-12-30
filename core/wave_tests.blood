@@ -1,0 +1,119 @@
+/// Tests for the sounds made of layered waves.
+namespace drip
+
+extern service Hall {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<Engine>> = "calloc";
+    fn free(p: std.ffi.MutPtr<Engine>) = "free";
+    @c_symbol("drip_test_hall") fn door() -> std.ffi.CFn<u64>;
+    @indirect fn enter(f: u64, p: std.ffi.MutPtr<Engine>, which: i32);
+}
+
+/// Hands a fresh engine to a test. It is too big for the stack.
+fn with_engine(which: i32) needs { std.Unsafe, Hall } {
+    let Option.Some(p) = Hall.calloc(std.ffi.CSize.from_u64(1u64), std.ffi.CSize.from_u64(std.mem.size_of<Engine>())) else { assert false; return }
+    Hall.enter(Hall.door().raw(), p, which)
+    Hall.free(p)
+}
+
+@c_fn("drip_test_hall")
+fn test_hall(mut e: Engine, which: i32) {
+    e.init(48000.0)
+    if which == 0 { all_heard(mut e) } else { comes_back(mut e) }
+}
+
+test "every sound of the wave bank is heard, stays under the limit and ends" { provide { std.Unsafe } { provide { Hall } { with_engine(0) } } }
+test "the wave bank leaves nothing behind for the other sounds" { provide { std.Unsafe } { provide { Hall } { with_engine(1) } } }
+
+fn pick_sound(mut e: Engine, slot: i32) {
+    let row: [f32; 74] = [0.0; 74]
+    preset(slot, mut row)
+    for i in 0..74 { e.set(i.to_i32(), row[i]) }
+}
+
+/// Runs for some blocks of 256 and returns the highest peak of any.
+fn loudest(mut e: Engine, blocks: i32) -> f32 {
+    let left: [f32; 256] = [0.0; 256]
+    let right: [f32; 256] = [0.0; 256]
+    let top = 0.0f32
+    for n in 0..blocks {
+        e.render(mut left, mut right)
+        for i in 0..256 {
+            // a number that is none fails here too
+            assert left[i].abs() < 4.0 && right[i].abs() < 4.0
+            top = std.f32.max(top, std.f32.max(left[i].abs(), right[i].abs()))
+        }
+    }
+    top
+}
+
+fn all_heard(mut e: Engine) {
+    let bad = 0i32
+    for slot in WAVE_FIRST..PRESET_COUNT {
+        pick_sound(mut e, slot)
+        loudest(mut e, 4)
+        e.note_on(if sound_family(slot) == 0 { 36 } else { 60 }, 0.8)
+        let top = loudest(mut e, 90)
+        if top < 0.05 || top > 1.0 { bad += 1 }
+        e.all_off()
+        loudest(mut e, 6)
+    }
+    assert bad == 0
+}
+
+fn comes_back(mut e: Engine) {
+    pick_sound(mut e, WAVE_FIRST)
+    assert e.waves.on == 1
+    pick_sound(mut e, MONO_FIRST)
+    assert e.waves.on == 0
+    pick_sound(mut e, 30)
+    assert e.waves.on == 0
+}
+
+test "every layer has a wave and a level" {
+    let bad = 0i32
+    for slot in WAVE_FIRST..PRESET_COUNT {
+        let waves = rest_waves()
+        let row: [f32; 74] = [0.0; 74]
+        if !sound_waves(slot, mut waves) || !preset(slot, mut row) || waves.on != 1 || waves.layers[0].wave < 0 { bad += 1 }
+        let ids: [u64; 4] = [P_SAW, P_PULSE, P_SUB, P_NOISE]
+        // one after the other, with no gap, and a level for those that are there and no others
+        for k in 0..4 {
+            let there = waves.layers[k].wave >= 0
+            if k > 0 && there && waves.layers[k - 1].wave < 0 { bad += 1 }
+            if there != (row[ids[k]] > 0.0) { bad += 1 }
+        }
+    }
+    assert bad == 0
+}
+
+test "no two sounds of the wave bank share a name" {
+    for a in WAVE_FIRST..PRESET_COUNT {
+        let one = label()
+        sound_name(a, mut one)
+        for b in a + 1..PRESET_COUNT {
+            let two = label()
+            sound_name(b, mut two)
+            let same = one.n == two.n
+            if same { for i in 0..one.n { if one.b[i] != two.b[i] { same = false } } }
+            assert !same
+        }
+    }
+}
+
+fn layers_touch(mut p: Panel) {
+    p.load(WAVE_FIRST)
+    wait_frames(mut p, 4)
+    assert layering(p) && !soloing(p) && p.face() == FACE_SYNTH
+    let c = canvas(1200, 760, p.skin)
+    c.four = true
+    assert widget_name(W_SLIDER, c).len() == 1 && widget_name(W_SLIDER + 2, c).len() == 0
+    p.tab = 10
+    assert p.listed() == PRESET_COUNT - WAVE_FIRST
+    p.load(MONO_FIRST)
+    wait_frames(mut p, 4)
+    assert !layering(p) && soloing(p)
+    p.load(0)
+    wait_frames(mut p, 4)
+    assert !layering(p) && !soloing(p)
+}
+test "the sliders are the layers while the wave bank plays" { provide { std.Unsafe } { provide { Room } { with_panel(31, 0u64) } } }

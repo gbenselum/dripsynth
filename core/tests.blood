@@ -14,7 +14,9 @@ test "every line of the library makes sense" {
         let patch = PATCHES[0]
         let fine = preset(n, mut row) && sound_patch(n, mut patch) && sound_family(n) >= 0
         let single = Mono { on: 0, v: MONO_REST }
-        if is_mono_line(n) != (n >= MONO_FIRST) || (n >= MONO_FIRST && !sound_mono(n, mut single)) { fine = false }
+        if is_mono_line(n) != (n >= MONO_FIRST && n < WAVE_FIRST) || (is_mono_line(n) && !sound_mono(n, mut single)) || is_wave_line(n) != (n >= WAVE_FIRST) { fine = false }
+        let waves = rest_waves()
+        if sound_waves(n, mut waves) != is_wave_line(n) { fine = false }
         for i in 0..74 { if row[i] < 0.0 || row[i] > 1.0 { fine = false } }
         // loading a sound must not start the pattern
         if row[P_PLAY] != 0.0 { fine = false }

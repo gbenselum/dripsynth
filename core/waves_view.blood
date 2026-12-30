@@ -1,0 +1,39 @@
+/// What the screen shows of a sound made of layered waves.
+namespace drip
+
+/// Whether such a sound plays.
+fn layering(p: Panel) -> bool {
+    !drumming(p.deep) && !soloing(p) && choice(p.params[P_KIT], KIT_COUNT + 1) == 0 && is_wave_line(choice(p.params[P_TONE], SOUND_SLOTS))
+}
+
+/// Which layer a parameter is the level of, or -1.
+fn layer_of(id: u64) -> i32 {
+    match id {
+        P_SAW => 0
+        P_PULSE => 1
+        P_SUB => 2
+        P_NOISE => 3
+        _ => -1
+    }
+}
+
+/// Names the layer in hand and draws the level of each.
+fn Panel.draw_layers(p: Panel, mut fb: [u32], c: Canvas, k: u64, a: f32) {
+    let z = skin(c.skin).screen
+    let waves = rest_waves()
+    sound_waves(choice(p.params[P_TONE], SOUND_SLOTS), mut waves)
+    let used = waves.layers[k].wave >= 0
+    text(mut fb, c, if used { STUFF_NAMES[waves.layers[k].wave.to_u64()] } else { "no layer here" }, VIEW_X, 97.0, 10.0, 2.3, z.soft, a)
+    let ids: [u64; 4] = [P_SAW, P_PULSE, P_SUB, P_NOISE]
+    let l = label()
+    if used { l.number((p.params[ids[k]] * 100.0 + 0.5).to_i32()) }
+    l.draw(mut fb, c, VIEW_R - l.width(13.0), 97.0, 13.0, 3.1, z.warm, a)
+    let wide = (VIEW_R - VIEW_X - 36.0) / 4.0
+    for i in 0..4 {
+        if waves.layers[i].wave < 0 { continue }
+        let x = VIEW_X + i.to_f32() * (wide + 12.0)
+        let tall = 5.0 + p.params[ids[i]] * (VIEW_B - VIEW_T - 5.0)
+        fill_box(mut fb, c, x, VIEW_T, wide, VIEW_B - VIEW_T, 8.0, z.light, a * 0.12)
+        fill_box(mut fb, c, x, VIEW_B - tall, wide, tall, 8.0, if i == k { z.warm } else { z.soft }, a * (if i == k { 0.95 } else { 0.55 }))
+    }
+}

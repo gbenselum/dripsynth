@@ -60,6 +60,7 @@ pub struct Voice {
     hiss: f32,
     code: f32,
     mono: MonoVoice,
+    waves: WaveVoice,
 }
 
 /// What every voice needs to know for one block.
@@ -115,6 +116,10 @@ pub struct Block {
     /// 1 when the key alone opens the sound, and -1 when the envelope closes the filter.
     gated: bool,
     flip: f32,
+    /// Seconds of a sixteenth note.
+    sixteenth: f32,
+    /// How loud the fourth layer of a wave voice is.
+    fourth: f32,
 }
 
 /// The chords a trill runs through, up to four notes each, and how many.
@@ -215,6 +220,7 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
     // it draws from a seed of its own, so that nothing changes for the other sounds
     let own = (v.seed ^ 1540483477u32) | 1u32
     wake_mono(mut v.mono, mut own, v.env, fresh)
+    wake_waves(mut v.waves, own, fresh)
     v.tick = TICK
     v.time = 0.0
     v.slide = 1.0
@@ -290,7 +296,7 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
 }
 
 /// Adds one block of this voice to `left` and `right`.
-fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, m: MonoBlock, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     v.pitch += (v.target - v.pitch) * b.glide
     let base = v.pitch + b.range
     let vib = if b.late > 0.01 { b.vib * std.f32.clamp((v.time - b.late * 1.4) * 2.5, 0.0, 1.0) } else { b.vib }
@@ -401,6 +407,17 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: P
         v.env = b.es + (v.env - b.es) * std.f32.exp2(FALL * b.dt / b.ed)
     } else {
         v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
+    }
+    if w.on == 1 && uses_filter {
+        let heard = render_waves(mut v, w, t, b, semis, b.sixteenth, glass, mut left, mut right)
+        for i in 0..b.n {
+            left[i] += glass[i] * (1.0 - b.blend)
+            right[i] += glass[i] * (1.0 - b.blend)
+        }
+        loudest = std.f32.max(loudest * (1.0 - b.blend), heard)
+        // a layer that has died away frees its voice, even with the key down
+        if loudest < 0.00004 && (v.held == 0 || v.env_stage >= 1) { v.active = 0 }
+        return
     }
     if uses_filter {
         if v.held == 1 { v.gate += (1.0 - v.gate) * std.f32.min(b.dt * 500.0, 1.0) } else { v.gate = v.gate * std.f32.exp2(FALL * b.dt / b.er) }

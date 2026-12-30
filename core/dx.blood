@@ -73,14 +73,14 @@ fn dx_case(mut fb: [u32], c: Canvas) {
         let w = widget(i, DX, c.solo)
         let cx = w.x + w.w * 0.5
         match w.kind {
-            .Knob => text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + 13.0, 5.8, 1.2, z.light, 1.0)
+            .Knob => text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + 13.0, 5.8, 1.2, z.light, 1.0)
             .Slider => {
                 fill_box(mut fb, c, cx - 3.0, w.y, 6.0, w.h, 1.5, rgb(10.0, 8.0, 8.0), 1.0)
                 for t in 0..9 {
                     let y = w.y + 8.0 + t.to_f32() * 10.0
                     line(mut fb, c, cx + 6.5, y, cx + (if t % 4 == 0 { 11.0 } else { 9.0 }), y, 0.9, z.light, 0.6)
                 }
-                text_mid(mut fb, c, widget_name(i, c.solo), cx, 454.0, 5.6, 1.15, z.light, 1.0)
+                text_mid(mut fb, c, widget_name(i, c), cx, 454.0, 5.6, 1.15, z.light, 1.0)
             }
             _ => {}
         }
