@@ -133,6 +133,20 @@ static void ask(Pane *w) {
     if (ok) found(w, kind, path);
 }
 
+// Says when the drag ends. Windows can do that by itself, but Wine can't.
+static HRESULT STDMETHODCALLTYPE source_query(IDropSource *s, REFIID iid, void **out) {
+    BOOL mine = IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDropSource);
+    *out = mine ? s : NULL;
+    return mine ? S_OK : E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE source_stays(IDropSource *s) { (void)s; return 1; }
+static HRESULT STDMETHODCALLTYPE source_goes_on(IDropSource *s, BOOL escape, DWORD keys) {
+    (void)s;
+    return escape ? DRAGDROP_S_CANCEL : keys & MK_LBUTTON ? S_OK : DRAGDROP_S_DROP;
+}
+static HRESULT STDMETHODCALLTYPE source_cursor(IDropSource *s, DWORD effect) { (void)s, (void)effect; return DRAGDROP_S_USEDEFAULTCURSORS; }
+static IDropSourceVtbl SOURCE = {source_query, source_stays, source_stays, source_goes_on, source_cursor};
+
 static void drag(Pane *w) {
     HWND hwnd = w->hwnd;
     if (w->held) {
@@ -145,7 +159,8 @@ static void drag(Pane *w) {
     IDataObject *data = NULL;
     if (GetKeyState(VK_LBUTTON) < 0 && SUCCEEDED(SHCreateItemFromParsingName(w->path, NULL, &IID_IShellItem, (void **)&item)) && SUCCEEDED(IShellItem_BindToHandler(item, NULL, &BHID_DataObject, &IID_IDataObject, (void **)&data))) {
         DWORD effect;
-        SHDoDragDrop(hwnd, data, NULL, DROPEFFECT_COPY, &effect);
+        IDropSource source = {&SOURCE};
+        SHDoDragDrop(hwnd, data, &source, DROPEFFECT_COPY, &effect);
     }
     if (data) IDataObject_Release(data);
     if (item) IShellItem_Release(item);
