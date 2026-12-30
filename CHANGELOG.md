@@ -1,5 +1,10 @@
 # What changed
 
+## Next
+
+- A drum machine: press **drums** under the case. Pads, a grid, eight patterns, a chain, recording by hand, and knobs for every drum
+- The drop turns into a bunny while you are there
+
 ## 1.0.0
 
 The first release.

@@ -1,0 +1,234 @@
+/// Where the drums of the machine come together: each drum's own knobs, an echo in time, a room,
+/// and then drive and a compressor over all of it. None of it touches the synthesizer's effects.
+namespace drip
+
+/// What a drum's knobs have to remember.
+@repr(C)
+@derive(Copy)
+struct Lane { gain_l: f32, gain_r: f32, low: [f32; 2], stay: [f32; 2], stay_at: f32 }
+
+const ECHO_ROOM: u32 = 131071u32
+const HALL: [f32; 4] = [1031.0, 1327.0, 1523.0, 1871.0]
+const SPREAD: [f32; 4] = [142.0, 107.0, 379.0, 277.0]
+
+@repr(C)
+pub struct Bus {
+    lanes: [Lane; 11],
+    pos: u32,
+    time: f32,
+    size: f32,
+    dull: [f32; 4],
+    warm: [f32; 4],
+    room_low: f32,
+    press: f32,
+    drive: f32,
+    squash: f32,
+    gain: f32,
+    echo_l: [f32; 131072],
+    echo_r: [f32; 131072],
+    spread: [f32; 16384],
+    hall: [f32; 65536],
+}
+
+/// Bends only what would go over the top.
+fn knee(x: f32) -> f32 {
+    let a = x.abs()
+    if a <= 0.8 { return x }
+    let y = 0.8 + 0.2 * soft((a - 0.8) * 5.0)
+    if x < 0.0 { -y } else { y }
+}
+
+/// Adds the drums to one block, and gives those with a way out of their own to `parts`.
+/// `loud` is the volume of the whole instrument.
+fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, mut parts: [f32], mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    // three seconds without a sound, and it sleeps until the next hit
+    if e.beats.quiet > 3.0 * e.sr { return }
+    let sr = e.sr
+    let dry_l: [f32; 16] = [0.0; 16]
+    let dry_r: [f32; 16] = [0.0; 16]
+    let echo: [f32; 16] = [0.0; 16]
+    let space: [f32; 16] = [0.0; 16]
+    let any = false
+    let step = 1.0 / n.to_f32()
+    for lane in 0..11 {
+        let l: [f32; 16] = [0.0; 16]
+        let r: [f32; 16] = [0.0; 16]
+        let id = lane_id(lane, 0)
+        let on = false
+        for i in 0..24 {
+            if e.beats.hits[i].active == 0 || e.beats.hits[i].which.to_u64() != lane { continue }
+            on = true
+            let tune = std.f32.exp2((e.deep[id + L_TUNE] - 0.5) * 2.0)
+            let longer = std.f32.exp2((e.deep[id + L_DECAY] - 0.5) * 5.0)
+            let bright = std.f32.exp2((e.deep[id + L_TONE] - 0.5) * 4.0)
+            render_drum(mut e.beats.hits[i], sr, tune, longer, bright, 1.0, n, mut l, mut r)
+        }
+        let k = e.beats.bus.lanes[lane]
+        if !on {
+            // a silent drum starts at its new volume
+            k.gain_l = -1.0
+            e.beats.bus.lanes[lane] = k
+            continue
+        }
+        any = true
+        let level = if lane_heard(e.deep, lane) { e.deep[id + L_LEVEL] } else { 0.0 }
+        let pan = e.deep[id + L_PAN] * 2.0 - 1.0
+        let gain = level * level * 1.78
+        let want_l = gain * (1.0 - std.f32.max(pan, 0.0))
+        let want_r = gain * (1.0 + std.f32.min(pan, 0.0))
+        if k.gain_l < 0.0 {
+            k = Lane { gain_l: want_l, gain_r: want_r, low: [0.0; 2], stay: [0.0; 2], stay_at: 1.0 }
+        }
+        let to_l = k.gain_l + (want_l - k.gain_l) * 0.12
+        let to_r = k.gain_r + (want_r - k.gain_r) * 0.12
+        let tone = e.deep[id + L_TONE]
+        let grit = e.deep[id + L_GRIT]
+        let hz = if tone < 0.5 { 18000.0 * std.f32.exp2((tone - 0.5) * 12.0) } else { 2600.0 }
+        let g = 1.0 - std.f32.exp2(-9.064720 * hz / sr)
+        let lift = std.f32.max(tone - 0.5, 0.0) * 3.0
+        let push = 1.0 + grit * grit * 14.0
+        let pull = 1.0 / std.f32.sqrt(push)
+        let rate = std.f32.min(48000.0 * std.f32.exp2(-grit * 3.4) / sr, 1.0)
+        let send_echo = e.deep[id + L_ECHO] * e.deep[id + L_ECHO]
+        let send_space = e.deep[id + L_SPACE]
+        let apart = (bits >> lane.to_u32()) & 1u32 == 1u32
+        for i in 0..n {
+            let x = [l[i], r[i]]
+            if grit > 0.004 {
+                k.stay_at += rate
+                if k.stay_at >= 1.0 {
+                    k.stay_at -= std.f32.floor(k.stay_at)
+                    k.stay = x
+                }
+                for j in 0..2 { x[j] = soft(k.stay[j] * push) * pull }
+            }
+            if tone < 0.496 || tone > 0.504 {
+                for j in 0..2 {
+                    k.low[j] += (x[j] - k.low[j]) * g + 0.000000000000001
+                    x[j] = if tone < 0.5 { k.low[j] } else { x[j] + (x[j] - k.low[j]) * lift }
+                }
+            }
+            let t = (i + 1).to_f32() * step
+            let a = x[0] * (k.gain_l + (to_l - k.gain_l) * t)
+            let b = x[1] * (k.gain_r + (to_r - k.gain_r) * t)
+            if apart {
+                let at = lane * 2 * total + done + i
+                parts[at] += a * loud
+                parts[at + total] += b * loud
+            } else {
+                dry_l[i] += a
+                dry_r[i] += b
+                echo[i] += (a + b) * 0.5 * send_echo
+                space[i] += (a + b) * 0.5 * send_space
+            }
+        }
+        k.gain_l = to_l
+        k.gain_r = to_r
+        e.beats.bus.lanes[lane] = k
+    }
+    let wait = ECHO_STEPS[choice(e.deep[B_TIME], 6).to_u64()] * 15.0 / e.bpm() * sr
+    while wait > 131000.0 { wait *= 0.5 }
+    let feed = e.deep[B_FEED] * 0.86
+    let size = e.deep[B_SIZE]
+    let drive = e.deep[B_DRIVE]
+    let squash = e.deep[B_SQUASH]
+    let volume = e.deep[B_LOUD] * e.deep[B_LOUD] * 1.78 * loud
+    let peak = e.beats.bus.run(sr, wait, feed, size, drive, squash, volume, echo, space, mut dry_l, mut dry_r, n)
+    if any || peak > 0.00001 { e.beats.quiet = 0.0 } else { e.beats.quiet += n.to_f32() }
+    for i in 0..n {
+        left[i] = knee(left[i] + dry_l[i])
+        right[i] = knee(right[i] + dry_r[i])
+    }
+}
+
+/// The echo, the room, the drive and the squash. Returns the loudest sample.
+fn Bus.run(mut b: Bus, sr: f32, wait: f32, feed: f32, size: f32, drive: f32, squash: f32, volume: f32, echo: [f32; 16], space: [f32; 16], mut left: [f32; 16], mut right: [f32; 16], n: u64) -> f32 {
+    if b.time < 1.0 {
+        b.time = wait
+        b.size = size
+        b.drive = drive
+        b.squash = squash
+        b.gain = volume
+    }
+    let peak = 0.0f32
+    let slew = 1.0 / (sr * 0.1)
+    let slow = 1.0 / (sr * 0.02)
+    let lp = std.f32.min(6.2831853 * 4600.0 / sr, 0.9)
+    let hp = 6.2831853 * 170.0 / sr
+    let big = sr / 48000.0
+    let up = 1.0 - std.f32.exp2(-1.0 / (0.006 * sr))
+    let down = 1.0 - std.f32.exp2(-1.0 / (0.11 * sr))
+    // how long the room rings
+    let ring = 0.25 + size * size * 3.2
+    let stay: [f32; 4] = [0.0; 4]
+    let reach: [f32; 4] = [0.0; 4]
+    for i in 0..n {
+        b.time += (wait - b.time) * slew
+        b.size += (size - b.size) * slew
+        b.drive += (drive - b.drive) * slow
+        b.squash += (squash - b.squash) * slow
+        b.gain += (volume - b.gain) * slow
+        if i == 0 {
+            for j in 0..4 {
+                reach[j] = HALL[j] * big * (0.4 + b.size * 1.4)
+                stay[j] = std.f32.exp2(-9.96578 * reach[j] / (sr * ring))
+            }
+        }
+        let pos = b.pos.wrapping_add(i.to_u32())
+        // the echo jumps from side to side
+        let el = tap(b.echo_l, 0, ECHO_ROOM, pos, b.time)
+        let er = tap(b.echo_r, 0, ECHO_ROOM, pos, b.time)
+        b.warm[0] += (el - b.warm[0]) * lp
+        b.warm[1] += (er - b.warm[1]) * lp
+        b.warm[2] += (b.warm[0] - b.warm[2]) * hp
+        b.warm[3] += (b.warm[1] - b.warm[3]) * hp
+        let dl = b.warm[0] - b.warm[2]
+        let dr = b.warm[1] - b.warm[3]
+        let at = (pos & ECHO_ROOM).to_u64()
+        b.echo_l[at] = soft(echo[i] + dr * feed) + 0.000000000000001
+        b.echo_r[at] = soft(dl * std.f32.max(feed, 0.5))
+        // the room
+        let x = space[i]
+        b.room_low += (x - b.room_low) * hp
+        x -= b.room_low
+        let small = (pos & 4095u32).to_u64()
+        for j in 0..4 {
+            let base = j * 4096
+            let d = tap(b.spread, base, 4095u32, pos, SPREAD[j] * big)
+            let y = x - d * 0.6
+            b.spread[base + small] = y + 0.000000000000001
+            x = d + y * 0.6
+        }
+        let w: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let v = tap(b.hall, j * 16384, 16383u32, pos, reach[j])
+            b.dull[j] += (v - b.dull[j]) * 0.5
+            w[j] = b.dull[j] * stay[j]
+        }
+        let s = [w[0] + w[1], w[0] - w[1], w[2] + w[3], w[2] - w[3]]
+        let far = (pos & 16383u32).to_u64()
+        b.hall[far] = x + (s[0] + s[2]) * 0.5
+        b.hall[16384 + far] = x + (s[1] + s[3]) * 0.5
+        b.hall[32768 + far] = x + (s[0] - s[2]) * 0.5
+        b.hall[49152 + far] = x + (s[1] - s[3]) * 0.5
+        let l = left[i] + dl * 0.9 + (w[0] + w[2]) * 0.8
+        let r = right[i] + dr * 0.95 + (w[1] + w[3]) * 0.8
+        // drive: louder and rounder, at about the same level
+        let push = 1.0 + b.drive * b.drive * 9.0
+        let pull = 1.0 / (1.0 + b.drive * b.drive * 3.4)
+        l = l + (soft(l * push) * pull * 1.15 - l) * unit(b.drive * 5.0)
+        r = r + (soft(r * push) * pull * 1.15 - r) * unit(b.drive * 5.0)
+        // squash: turns down what is over a line that comes lower, and turns all of it up
+        let over = 6.0206 * std.f32.log2(std.f32.max(l.abs(), r.abs()) + 0.000001) + b.squash * 26.0 + 2.0
+        let want = std.f32.max(over, 0.0) * 0.75 * unit(b.squash * 12.0)
+        b.press += (want - b.press) * (if want > b.press { up } else { down })
+        let g = std.f32.exp2((b.squash * 11.0 - b.press) / 6.0206) * b.gain
+        l = soft(l * g)
+        r = soft(r * g)
+        left[i] = l
+        right[i] = r
+        peak = std.f32.max(peak, std.f32.max(l.abs(), r.abs()))
+    }
+    b.pos = b.pos.wrapping_add(n.to_u32())
+    peak
+}

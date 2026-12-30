@@ -1,0 +1,100 @@
+/// The beat as a MIDI file. With the chain on it is the whole chain, else the pattern in sight.
+namespace drip
+
+const TAPE: u64 = 32768
+
+struct Tape { n: u64, b: [u8; 32768], now: i32 }
+
+fn Tape.byte(mut t: Tape, v: i32) {
+    if t.n >= TAPE { return }
+    t.b[t.n] = (v & 255).to_u8()
+    t.n += 1
+}
+
+fn Tape.bytes(mut t: Tape, all: [i32]) { for i in 0..all.len() { t.byte(all[i]) } }
+
+/// Waits until `at`. A time has seven bits to a byte.
+fn Tape.wait(mut t: Tape, at: i32) {
+    let v = std.num.max(at - t.now, 0)
+    t.now += v
+    if v >= 2097152 { t.byte((v >> 21) | 128) }
+    if v >= 16384 { t.byte(((v >> 14) & 127) | 128) }
+    if v >= 128 { t.byte(((v >> 7) & 127) | 128) }
+    t.byte(v & 127)
+}
+
+/// How hard a drum is hit at a tick of a pattern, 0 when it is not.
+fn hit_at(k: Cell, step: i32, late: f32, tick: i32) -> i32 {
+    if k.level == 0 { return 0 }
+    let n = k.again + 1
+    for h in 0i32..n {
+        let at = (step.to_f32() + late + k.nudge.to_f32() * 0.125 + h.to_f32() / n.to_f32()) * 120.0 + 0.5
+        if std.num.max(std.f32.floor(at).to_i32(), 0) == tick { return std.num.clamp((hit_strength(k.level) * 127.0 + 0.5).to_i32(), 1, 127) }
+    }
+    0
+}
+
+fn Panel.drum_title(p: Panel, mut l: Label) {
+    l.add(GROOVES[choice(p.deep[B_GROOVE], GROOVE_COUNT).to_u64()].name)
+}
+
+fn Panel.drum_file(p: Panel, mut out: [u8]) -> u32 {
+    let t = Tape { n: 0, b: [0u8; 32768], now: 0 }
+    t.bytes([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107, 0, 0, 0, 0])
+    let name = label()
+    p.drum_title(mut name)
+    t.bytes([0, 255, 3, name.n.to_i32()])
+    for i in 0..name.n { t.byte(name.b[i].to_i32()) }
+    let bpm = if p.roll_view.bpm > 10.0 { p.roll_view.bpm } else { knob_bpm(p.params[P_BPM]) }
+    let beat = (60000000.0 / bpm + 0.5).to_i32()
+    t.bytes([0, 255, 81, 3, beat >> 16, beat >> 8, beat])
+    t.bytes([0, 255, 88, 4, 4, 2, 24, 8])
+    let swing = p.params[P_SWING] * 0.5
+    let chain = p.deep[B_CHAIN] >= 0.5
+    let total = if chain { 0i32 } else { part_len(p.deep, p.part()) }
+    if chain { for i in 0..choice(p.deep[B_CHAIN_LEN], CHAIN) + 1 { total += part_len(p.deep, choice(p.deep[B_SLOT + i.to_u64()], PARTS)) } }
+    // when each drum is let go again
+    let until: [i32; 11] = [-1i32; 11]
+    // one step more, for hits that are late
+    for tick in 0i32..(total + 1) * 120 {
+        for lane in 0..11 {
+            if until[lane] == tick {
+                t.wait(tick)
+                t.bytes([137, LANE_NOTES[lane], 0])
+                until[lane] = -1
+            }
+        }
+        let step = tick / 120
+        for lane in 0..11 {
+            if !lane_heard(p.deep, lane) { continue }
+            // a hit can come from the step before or the one after
+            let vel = 0i32
+            for from in std.num.max(step - 1, 0)..std.num.min(step + 2, total) {
+                let spot = if chain { chain_spot(p.deep, from.to_i64()) } else { Spot { part: p.part(), step: from, slot: 0 } }
+                let k = cell_of(p.deep[cell_id(spot.part.to_u64(), lane, spot.step.to_u64())])
+                vel = std.num.max(vel, hit_at(k, from, if from % 2 == 1 { swing } else { 0.0 }, tick))
+            }
+            if vel == 0 { continue }
+            t.wait(tick)
+            if until[lane] > 0 {
+                t.bytes([137, LANE_NOTES[lane], 0])
+                t.wait(tick)
+            }
+            t.bytes([153, LANE_NOTES[lane], vel])
+            until[lane] = tick + 24
+        }
+    }
+    for lane in 0..11 {
+        if until[lane] > 0 {
+            t.wait((total + 1) * 120)
+            t.bytes([137, LANE_NOTES[lane], 0])
+        }
+    }
+    t.wait(total * 120)
+    t.bytes([255, 47, 0])
+    let n = t.n
+    if out.len() < n { return n.to_u32() }
+    for i in 0..n { out[i] = t.b[i] }
+    for k in 0..4 { out[18 + k] = (((n - 22) >> (24 - k * 8)) & 255).to_u8() }
+    n.to_u32()
+}

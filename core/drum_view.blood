@@ -1,0 +1,749 @@
+/// What the drum machine looks like.
+namespace drip
+
+const WHITE: Rgb = Rgb { r: 255.0, g: 255.0, b: 255.0 }
+const BLACK: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+
+// ---- the case
+
+fn draw_drum_case(mut fb: [u32], c: Canvas) {
+    let k = skin(c.skin)
+    let z = suit(c.skin)
+    let dark = k.dark
+    let bright = c.skin == PLASTIC
+    paint(mut fb, c, 0.0, 0.0, PANEL_W + 1.0, PANEL_H + 1.0) { x, y =>
+        (mix(k.table[0], k.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 380.0) / 430.0))), 1.0)
+    }
+    soft_box(mut fb, c, 58.0, 76.0, 1084.0, 652.0, 40.0, 44.0, dark, 0.32)
+    soft_box(mut fb, c, 42.0, 40.0, 1116.0, 674.0, 24.0, 8.0, dark, 0.34)
+    fill_box(mut fb, c, 40.0, 35.0, 1120.0, 676.0, 24.0, shade(z.body[1], -0.3, dark), 1.0)
+    lit_box(mut fb, c, 40.0, 30.0, 1120.0, 676.0, 24.0, z.body[0], z.body[1], if bright { 0.5 } else { 0.2 })
+
+    // the screen lies in a frame
+    fill_box(mut fb, c, SCREEN_X - 2.0, SCREEN_Y - 2.0, SCREEN_W + 4.0, SCREEN_H + 5.0, k.corner + 1.5, shade(z.body[0], 0.3, dark), 0.8)
+    fill_box(mut fb, c, SCREEN_X - 2.0, SCREEN_Y - 2.4, SCREEN_W + 4.0, SCREEN_H + 3.6, k.corner + 1.5, shade(z.body[1], -0.4, dark), 1.0)
+    draw_glass(mut fb, c)
+
+    // the name
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.ink, 1.0)
+    text(mut fb, c, "drum machine", 732.0, 75.0, 6.8, 1.35, z.ink, 1.0)
+    text(mut fb, c, "eleven drums + a bunny", 732.0, 92.0, 6.8, 1.35, z.soft, 1.0)
+    // the holes of a speaker
+    for i in 0..17 {
+        for j in 0..4 {
+            let x = 948.0 + i.to_f32() * 11.4 + (j % 2).to_f32() * 5.7
+            if x > 1134.0 { continue }
+            let y = 63.0 + j.to_f32() * 9.4
+            fill_circle(mut fb, c, x, y + 0.7, 2.5, shade(z.body[0], 0.5, dark), 0.7)
+            fill_circle(mut fb, c, x, y, 2.4, shade(z.body[1], -0.62, dark), 1.0)
+        }
+    }
+
+    // two panels for the knobs
+    sunk(mut fb, c, 641.0, 104.0, 495.0, 89.0, 12.0, z.board, dark)
+    sunk(mut fb, c, 641.0, 201.0, 495.0, 89.0, 12.0, z.board, dark)
+    text(mut fb, c, "the whole", 656.0, 238.0, 7.4, 1.6, z.board_ink, 1.0)
+    text(mut fb, c, "machine", 656.0, 253.0, 7.4, 1.6, z.board_ink, 1.0)
+
+    // trays for the pads and the steps
+    sunk(mut fb, c, 57.0, 347.0, 334.0, 279.0, 13.0, z.bed, dark)
+    sunk(mut fb, c, 395.0, 347.0, 746.0, 279.0, 13.0, z.bed, dark)
+    // each beat has a mark of its own
+    for i in 0..4 {
+        let x = column_x((i * 4).to_i32())
+        fill_box(mut fb, c, x, 620.9, 152.0, 2.2, 1.1, shade(z.bed, if bright { -0.2 } else { 0.3 }, dark), 1.0)
+    }
+}
+
+/// A shallow tray in the case.
+fn sunk(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgb, dark: Rgb) {
+    fill_box(mut fb, c, x, y + 1.4, w, h, r, WHITE, if c.skin == PLASTIC { 0.9 } else { 0.13 })
+    fill_box(mut fb, c, x, y - 0.6, w, h, r, shade(col, -0.24, dark), 1.0)
+    fill_box(mut fb, c, x, y + 0.8, w, h - 0.8, r, col, 1.0)
+}
+
+/// The switch on the table: a drop for the synthesizer, a bunny for the drums.
+fn draw_mode_switch(mut fb: [u32], c: Canvas, w: Widget, at: f32, k: Look) {
+    let ink = skin(c.skin).dark
+    let y = w.y + w.h * 0.5
+    let half = w.w * 0.5
+    fill_box(mut fb, c, w.x, w.y + 1.6, w.w, w.h, w.h * 0.5, ink, 0.12)
+    fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, WHITE, 0.4 + k.hover * 0.25)
+    let left = w.x + 3.0 + at * half
+    fill_box(mut fb, c, left, w.y + 4.4, half - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, ink, 0.2)
+    fill_box(mut fb, c, left, w.y + 3.0 + k.press, half - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, WHITE, 1.0)
+    let a0 = 1.0 - at * 0.35
+    let a1 = 0.65 + at * 0.35
+    let hot = skin(c.skin).panel.hot
+    draw_drop(mut fb, c, w.x + 19.0, y + 1.5, 5.0, hot, a0)
+    text(mut fb, c, "synth", w.x + 30.0, y + 3.4, 6.8, 1.35, ink, a0)
+    draw_bunny_mark(mut fb, c, w.x + half + 17.0, y + 2.6, 1.0, ink, a1)
+    text(mut fb, c, "drums", w.x + half + 29.0, y + 3.4, 6.8, 1.35, ink, a1)
+}
+
+fn draw_bunny_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, ink: Rgb, a: f32) {
+    line(mut fb, c, x - 2.6 * size, y - 3.0 * size, x - 3.8 * size, y - 9.6 * size, 3.4 * size, ink, a)
+    line(mut fb, c, x + 2.6 * size, y - 3.0 * size, x + 3.8 * size, y - 9.6 * size, 3.4 * size, ink, a)
+    ellipse(mut fb, c, x, y, 6.4 * size, 5.4 * size, ink, a)
+    fill_circle(mut fb, c, x - 2.3 * size, y - 0.4 * size, 0.9 * size, WHITE, a)
+    fill_circle(mut fb, c, x + 2.3 * size, y - 0.4 * size, 0.9 * size, WHITE, a)
+}
+
+/// A small picture of each drum, about 20 wide. -1 is the roll.
+fn draw_drum_mark(mut fb: [u32], c: Canvas, lane: i32, x: f32, y: f32, s: f32, ink: Rgb, a: f32) {
+    let w = 1.7 * s
+    match lane {
+        0 => {
+            ring(mut fb, c, x, y, 8.0 * s, w, ink, a)
+            fill_circle(mut fb, c, x, y, 2.8 * s, ink, a)
+            line(mut fb, c, x - 6.5 * s, y + 6.5 * s, x - 9.0 * s, y + 9.6 * s, w, ink, a)
+            line(mut fb, c, x + 6.5 * s, y + 6.5 * s, x + 9.0 * s, y + 9.6 * s, w, ink, a)
+        }
+        1 | 2 | 6 => {
+            let deep = if lane == 6 { 8.0 } else { 4.6 }
+            let top = y - deep * 0.5 * s
+            ring_flat(mut fb, c, x, top, 9.0 * s, 3.4 * s, w, ink, a)
+            line(mut fb, c, x - 9.0 * s, top, x - 9.0 * s, top + deep * s, w, ink, a)
+            line(mut fb, c, x + 9.0 * s, top, x + 9.0 * s, top + deep * s, w, ink, a)
+            for i in 0..7 {
+                let t = i.to_f32() / 6.0
+                let t2 = (i.to_f32() + 1.0) / 6.0
+                if i == 6 { break }
+                line(mut fb, c, x + (t * 18.0 - 9.0) * s, top + (deep + 3.4 * sin_turn(t * 0.5)) * s, x + (t2 * 18.0 - 9.0) * s, top + (deep + 3.4 * sin_turn(t2 * 0.5)) * s, w, ink, a)
+            }
+            if lane == 2 { line(mut fb, c, x - 1.0 * s, top - 3.0 * s, x + 12.0 * s, top - 7.0 * s, w, ink, a) }
+            if lane == 1 {
+                line(mut fb, c, x - 3.0 * s, top, x + 7.0 * s, top - 8.0 * s, w, ink, a)
+                line(mut fb, c, x + 3.0 * s, top, x - 7.0 * s, top - 8.0 * s, w, ink, a)
+            }
+        }
+        3 => {
+            fill_box(mut fb, c, x - 7.0 * s, y - 4.0 * s, 6.0 * s, 12.0 * s, 3.0 * s, ink, a)
+            fill_box(mut fb, c, x + 1.0 * s, y - 4.0 * s, 6.0 * s, 12.0 * s, 3.0 * s, ink, a)
+            line(mut fb, c, x, y - 7.0 * s, x, y - 11.0 * s, w, ink, a)
+            line(mut fb, c, x - 6.0 * s, y - 7.4 * s, x - 9.0 * s, y - 10.0 * s, w, ink, a)
+            line(mut fb, c, x + 6.0 * s, y - 7.4 * s, x + 9.0 * s, y - 10.0 * s, w, ink, a)
+        }
+        4 | 5 => {
+            let gap = if lane == 5 { 5.4 } else { 1.8 }
+            line(mut fb, c, x, y - 10.0 * s, x, y + 10.0 * s, w, ink, a)
+            line(mut fb, c, x - 9.0 * s, y + gap * 0.5 * s, x + 9.0 * s, y + gap * 0.5 * s, w * 1.3, ink, a)
+            line(mut fb, c, x - 9.0 * s, y - gap * 0.5 * s - 1.0 * s, x + 9.0 * s, y - gap * 0.5 * s - 1.0 * s, w * 1.3, ink, a)
+        }
+        7 | 8 => {
+            let tilt = if lane == 7 { 3.4 } else { 0.0 }
+            line(mut fb, c, x - 9.6 * s, y - (3.0 - tilt) * s, x + 9.6 * s, y - (3.0 + tilt) * s, w * 1.5, ink, a)
+            fill_circle(mut fb, c, x, y - 4.4 * s, 2.6 * s, ink, a)
+            line(mut fb, c, x, y - 3.0 * s, x, y + 10.0 * s, w, ink, a)
+        }
+        9 => {
+            line(mut fb, c, x - 3.4 * s, y - 7.0 * s, x + 3.4 * s, y - 7.0 * s, w, ink, a)
+            line(mut fb, c, x - 3.4 * s, y - 7.0 * s, x - 8.0 * s, y + 7.0 * s, w, ink, a)
+            line(mut fb, c, x + 3.4 * s, y - 7.0 * s, x + 8.0 * s, y + 7.0 * s, w, ink, a)
+            line(mut fb, c, x - 8.0 * s, y + 7.0 * s, x + 8.0 * s, y + 7.0 * s, w, ink, a)
+            line(mut fb, c, x, y - 7.0 * s, x, y - 10.4 * s, w, ink, a)
+        }
+        10 => {
+            ellipse(mut fb, c, x - 3.0 * s, y - 4.0 * s, 6.0 * s, 6.6 * s, ink, a)
+            line(mut fb, c, x, y, x + 7.0 * s, y + 9.0 * s, w * 1.6, ink, a)
+        }
+        _ => {
+            for i in 0..4 {
+                let h = 4.0 + i.to_f32() * 3.6
+                fill_box(mut fb, c, x + (i.to_f32() * 5.6 - 10.2) * s, y + (7.4 - h) * s, 3.4 * s, h * s, 1.4 * s, ink, a)
+            }
+        }
+    }
+}
+
+fn ring_flat(mut fb: [u32], c: Canvas, x: f32, y: f32, rx: f32, ry: f32, width: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - rx - width, y - ry - width, x + rx + width, y + ry + width) { px, py =>
+        let lx = (px - x) / rx
+        let ly = (py - y) / ry
+        let r = length(lx, ly)
+        // how far off the edge, in units, going by the slope there
+        let steep = length(lx / rx, ly / ry)
+        let d = (r - 1.0) * r / std.f32.max(steep, 0.001)
+        (col, cover(d.abs() - width * 0.5, s) * a)
+    }
+}
+
+// ---- each piece
+
+fn eighth(x: f32) -> u32 { (unit(x) * 7.0 + 0.5).to_u32() }
+
+/// All that shows on a piece, in one number.
+fn Panel.drum_sign(p: Panel, i: u64, d: Piece, tele: [f32]) -> u32 {
+    let s = eighth(p.pads.press[i]) | eighth(p.pads.hover[i]) << 3u32
+    let k = d.index.to_u64()
+    let more = match d.bit {
+        .Pad => {
+            let lane = PADS[k]
+            if lane < 0 { choice(p.deep[B_ROLL], 6).to_u32() } else {
+                eighth(tele[427 + lane.to_u64()]) | (if lane == p.pads.lane { 8u32 } else { 0u32 }) | (if lane_heard(p.deep, lane.to_u64()) { 16u32 } else { 0u32 })
+            }
+        }
+        .Name => eighth(tele[427 + k]) | (if d.index == p.pads.lane { 8u32 } else { 0u32 }) | (if lane_heard(p.deep, k) { 16u32 } else { 0u32 })
+        .Mute => if p.deep[lane_id(k, L_MUTE)] >= 0.5 { 1u32 } else { 0u32 }
+        .Solo => if p.deep[lane_id(k, L_SOLO)] >= 0.5 { 1u32 } else { 0u32 }
+        .Cell => {
+            let lane = k / 16
+            let step = d.index % 16
+            choice(p.deep[p.cell_here(d.index / 16, step)], CELL_CHOICES).to_u32()
+                | (if p.plays(tele, step) { 1024u32 } else { 0u32 })
+                | (if step >= part_len(p.deep, p.part()) { 2048u32 } else { 0u32 })
+                | (if lane.to_i32() == p.pads.lane { 4096u32 } else { 0u32 })
+                | (if lane_heard(p.deep, lane) { 8192u32 } else { 0u32 })
+        }
+        .Count => (if d.index < part_len(p.deep, p.part()) { 1u32 } else { 0u32 }) | (if p.plays(tele, d.index) { 2u32 } else { 0u32 }) | (if d.index == part_len(p.deep, p.part()) - 1 { 4u32 } else { 0u32 })
+        .Dial => (p.pads.shown[i] * 1000.0 + 0.5).to_u32() | (if k < 8 { p.pads.lane.to_u32() << 11u32 } else { 0u32 })
+        .Part => (if d.index == p.part() { 1u32 } else { 0u32 }) | (if tele[438].to_i32() == d.index && tele[4] > 0.5 { 2u32 } else { 0u32 }) | (if p.filled(d.index) { 4u32 } else { 0u32 })
+        .Chain => if p.deep[B_CHAIN] >= 0.5 { 1u32 } else { 0u32 }
+        .Slot => choice(p.deep[B_SLOT + k], PARTS).to_u32() | (if d.index <= choice(p.deep[B_CHAIN_LEN], CHAIN) { 8u32 } else { 0u32 }) | (if p.deep[B_CHAIN] >= 0.5 { 16u32 } else { 0u32 }) | (if tele[440].to_i32() == d.index && tele[4] > 0.5 { 32u32 } else { 0u32 })
+        .Tool => if d.index == 3 { p.pads.full.to_u32() } else if d.index == 4 { p.past_left() } else if d.index == 5 { p.past_right() } else { 0u32 }
+        .Tab => if d.index == p.pads.tab { 1u32 } else { 0u32 }
+        .Step => choice(p.deep[p.cell_here(p.pads.lane, d.index)], CELL_CHOICES).to_u32()
+            | (if p.plays(tele, d.index) { 1024u32 } else { 0u32 })
+            | (if d.index >= part_len(p.deep, p.part()) { 2048u32 } else { 0u32 })
+            | p.pads.tab.to_u32() << 12u32 | p.pads.lane.to_u32() << 14u32
+        .Play => if p.params[P_PLAY] >= 0.5 || tele[4] > 0.5 { 1u32 } else { 0u32 }
+        .Rec => if p.pads.rec == 0 { 0u32 } else if tele[4] < 0.5 || tele[2] < 0.5 { 1u32 } else { 2u32 }
+        .Tempo => knob_bpm(p.params[P_BPM]).to_u32()
+        .Swing => (p.params[P_SWING] * 100.0 + 0.5).to_u32()
+        .Skin => if d.index == p.skin { 1u32 } else { 0u32 }
+        .Sheet => if p.open == 2 { 1u32 } else { 0u32 }
+        .Title => p.pads.lane.to_u32()
+        _ => 0u32
+    }
+    // never the number of a piece that was not painted yet
+    s | more << 6u32 | 0x80000000u32
+}
+
+/// Whether the clock is on this step of the pattern in sight.
+fn Panel.plays(p: Panel, tele: [f32], step: i32) -> bool {
+    tele[4] > 0.5 && tele[439].to_i32() == step && tele[438].to_i32() == p.part()
+}
+
+fn Panel.filled(p: Panel, part: i32) -> bool {
+    for k in 0..176 { if p.deep[cell_id(part.to_u64(), 0, 0) + k] > 0.0 { return true } }
+    false
+}
+
+fn key_box(mut fb: [u32], c: Canvas, d: Piece, r: f32, tone: Rgb, press: f32, hover: f32) {
+    let dark = skin(c.skin).dark
+    let y = d.y + press * 1.6
+    fill_box(mut fb, c, d.x, d.y + 2.6, d.w, d.h - 1.0, r, dark, 0.34)
+    lit_box(mut fb, c, d.x, y, d.w, d.h - 1.0, r, shade(tone, 0.07 + hover * 0.09, dark), shade(tone, -0.05 - press * 0.05, dark), 0.26)
+}
+
+fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: [f32]) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let press = p.pads.press[i]
+    let hover = p.pads.hover[i]
+    let mx = d.x + d.w * 0.5
+    let my = d.y + d.h * 0.5
+    let k = d.index.to_u64()
+    let hot = accent(c.skin)
+    let lit_ink = on_accent(c.skin)
+    match d.bit {
+        .Pad => {
+            let lane = PADS[k]
+            let tone = lane_tone(z, lane)
+            let light = if lane >= 0 { unit(tele[427 + lane.to_u64()]) } else { 0.0 }
+            let heard = lane < 0 || lane_heard(p.deep, lane.to_u64())
+            let y = d.y + press * 2.2
+            let h = d.h - 3.0
+            let col = mix(z.pad, tone, light * 0.8)
+            if light > 0.05 { soft_box(mut fb, c, d.x + 2.0, d.y + 2.0, d.w - 4.0, d.h - 4.0, 14.0, 6.0, tone, light * 0.7) }
+            fill_box(mut fb, c, d.x, d.y + 3.4, d.w, h, 12.0, dark, 0.42)
+            lit_box(mut fb, c, d.x, y, d.w, h, 12.0, shade(col, 0.1 + hover * 0.08, dark), shade(col, -0.1, dark), 0.24)
+            let ink = z.pad_ink
+            let a = if heard { 1.0 } else { 0.35 }
+            // a stripe of its own colour
+            fill_box(mut fb, c, d.x + 10.0, y + 9.0, 14.0, 4.0, 2.0, mix(tone, ink, unit(light * 2.0 - 0.6)), a)
+            if lane == p.pads.lane { frame_box(mut fb, c, d.x + 1.6, y + 1.6, d.w - 3.2, h - 3.2, 10.6, 2.2, mix(tone, WHITE, light), 1.0) }
+            draw_drum_mark(mut fb, c, lane, mx, y + 38.0, 1.16, ink, a)
+            let letters = PAD_LETTERS
+            text_end(mut fb, c, letters[k..k + 1], d.x + d.w - 9.0, y + 14.0, 5.6, 1.1, ink, 0.5)
+            if lane < 0 {
+                let l = label()
+                l.add("roll ")
+                l.add(ROLL_NAMES[choice(p.deep[B_ROLL], 6).to_u64()])
+                l.draw(mut fb, c, mx - l.width(6.0) * 0.5, y + 71.0, 6.0, 1.25, ink, 1.0)
+            } else { text_mid(mut fb, c, LANE_NAMES[lane.to_u64()], mx, y + 71.0, if lane == 4 { 5.6 } else { 6.0 }, 1.25, ink, a) }
+        }
+        .Name => {
+            let tone = lane_tone(z, d.index)
+            let light = unit(tele[427 + k])
+            let on = d.index == p.pads.lane
+            let a = if lane_heard(p.deep, k) { 1.0 } else { 0.36 }
+            let ink = if c.skin == PLASTIC { z.ink } else { z.board_ink }
+            if on || hover > 0.05 { fill_box(mut fb, c, d.x, d.y, d.w, d.h, 6.0, if c.skin == PLASTIC { WHITE } else { z.cells[0] }, if on { 1.0 } else { hover * 0.5 }) }
+            fill_box(mut fb, c, d.x + 4.0, d.y + 5.0, 3.6 + light * 2.0, 10.4, 1.8, tone, a)
+            text(mut fb, c, LANE_NAMES[k], d.x + 11.5, d.y + 12.7, if k == 4 { 4.6 } else { 5.5 }, 1.12, ink, a)
+        }
+        .Mute | .Solo => {
+            let mute = d.bit is .Mute
+            let on = p.deep[lane_id(k, if mute { L_MUTE } else { L_SOLO })] >= 0.5
+            let col = if on { if mute { hot } else { z.tones[1] } } else { shade(z.bed, if c.skin == PLASTIC { 0.45 } else { 0.12 }, dark) }
+            fill_box(mut fb, c, d.x, d.y + 2.0, d.w, d.h - 4.0, 4.6, col, 1.0)
+            if hover > 0.05 { fill_box(mut fb, c, d.x, d.y + 2.0, d.w, d.h - 4.0, 4.6, WHITE, hover * 0.2) }
+            text_mid(mut fb, c, if mute { "m" } else { "s" }, mx, my + 2.4, 5.2, 1.1, if on { if mute { lit_ink } else { dark } } else { z.board_ink }, if on { 1.0 } else { 0.55 })
+        }
+        .Cell => p.draw_cell(mut fb, c, d, tele, press, hover)
+        .Count => {
+            let len = part_len(p.deep, p.part())
+            let now = p.plays(tele, d.index)
+            let ink = if c.skin == PLASTIC { z.ink } else { z.board_ink }
+            if now { fill_box(mut fb, c, d.x, d.y, d.w, 11.0, 5.0, hot, 1.0) } else if hover > 0.05 { fill_box(mut fb, c, d.x, d.y, d.w, 11.0, 5.0, WHITE, hover * 0.2) }
+            let l = label()
+            l.number(d.index + 1)
+            l.draw(mut fb, c, mx - l.width(4.8) * 0.5, d.y + 7.9, 4.8, 1.05, if now { lit_ink } else { ink }, if now { 1.0 } else if d.index >= len { 0.25 } else if d.index % 4 == 0 { 0.95 } else { 0.55 })
+            // a flag at the end of a short pattern
+            if d.index == len - 1 && len < 16 { fill_box(mut fb, c, d.x + d.w - 3.0, d.y, 3.0, 11.0, 1.5, hot, 1.0) }
+        }
+        .Dial => p.draw_drum_dial(mut fb, c, i, d)
+        .Part => {
+            let on = d.index == p.part()
+            let playing = tele[4] > 0.5 && tele[438].to_i32() == d.index
+            key_box(mut fb, c, d, 9.0, if on { hot } else { z.key }, press, hover)
+            let ink = if on { lit_ink } else { z.key_ink }
+            text_mid(mut fb, c, PART_NAMES[k], mx, my + 2.0 + press, 9.4, 2.1, ink, 1.0)
+            // full, and playing
+            if playing { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 3.4, if on { lit_ink } else { hot }, 1.0) } else if p.filled(d.index) { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 1.7, ink, 0.6) }
+        }
+        .Chain => {
+            let on = p.deep[B_CHAIN] >= 0.5
+            key_box(mut fb, c, d, 9.0, if on { hot } else { z.key }, press, hover)
+            let ink = if on { lit_ink } else { z.key_ink }
+            ring_flat(mut fb, c, mx - 5.0, d.y + 11.5 + press, 6.6, 3.8, 1.8, ink, 1.0)
+            ring_flat(mut fb, c, mx + 5.0, d.y + 11.5 + press, 6.6, 3.8, 1.8, ink, 1.0)
+            text_mid(mut fb, c, "chain", mx, d.y + 27.4 + press, 5.6, 1.15, ink, 1.0)
+        }
+        .Slot => {
+            let used = d.index <= choice(p.deep[B_CHAIN_LEN], CHAIN)
+            let on = p.deep[B_CHAIN] >= 0.5
+            let now = on && tele[4] > 0.5 && tele[440].to_i32() == d.index
+            let ink = if c.skin == PLASTIC { z.ink } else { z.board_ink }
+            fill_box(mut fb, c, d.x, d.y + 5.0, d.w, 25.0, 5.0, if now { hot } else if used { if c.skin == PLASTIC { WHITE } else { z.cells[0] } } else { z.bed }, if used { 1.0 } else { 0.55 })
+            if hover > 0.05 { fill_box(mut fb, c, d.x, d.y + 5.0, d.w, 25.0, 5.0, hot, hover * 0.22) }
+            if used { text_mid(mut fb, c, PART_NAMES[choice(p.deep[B_SLOT + k], PARTS).to_u64()], mx, my + 2.8, 6.4, 1.35, if now { lit_ink } else { ink }, if on { 1.0 } else { 0.5 }) } else { fill_circle(mut fb, c, mx, my, 1.3, ink, 0.4) }
+        }
+        .Tool => {
+            let off = d.index == 3 && p.pads.full == 0 || d.index == 4 && p.past_left() == 0 || d.index == 5 && p.past_right() == 0
+            let ink = z.ink
+            fill_box(mut fb, c, d.x, d.y + press, d.w, d.h, 7.0, z.bed, 0.75 + hover * 0.25)
+            if d.index == 0 || hover > 0.05 { fill_box(mut fb, c, d.x, d.y + press, d.w, d.h, 7.0, hot, if d.index == 0 { 0.9 } else { hover * 0.3 }) }
+            text_mid(mut fb, c, TOOL_NAMES[k], mx, my + 2.6 + press, 5.4, 1.15, if d.index == 0 { lit_ink } else { ink }, if off { 0.35 } else { 1.0 })
+        }
+        .Tab => {
+            let on = d.index == p.pads.tab
+            fill_box(mut fb, c, d.x, d.y, d.w, d.h, 7.0, if on { hot } else { z.bed }, if on { 1.0 } else { 0.7 + hover * 0.3 })
+            text_mid(mut fb, c, SIDE_NAMES[k], mx, my + 2.6, 5.6, 1.15, if on { lit_ink } else { z.ink }, 1.0)
+        }
+        .Step => p.draw_step_key(mut fb, c, d, tele, press, hover)
+        .Play | .Rec => {
+            let play = d.bit is .Play
+            let on = if play { p.params[P_PLAY] >= 0.5 || tele[4] > 0.5 } else { p.pads.rec == 1 }
+            let red = rgb(232.0, 48.0, 44.0)
+            let col = if on { if play { hot } else { red } } else { z.key }
+            key_box(mut fb, c, d, 11.0, col, press, hover)
+            if play { play_mark(mut fb, c, mx, my - 0.6 + press, on, if on { lit_ink } else { z.key_ink }) } else {
+                let blink = on && tele[4] > 0.5 && tele[2] >= 0.5
+                fill_circle(mut fb, c, mx, my - 0.6 + press, if blink { 5.0 } else { 7.0 }, if on { WHITE } else { red }, 1.0)
+            }
+        }
+        .Tempo | .Swing => {
+            let tempo = d.bit is .Tempo
+            let ink = if c.skin == PLASTIC { z.ink } else { z.board_ink }
+            fill_box(mut fb, c, d.x, d.y, d.w, d.h - 0.6, 10.0, z.bed, 1.0)
+            if hover > 0.05 { frame_box(mut fb, c, d.x + 0.8, d.y + 0.8, d.w - 1.6, d.h - 2.2, 9.4, 1.4, hot, hover) }
+            let l = label()
+            l.number(if tempo { knob_bpm(p.params[P_BPM]).to_i32() } else { (p.params[P_SWING] * 100.0 + 0.5).to_i32() })
+            l.draw(mut fb, c, d.x + 10.0, d.y + 18.0, 10.0, 2.1, ink, 1.0)
+            text(mut fb, c, if tempo { "bpm" } else { "swing" }, d.x + 10.0, d.y + 29.6, 5.2, 1.1, ink, 0.6)
+            // two arrows say that it can be dragged
+            let ax = d.x + d.w - 11.0
+            for side in 0..2 {
+                let way = side.to_f32() * 2.0 - 1.0
+                line(mut fb, c, ax - 3.0, my + way * 4.0, ax, my + way * 7.4, 1.4, ink, 0.5)
+                line(mut fb, c, ax + 3.0, my + way * 4.0, ax, my + way * 7.4, 1.4, ink, 0.5)
+            }
+        }
+        .Mode => draw_mode_switch(mut fb, c, widget(W_MODE, 0), 1.0, Look { value: 0.0, press, hover, lit: 1.0 })
+        .Skin => draw_swatch(mut fb, c, widget(W_SKIN + k, 0), Look { value: 0.0, press, hover, lit: if d.index == p.skin { 1.0 } else { 0.0 } })
+        .Sheet => draw_sheet_button(mut fb, c, widget(W_SHEET + 1, 0), Look { value: 0.0, press, hover, lit: if p.open == 2 { 1.0 } else { 0.0 } })
+        .Title => {
+            let lane = p.pads.lane
+            let tone = lane_tone(z, lane)
+            fill_box(mut fb, c, d.x + 5.0, d.y + 4.0, 38.0, 38.0, 11.0, tone, 1.0)
+            draw_drum_mark(mut fb, c, lane, d.x + 24.0, d.y + 23.0, 1.1, dark, 1.0)
+            text(mut fb, c, LANE_NAMES[lane.to_u64()], d.x + 6.0, d.y + 61.0, if lane == 4 || lane == 5 { 6.5 } else { 8.0 }, 1.6, z.board_ink, 1.0)
+        }
+        _ => {}
+    }
+}
+
+/// Only the edge of a box.
+fn frame_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - width, y - width, x + w + width, y + h + width) { px, py =>
+        let d = box_distance(px, py, x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, r)
+        (col, cover(d.abs() - width * 0.5, s) * a)
+    }
+}
+
+fn Panel.draw_cell(p: Panel, mut fb: [u32], c: Canvas, d: Piece, tele: [f32], press: f32, hover: f32) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let lane = d.index / 16
+    let step = d.index % 16
+    let k = cell_of(p.deep[p.cell_here(lane, step)])
+    let now = p.plays(tele, step)
+    let past = step >= part_len(p.deep, p.part())
+    let heard = lane_heard(p.deep, lane.to_u64())
+    let tone = lane_tone(z, lane)
+    let base = z.cells[(step / 4 % 2).to_u64()]
+    let quiet = if past { 0.3 } else { 1.0 }
+    if lane == p.pads.lane && !past { base = mix(base, tone, if c.skin == PLASTIC { 0.13 } else { 0.1 }) }
+    if now { base = mix(base, if c.skin == PLASTIC { dark } else { WHITE }, 0.2) }
+    let x = d.x
+    let y = d.y
+    fill_box(mut fb, c, x, y + 0.9, d.w, d.h, 5.4, dark, 0.14 * quiet)
+    fill_box(mut fb, c, x, y, d.w, d.h, 5.4, base, quiet)
+    if hover > 0.05 { frame_box(mut fb, c, x + 0.8, y + 0.8, d.w - 1.6, d.h - 1.6, 4.8, 1.6, tone, hover) }
+    if k.level == 0 { return }
+
+    let strong = k.level.to_f32() / 7.0
+    let a = quiet * (if heard { 1.0 } else { 0.32 })
+    // a soft hit is a short bar, a hard one fills the step
+    let h = 6.0 + strong * (d.h - 9.0)
+    let col = if now { mix(tone, WHITE, 0.55) } else { tone }
+    if now && heard { soft_box(mut fb, c, x + 1.0, y + 1.0, d.w - 2.0, d.h - 2.0, 5.0, 4.0, tone, 0.8) }
+    let n = k.again + 1
+    let gap = 1.8
+    let w = (d.w - 3.0 - gap * k.again.to_f32()) / n.to_f32()
+    let top = y + d.h - 1.5 - h + press
+    for i in 0i32..n {
+        let bx = x + 1.5 + i.to_f32() * (w + gap)
+        fill_box(mut fb, c, bx, top, w, h, std.f32.min(4.2, w * 0.5), shade(col, -0.3, dark), a)
+        fill_box(mut fb, c, bx, top, w, h - 1.6, std.f32.min(4.2, w * 0.5), shade(col, 0.04 + strong * 0.06, dark), a)
+    }
+    // what may stay out has holes in it
+    if k.luck > 0 { for i in 0i32..k.luck { fill_circle(mut fb, c, x + d.w - 6.0 - i.to_f32() * 5.0, y + d.h - 6.0, 1.7, dark, 0.75 * quiet) } }
+    // early or late: a tick off the middle
+    if k.nudge != 0 {
+        let tx = x + d.w * 0.5 + k.nudge.to_f32() * 3.6
+        fill_box(mut fb, c, tx - 1.0, y + 2.4, 2.0, d.h - 4.8, 1.0, dark, 0.8 * quiet)
+    }
+}
+
+fn Panel.draw_step_key(p: Panel, mut fb: [u32], c: Canvas, d: Piece, tele: [f32], press: f32, hover: f32) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let tone = lane_tone(z, p.pads.lane)
+    let k = cell_of(p.deep[p.cell_here(p.pads.lane, d.index)])
+    let past = d.index >= part_len(p.deep, p.part())
+    let now = p.plays(tele, d.index)
+    let on = k.level > 0
+    let ink = z.key_ink
+    let col = z.key
+    if d.index / 4 % 2 == 1 { col = shade(col, -0.1, dark) }
+    if past { col = mix(col, z.bed, 0.6) }
+    let mx = d.x + d.w * 0.5
+    let y = d.y + press * 2.2
+    fill_box(mut fb, c, d.x, d.y + 3.4, d.w, d.h - 3.0, 10.0, dark, 0.36)
+    lit_box(mut fb, c, d.x, y, d.w, d.h - 3.0, 10.0, shade(col, 0.07 + hover * 0.08, dark), shade(col, -0.06, dark), 0.26)
+    // its lamp
+    let lamp = if now { mix(tone, WHITE, 0.6) } else if on { tone } else { shade(col, -0.3, dark) }
+    if on || now { soft_box(mut fb, c, mx - 11.0, y + 7.0, 22.0, 4.0, 2.0, 5.0, tone, if now { 0.9 } else { 0.5 }) }
+    fill_box(mut fb, c, mx - 11.0, y + 6.6, 22.0, 4.6, 2.3, lamp, 1.0)
+    let l = label()
+    l.number(d.index + 1)
+    l.draw(mut fb, c, mx - l.width(5.0) * 0.5, y + 55.0, 5.0, 1.1, ink, if past { 0.35 } else { 0.55 })
+    if !on { return fill_circle(mut fb, c, mx, y + 30.0, 1.8, ink, 0.22) }
+
+    match p.pads.tab {
+        0 => {
+            // seven little bars, as many lit as it is hard
+            for i in 0i32..7i32 {
+                let h = 5.0 + i.to_f32() * 2.7
+                fill_box(mut fb, c, d.x + 8.4 + i.to_f32() * 6.2, y + 43.0 - h, 4.4, h, 1.6, if i < k.level { tone } else { ink }, if i < k.level { 1.0 } else { 0.14 })
+            }
+        }
+        1 => {
+            let n = k.again + 1
+            let w = 40.0 / n.to_f32()
+            for i in 0i32..n { fill_box(mut fb, c, d.x + 9.5 + i.to_f32() * w + 0.8, y + 20.0, w - 1.6, 22.0, 3.0, tone, 1.0) }
+        }
+        2 => {
+            let s = c.s
+            let part = 1.0 - k.luck.to_f32() * 0.25
+            let cy = y + 24.0
+            // a pie of how likely it is
+            fill_circle(mut fb, c, mx, cy, 8.6, ink, 0.14)
+            paint(mut fb, c, mx - 10.0, cy - 10.0, mx + 10.0, cy + 10.0) { px, py =>
+                let lx = px - mx
+                let ly = py - cy
+                let inside = if part > 0.9 { true } else if part > 0.6 { !(lx < 0.0 && ly < 0.0) } else if part > 0.4 { lx >= 0.0 } else { lx >= 0.0 && ly < 0.0 }
+                (tone, if inside { cover(length(lx, ly) - 8.6, s) } else { 0.0 })
+            }
+            text_mid(mut fb, c, CHANCES[k.luck.to_u64()], mx, y + 43.6, 5.0, 1.1, ink, 0.9)
+        }
+        _ => {
+            line(mut fb, c, d.x + 10.0, y + 30.0, d.x + d.w - 10.0, y + 30.0, 1.4, ink, 0.25)
+            line(mut fb, c, mx, y + 22.0, mx, y + 38.0, 1.4, ink, 0.4)
+            fill_box(mut fb, c, mx + k.nudge.to_f32() * 4.8 - 3.4, y + 20.0, 6.8, 20.0, 3.0, tone, 1.0)
+        }
+    }
+}
+
+fn Panel.draw_drum_dial(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = c.s
+    let voice = d.index < 8
+    let tone = if voice { lane_tone(z, p.pads.lane) } else { accent(c.skin) }
+    let hover = p.pads.hover[i]
+    let press = p.pads.press[i]
+    let v = p.pads.shown[i]
+    let x = d.x + d.w * 0.5
+    let y = d.y + 21.0
+    // an arc from seven o'clock to five; what has a middle grows from there
+    let from = if voice && d.index > 0 && d.index < 5 { 0.5 } else { 0.0 }
+    let lo = std.f32.min(v, from)
+    let hi = std.f32.max(v, from)
+    let track = z.board_ink
+    paint(mut fb, c, x - 20.0, y - 20.0, x + 20.0, y + 20.0) { px, py =>
+        let lx = px - x
+        let ly = py - y
+        let r = length(lx, ly)
+        let t = std.f32.atan2(lx, -ly) / 6.2831853
+        let at = (t + 0.375) / 0.75
+        let ring = cover((r - 17.6).abs() - 1.4, s)
+        if at < -0.012 || at > 1.012 { (track, 0.0) } else if at >= lo - 0.012 && at <= hi + 0.012 { (tone, ring) } else { (track, ring * 0.17) }
+    }
+    fill_circle(mut fb, c, x, y + 2.2, 13.4, dark, 0.3)
+    draw_disc(mut fb, c, x, y, 13.4 - press * 0.5, z.key, hover)
+    let turn = (v * 0.75 - 0.375)
+    let dx = sin_turn(turn)
+    let dy = -sin_turn(turn + 0.25)
+    line(mut fb, c, x + dx * 5.6, y + dy * 5.6, x + dx * 10.4, y + dy * 10.4, 2.6, if voice { shade(tone, -0.1, dark) } else { tone }, 1.0)
+    let name: view str = if voice { LANE_KNOBS[d.index.to_u64()] } else { BUS_NAMES[(d.index - 8).to_u64()] }
+    text_mid(mut fb, c, name, x, d.y + 52.0, if text_width(name, 5.4) > 41.0 { 4.9 } else { 5.4 }, 1.15, z.board_ink, 0.75 + hover * 0.25)
+}
+
+// ---- the screen
+
+/// Keeps the ears, the sticks and the lights in time with what is heard.
+fn Panel.move_bunny(mut p: Panel, tele: [f32], dt: f32) {
+    for lane in 0..11 {
+        let now = unit(tele[427 + lane])
+        if now > p.pads.was[lane] + 0.2 {
+            if lane == 0 { p.squash_v += 5.0 }
+            if lane == 1 || lane == 3 || lane == 7 { p.pads.ear_v = [p.pads.ear_v[0] - 300.0, p.pads.ear_v[1] + 300.0] }
+            if lane == 4 || lane == 10 || lane == 8 { p.pads.ear_v[0] = p.pads.ear_v[0] - 90.0 }
+            if lane == 5 || lane == 2 || lane == 9 { p.pads.ear_v[1] = p.pads.ear_v[1] + 150.0 }
+            // the sticks take turns, but the snare is always the right one
+            let side = if lane == 1 || lane == 3 { 1u64 } else if lane == 0 { 0u64 } else { p.pads.hand2 }
+            p.pads.stick[side] = 1.0
+            p.pads.hand2 = 1 - side
+        }
+        p.pads.was[lane] = now
+        p.pads.bars[lane] = std.f32.max(now, p.pads.bars[lane] - dt * 2.4)
+    }
+    let sleepy = p.time - p.awake_at > 14.0 && tele[0] < 0.004
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        // asleep both ears hang, and one of them always does a little
+        let rest = way * (if sleepy { 44.0 } else if side == 1 { 15.0 } else { 5.0 }) + sin_turn(p.time * 0.17 + side.to_f32() * 0.3) * 2.5
+        let v = p.pads.ear_v[side] + ((rest - p.pads.ear[side]) * 170.0 - p.pads.ear_v[side] * 8.0) * dt
+        p.pads.ear_v[side] = v
+        p.pads.ear[side] = std.f32.clamp(p.pads.ear[side] + v * dt, -60.0, 60.0)
+        p.pads.stick[side] = p.pads.stick[side] * std.f32.max(1.0 - dt * 11.0, 0.0)
+    }
+}
+
+fn draw_carrot(mut fb: [u32], c: Canvas, x: f32, y: f32, a: f32) {
+    let green = rgb(96.0, 200.0, 110.0)
+    line(mut fb, c, x, y - 4.0, x - 3.4, y - 9.0, 1.9, green, a)
+    line(mut fb, c, x, y - 4.0, x + 0.4, y - 10.0, 1.9, green, a)
+    line(mut fb, c, x, y - 4.0, x + 3.8, y - 8.4, 1.9, green, a)
+    for i in 0..6 { fill_circle(mut fb, c, x - i.to_f32() * 0.3, y - 3.0 + i.to_f32() * 2.1, 3.8 - i.to_f32() * 0.55, rgb(255.0, 136.0, 40.0), a) }
+}
+
+/// A row of the screen with an arrow at both ends.
+fn Panel.draw_choice(p: Panel, mut fb: [u32], c: Canvas, first: u64, what: str, name: view str, bright: bool) {
+    let z = skin(c.skin).screen
+    let l = piece(first)
+    let r = piece(first + 1)
+    fill_box(mut fb, c, l.x, l.y, r.x + r.w - l.x, l.h, 9.0, z.light, if bright { 0.11 } else { 0.06 })
+    for side in 0..2 {
+        let d = if side == 0 { l } else { r }
+        let i = first + side
+        let way = side.to_f32() * 2.0 - 1.0
+        let k = p.pads.hover[i]
+        if k > 0.03 { fill_box(mut fb, c, d.x, d.y, d.w, d.h, 9.0, z.light, k * 0.16) }
+        let x = d.x + 12.0 + way * (k * 1.5 + p.pads.press[i] * 1.5)
+        let y = d.y + d.h * 0.5
+        line(mut fb, c, x - way * 2.6, y - 5.0, x + way * 2.6, y, 2.2, z.light, 0.6 + k * 0.4)
+        line(mut fb, c, x - way * 2.6, y + 5.0, x + way * 2.6, y, 2.2, z.light, 0.6 + k * 0.4)
+    }
+    text(mut fb, c, what, l.x + 32.0, l.y + 17.0, 5.8, 1.2, z.soft, 0.8)
+    text_mid(mut fb, c, name, 442.0, l.y + 18.4, 9.4, 1.95, if bright { z.warm } else { z.light }, 1.0)
+}
+
+fn Panel.draw_drum_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    let z = skin(c.skin).screen
+    let u = suit(c.skin)
+    let on = tele[4] > 0.5
+    let m = p.mood(tele)
+    m.squash = std.f32.clamp(m.squash, -0.6, 0.8)
+    m.lean = p.lean * 0.5 + p.look_x * 4.0
+    if on { m.tap = unit(tele[427]) }
+    draw_bunny(mut fb, c, m, p.pads.ear, p.pads.stick)
+    for i in 0..20 {
+        let o = p.motes[i]
+        if o.life <= 0.0 { continue }
+        let a = unit(o.life * 2.0)
+        if o.tone > 0.62 { draw_carrot(mut fb, c, o.x, o.y, a) } else {
+            let col = u.tones[(o.tone * 6.4).to_u64() % 4]
+            ellipse(mut fb, c, o.x, o.y, 3.6, 2.8, col, a)
+            line(mut fb, c, o.x + 3.0, o.y, o.x + 3.0, o.y - 11.0, 1.6, col, a)
+            line(mut fb, c, o.x + 3.0, o.y - 11.0, o.x + 8.0, o.y - 8.6, 1.8, col, a)
+        }
+    }
+
+    p.draw_choice(mut fb, c, PI_KIT, "kit", KIT_NAMES[(choice(p.deep[B_KIT], KIT_COUNT) + 1).to_u64()], true)
+    p.draw_choice(mut fb, c, PI_BEAT, "beat", GROOVES[choice(p.deep[B_GROOVE], GROOVE_COUNT).to_u64()].name, false)
+
+    // the middle: the tempo and the place, or whatever is being turned
+    let since = p.time - p.pads.focus_at
+    let turning = p.pads.focus >= 0 && since < 1.5
+    if turning {
+        let id = p.pads.focus.to_u64()
+        let name = label()
+        beats_name(id, mut name)
+        let v = label()
+        beats_text(id, p.deep[id], mut v)
+        let a = unit((1.5 - since) * 6.0)
+        let lane = if id >= B_DRUMS { p.pads.lane } else { -1 }
+        let tone = if lane >= 0 { lane_tone(u, lane) } else { z.hot }
+        name.draw(mut fb, c, 264.0, 150.0, 7.0, 1.45, z.soft, a)
+        v.draw(mut fb, c, 263.0, 185.0, 16.0, 3.3, z.light, a)
+        fill_box(mut fb, c, 264.0, 196.0, 324.0, 4.0, 2.0, z.light, 0.12 * a)
+        fill_box(mut fb, c, 264.0, 196.0, std.f32.max(324.0 * p.deep[id], 4.0), 4.0, 2.0, tone, a)
+    } else {
+        let hosted = tele[6] > 0.5 && tele[5] > 10.0
+        let l = label()
+        l.number((if hosted { std.f32.floor(tele[5] + 0.5) } else { knob_bpm(p.params[P_BPM]) }).to_i32())
+        l.draw(mut fb, c, 263.0, 182.0, 28.0, 5.2, z.light, 1.0)
+        text(mut fb, c, if hosted { "bpm, host" } else { "bpm" }, 264.0, 199.0, 6.0, 1.25, z.soft, 0.9)
+        let part = if on { std.num.clamp(tele[438].to_i32(), 0, 7) } else { p.part() }
+        text(mut fb, c, PART_NAMES[part.to_u64()], 420.0, 182.0, 28.0, 5.2, z.warm, 1.0)
+        text(mut fb, c, "pattern", 420.0, 199.0, 6.0, 1.25, z.soft, 0.9)
+        let step = label()
+        let at = if on { tele[439].to_i32() } else { -1 }
+        if at >= 0 { step.number(at + 1) } else { step.add("-") }
+        step.draw(mut fb, c, 588.0 - step.width(28.0), 182.0, 28.0, 5.2, z.light, if at >= 0 { 1.0 } else { 0.3 })
+        text_end(mut fb, c, "step", 588.0, 199.0, 6.0, 1.25, z.soft, 0.9)
+        // written down as it is played
+        if p.pads.rec == 1 {
+            fill_circle(mut fb, c, 358.0, 171.0, 5.0, z.hot, if tele[2] < 0.5 { 1.0 } else { 0.35 })
+            text(mut fb, c, "rec", 367.0, 174.6, 6.6, 1.4, z.hot, 1.0)
+        }
+    }
+
+    // eleven towers of light, one for each drum
+    for lane in 0..11 {
+        let x = 264.0 + lane.to_f32() * 29.7
+        let tone = lane_tone(u, lane.to_i32())
+        let lit = p.pads.bars[lane]
+        for k in 0..7 {
+            let y = 260.0 - k.to_f32() * 7.4
+            let is_lit = lit * 7.0 > k.to_f32() + 0.3
+            fill_box(mut fb, c, x, y, 25.0, 5.0, 1.8, if is_lit { tone } else { z.light }, if is_lit { 1.0 } else { 0.07 })
+        }
+        let mine = lane.to_i32() == p.pads.lane
+        fill_box(mut fb, c, x + 8.5, 271.0, 8.0, 3.0, 1.5, if mine { tone } else { z.light }, if mine { 1.0 } else { 0.16 })
+    }
+}
+
+// ---- a frame
+
+/// Adds a rectangle, or makes the last one bigger once there are too many.
+fn grow_rects(mut rects: [i32], n: i32, r: Canvas) -> i32 {
+    if n < 80 { return add_rect(mut rects, n, r) }
+    let x0 = std.num.min(rects[316], r.x0)
+    let y0 = std.num.min(rects[317], r.y0)
+    let x1 = std.num.max(rects[316] + rects[318], r.x1)
+    let y1 = std.num.max(rects[317] + rects[319], r.y1)
+    rects[316] = x0
+    rects[317] = y0
+    rects[318] = x1 - x0
+    rects[319] = y1 - y0
+    n
+}
+
+fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, step: f32, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    p.move_bunny(tele, step)
+    p.write_down(tele)
+    let quick = unit(step * 28.0)
+    for i in 0..PIECES {
+        let d = piece(i)
+        let over = p.pads.hot == i.to_i32() && (p.pads.held < 0 || p.pads.held == i.to_i32())
+        let down = p.pads.held == i.to_i32()
+        // the big keys do not sink for their whole drag
+        if d.bit is .Pad {
+            let lane = PADS[d.index.to_u64()]
+            let note = if lane >= 0 { LANE_NOTES[lane.to_u64()] + 1 } else { 1 }
+            let letters = PAD_LETTERS
+            if p.keys[letters.byte(d.index.to_u64()).to_u64()] == note { down = true }
+        }
+        p.pads.press[i] += ((if down { 1.0 } else { 0.0 }) - p.pads.press[i]) * unit(step * (if down { 60.0 } else { 22.0 }))
+        p.pads.hover[i] += ((if over { 1.0 } else { 0.0 }) - p.pads.hover[i]) * quick
+        if d.bit is .Dial {
+            let v = p.deep[p.dial_id(d.index)]
+            p.pads.shown[i] += (v - p.pads.shown[i]) * unit(step * (if down { 45.0 } else { 18.0 }))
+            if (v - p.pads.shown[i]).abs() < 0.0015 { p.pads.shown[i] = v }
+        }
+        if d.bit is .Kit || d.bit is .Beat || d.bit is .Poke { continue }
+        // nothing under an open sheet
+        if !fresh && p.open > 0 && d.y < SHEET_Y + SHEET_H + 4.0 { continue }
+        let sign = p.drum_sign(i, d, tele)
+        if sign == p.pads.seen[i] && !fresh { continue }
+        p.pads.seen[i] = sign
+        let r = c.clip(d.x - 1.0, d.y - 1.0, d.w + 2.0, d.h + 2.4)
+        if !fresh {
+            restore(mut fb, back, r)
+            count = grow_rects(mut rects, count, r)
+        }
+        p.draw_piece(mut fb, r, i, d, tele)
+    }
+    p.watch()
+    p.watch_motion(tele)
+    p.follow_tune(tele)
+    p.remember()
+    if p.open > 0 {
+        if !fresh && p.stale == 0 { return count }
+        let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+        restore(mut fb, back, r)
+        p.draw_settings(mut fb, c)
+        if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+        p.stale = 0
+        return grow_rects(mut rects, count, r)
+    }
+    let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
+    restore(mut fb, back, r)
+    p.draw_drum_screen(mut fb, r, tele)
+    if p.skin == DX { draw_crystals(mut fb, c.clip(SCREEN_X + 6.0, SCREEN_Y + 6.0, SCREEN_W - 12.0, SCREEN_H - 12.0)) }
+    grow_rects(mut rects, count, r)
+}
+
+/// 1 while there is something to undo, and something to do again.
+fn Panel.past_left(p: Panel) -> u32 { if p.past.at > 0 || p.past.dirty == 1 { 1u32 } else { 0u32 } }
+
+fn Panel.past_right(p: Panel) -> u32 { if p.past.at < p.past.count && p.past.dirty == 0 { 1u32 } else { 0u32 } }

@@ -8,18 +8,18 @@ fn same(a: Label, b: Label) -> bool {
 }
 
 test "no two things a host can automate have the same name" {
-    let names: [Label; 714] = [label(); 714]
+    let names: [Label; 2282] = [label(); 2282]
     for i in 0..74 { names[i].add(HOST_NAMES[i]) }
-    for i in 0..640 { deep_name(i, mut names[74 + i]) }
-    for i in 0..714 {
+    for i in 0..2208 { deep_name(i, mut names[74 + i]) }
+    for i in 0..2282 {
         assert i >= 74 || names[i].n > 0
         for j in 0..i { assert names[i].n == 0 || !same(names[i], names[j]) }
     }
 }
 
 test "every value has a folder" {
-    for i in 0u64..714u64 {
+    for i in 0u64..2282u64 {
         let g = host_group(i)
-        assert g >= 0 && g < 8
+        assert g >= 0 && g < 9
     }
 }

@@ -10,6 +10,7 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
     let c = full.clip(w.x - 2.0, w.y - 2.0, w.w + 4.0, w.h + 5.0)
     let cx = w.x + w.w * 0.5
     let cy = w.y + w.h * 0.5
+    if i == W_MODE { return draw_mode_switch(mut fb, c, w, 0.0, k) }
     if i >= W_SHEET && i < W_GRID { return draw_sheet_button(mut fb, c, w, k) }
     if i >= W_SKIN && i < W_GRID { return draw_swatch(mut fb, c, w, k) }
     match c.skin {

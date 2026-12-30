@@ -1,0 +1,191 @@
+/// Where everything is on the drum machine, and what it is made of on each skin.
+namespace drip
+
+/// What a piece of the drum machine does.
+@derive(Copy)
+enum Bit { Pad, Name, Mute, Solo, Cell, Count, Dial, Part, Chain, Slot, Tool, Tab, Step, Play, Rec, Tempo, Swing, Kit, Beat, Poke, Mode, Skin, Sheet, Title, None }
+
+@derive(Copy)
+struct Piece { bit: Bit, x: f32, y: f32, w: f32, h: f32, index: i32 }
+
+const PIECES: u64 = 321
+const PI_PAD: u64 = 0
+const PI_NAME: u64 = 12
+const PI_MUTE: u64 = 23
+const PI_SOLO: u64 = 34
+const PI_CELL: u64 = 45
+const PI_COUNT: u64 = 221
+const PI_DIAL: u64 = 237
+const PI_PART: u64 = 252
+const PI_CHAIN: u64 = 260
+const PI_SLOT: u64 = 261
+const PI_TOOL: u64 = 277
+const PI_TAB: u64 = 285
+const PI_STEP: u64 = 289
+const PI_PLAY: u64 = 305
+const PI_REC: u64 = 306
+const PI_TEMPO: u64 = 307
+const PI_SWING: u64 = 308
+const PI_KIT: u64 = 309
+const PI_BEAT: u64 = 311
+const PI_POKE: u64 = 313
+const PI_MODE: u64 = 314
+const PI_SKIN: u64 = 315
+const PI_SHEET: u64 = 319
+const PI_TITLE: u64 = 320
+
+/// The drum each pad plays, from the bottom left. The last one sets the roll.
+const PADS: [i32; 12] = [0, 1, 4, 5, 2, 3, 6, 10, 9, 8, 7, -1]
+/// The computer keys lie the way the pads do.
+const PAD_LETTERS: str = "zxcvasdfqwer"
+/// What the knobs for the whole machine turn.
+const BUS_DIALS: [u64; 7] = [663, 664, 665, 666, 667, 661, 669]
+const BUS_NAMES: [str; 7] = ["drive", "squash", "echo", "repeats", "size", "human", "volume"]
+const TOOL_NAMES: [str; 8] = ["dice", "clear", "copy", "paste", "undo", "redo", "midi", "tap"]
+const SIDE_NAMES: [str; 4] = ["hit", "repeat", "chance", "nudge"]
+const CHANCES: [str; 4] = ["100%", "75%", "50%", "25%"]
+
+const GRID_X: f32 = 508.0
+const GRID_Y: f32 = 365.0
+const ROW: f32 = 23.2
+
+fn column_x(step: i32) -> f32 { GRID_X + step.to_f32() * 38.6 + (step / 4).to_f32() * 3.6 }
+
+fn put_piece(bit: Bit, x: f32, y: f32, w: f32, h: f32, index: u64) -> Piece { Piece { bit, x, y, w, h, index: index.to_i32() } }
+
+fn piece(i: u64) -> Piece {
+    if i < PI_NAME { return put_piece(.Pad, 64.0 + (i % 4).to_f32() * 81.5, 534.0 - (i / 4).to_f32() * 90.0, 75.5, 84.0, i) }
+    if i < PI_CELL {
+        let k = i - PI_NAME
+        let y = GRID_Y + (k % 11).to_f32() * ROW
+        return match (k / 11).to_i32() {
+            0 => put_piece(.Name, 399.0, y, 68.0, 20.4, k)
+            1 => put_piece(.Mute, 469.0, y, 16.0, 20.4, k - 11)
+            _ => put_piece(.Solo, 487.5, y, 16.0, 20.4, k - 22)
+        }
+    }
+    if i < PI_COUNT {
+        let k = i - PI_CELL
+        return put_piece(.Cell, column_x((k % 16).to_i32()), GRID_Y + (k / 16).to_f32() * ROW, 36.0, 20.4, k)
+    }
+    if i < PI_DIAL { return put_piece(.Count, column_x((i - PI_COUNT).to_i32()), 351.0, 36.0, 11.5, i - PI_COUNT) }
+    if i < PI_PART {
+        let k = i - PI_DIAL
+        if k < 8 { return put_piece(.Dial, 747.0 + k.to_f32() * 47.6, 117.0, 46.6, 56.0, k) }
+        return put_piece(.Dial, 747.0 + (k - 7).to_f32() * 47.6, 214.0, 46.6, 56.0, k)
+    }
+    if i < PI_CHAIN { return put_piece(.Part, 321.0 + (i - PI_PART).to_f32() * 36.4, 301.0, 33.0, 36.0, i - PI_PART) }
+    if i == PI_CHAIN { return put_piece(.Chain, 618.0, 301.0, 50.0, 36.0, 0) }
+    if i < PI_TOOL { return put_piece(.Slot, 674.0 + (i - PI_SLOT).to_f32() * 18.9, 301.0, 16.9, 36.0, i - PI_SLOT) }
+    if i < PI_TAB {
+        let k = i - PI_TOOL
+        return put_piece(.Tool, 984.0 + (k % 4).to_f32() * 38.6, 301.0 + (k / 4).to_f32() * 18.8, 36.2, 17.2, k)
+    }
+    if i < PI_STEP { return put_piece(.Tab, 64.0, 631.0 + (i - PI_TAB).to_f32() * 16.4, 66.0, 14.6, i - PI_TAB) }
+    if i < PI_PLAY { return put_piece(.Step, 136.0 + (i - PI_STEP).to_f32() * 62.6, 631.0, 59.0, 63.8, i - PI_STEP) }
+    if i == PI_PLAY { return put_piece(.Play, 64.0, 301.0, 48.0, 36.0, 0) }
+    if i == PI_REC { return put_piece(.Rec, 116.0, 301.0, 48.0, 36.0, 0) }
+    if i == PI_TEMPO { return put_piece(.Tempo, 170.0, 301.0, 76.0, 36.0, 0) }
+    if i == PI_SWING { return put_piece(.Swing, 250.0, 301.0, 64.0, 36.0, 0) }
+    if i < PI_BEAT { return put_piece(.Kit, if i == PI_KIT { 262.0 } else { 566.0 }, 70.0, 24.0, 28.0, i - PI_KIT) }
+    if i < PI_POKE { return put_piece(.Beat, if i == PI_BEAT { 262.0 } else { 566.0 }, 100.0, 24.0, 28.0, i - PI_BEAT) }
+    if i == PI_POKE { return put_piece(.Poke, 84.0, 72.0, 160.0, 206.0, 0) }
+    if i == PI_MODE { return put_piece(.Mode, 968.0, 764.0, 168.0, 34.0, 0) }
+    if i < PI_SHEET {
+        let w = widget(W_SKIN + i - PI_SKIN, 0)
+        return put_piece(.Skin, w.x, w.y, w.w, w.h, i - PI_SKIN)
+    }
+    if i == PI_SHEET {
+        let w = widget(W_SHEET + 1, 0)
+        return put_piece(.Sheet, w.x, w.y, w.w, w.h, 2)
+    }
+    if i == PI_TITLE { return put_piece(.Title, 650.0, 115.0, 94.0, 74.0, 0) }
+    put_piece(.None, 0.0, 0.0, 0.0, 0.0, 0)
+}
+
+fn piece_at(x: f32, y: f32) -> i32 {
+    for i in 0..PI_TITLE {
+        let d = piece(i)
+        // the lanes and the cells leave no gaps between them
+        let more = match d.bit {
+            .Cell => 1.6
+            .Slot | .Mute | .Solo | .Name => 1.0
+            _ => 0.0
+        }
+        if x >= d.x - more && y >= d.y - more && x < d.x + d.w + more && y < d.y + d.h + more { return i.to_i32() }
+    }
+    -1
+}
+
+/// What the drum machine is made of.
+@derive(Copy)
+struct Suit {
+    body: [Rgb; 2],
+    /// The trays that the keys lie in, and the panel around the knobs.
+    bed: Rgb,
+    board: Rgb,
+    ink: Rgb,
+    soft: Rgb,
+    board_ink: Rgb,
+    /// A step without a hit, in every other beat.
+    cells: [Rgb; 2],
+    pad: Rgb,
+    pad_ink: Rgb,
+    key: Rgb,
+    key_ink: Rgb,
+    /// The drums run through these, from the kick to the shaker.
+    tones: [Rgb; 4],
+}
+
+const SUITS: [Suit; 4] = [
+    Suit {
+        body: [Rgb { r: 243.0, g: 244.0, b: 242.0 }, Rgb { r: 231.0, g: 233.0, b: 231.0 }],
+        bed: Rgb { r: 205.0, g: 209.0, b: 209.0 }, board: Rgb { r: 226.0, g: 229.0, b: 228.0 },
+        ink: Rgb { r: 42.0, g: 45.0, b: 48.0 }, soft: Rgb { r: 118.0, g: 124.0, b: 128.0 }, board_ink: Rgb { r: 42.0, g: 45.0, b: 48.0 },
+        cells: [Rgb { r: 243.0, g: 244.0, b: 242.0 }, Rgb { r: 225.0, g: 229.0, b: 229.0 }],
+        pad: Rgb { r: 60.0, g: 64.0, b: 69.0 }, pad_ink: Rgb { r: 246.0, g: 246.0, b: 243.0 },
+        key: Rgb { r: 246.0, g: 246.0, b: 243.0 }, key_ink: Rgb { r: 42.0, g: 45.0, b: 48.0 },
+        tones: [Rgb { r: 255.0, g: 78.0, b: 28.0 }, Rgb { r: 255.0, g: 184.0, b: 24.0 }, Rgb { r: 38.0, g: 184.0, b: 142.0 }, Rgb { r: 40.0, g: 124.0, b: 232.0 }],
+    },
+    Suit {
+        body: [Rgb { r: 62.0, g: 54.0, b: 50.0 }, Rgb { r: 40.0, g: 35.0, b: 33.0 }],
+        bed: Rgb { r: 22.0, g: 19.0, b: 18.0 }, board: Rgb { r: 30.0, g: 26.0, b: 25.0 },
+        ink: Rgb { r: 238.0, g: 233.0, b: 220.0 }, soft: Rgb { r: 164.0, g: 155.0, b: 145.0 }, board_ink: Rgb { r: 238.0, g: 233.0, b: 220.0 },
+        cells: [Rgb { r: 78.0, g: 70.0, b: 65.0 }, Rgb { r: 58.0, g: 51.0, b: 48.0 }],
+        pad: Rgb { r: 50.0, g: 44.0, b: 42.0 }, pad_ink: Rgb { r: 238.0, g: 233.0, b: 220.0 },
+        key: Rgb { r: 92.0, g: 83.0, b: 77.0 }, key_ink: Rgb { r: 244.0, g: 239.0, b: 228.0 },
+        tones: [Rgb { r: 28.0, g: 200.0, b: 182.0 }, Rgb { r: 134.0, g: 164.0, b: 226.0 }, Rgb { r: 226.0, g: 142.0, b: 152.0 }, Rgb { r: 255.0, g: 92.0, b: 62.0 }],
+    },
+    Suit {
+        body: [Rgb { r: 66.0, g: 68.0, b: 73.0 }, Rgb { r: 47.0, g: 49.0, b: 54.0 }],
+        bed: Rgb { r: 26.0, g: 27.0, b: 30.0 }, board: Rgb { r: 35.0, g: 36.0, b: 40.0 },
+        ink: Rgb { r: 236.0, g: 233.0, b: 224.0 }, soft: Rgb { r: 160.0, g: 163.0, b: 167.0 }, board_ink: Rgb { r: 236.0, g: 233.0, b: 224.0 },
+        cells: [Rgb { r: 96.0, g: 99.0, b: 105.0 }, Rgb { r: 74.0, g: 77.0, b: 83.0 }],
+        pad: Rgb { r: 228.0, g: 225.0, b: 215.0 }, pad_ink: Rgb { r: 30.0, g: 31.0, b: 34.0 },
+        key: Rgb { r: 234.0, g: 231.0, b: 221.0 }, key_ink: Rgb { r: 30.0, g: 31.0, b: 34.0 },
+        tones: [Rgb { r: 226.0, g: 60.0, b: 48.0 }, Rgb { r: 246.0, g: 146.0, b: 48.0 }, Rgb { r: 246.0, g: 200.0, b: 72.0 }, Rgb { r: 74.0, g: 146.0, b: 214.0 }],
+    },
+    Suit {
+        body: [Rgb { r: 250.0, g: 88.0, b: 62.0 }, Rgb { r: 216.0, g: 40.0, b: 28.0 }],
+        bed: Rgb { r: 132.0, g: 16.0, b: 26.0 }, board: Rgb { r: 176.0, g: 26.0, b: 28.0 },
+        ink: Rgb { r: 255.0, g: 246.0, b: 234.0 }, soft: Rgb { r: 255.0, g: 202.0, b: 192.0 }, board_ink: Rgb { r: 255.0, g: 246.0, b: 234.0 },
+        cells: [Rgb { r: 196.0, g: 46.0, b: 46.0 }, Rgb { r: 168.0, g: 30.0, b: 36.0 }],
+        pad: Rgb { r: 250.0, g: 243.0, b: 230.0 }, pad_ink: Rgb { r: 104.0, g: 12.0, b: 24.0 },
+        key: Rgb { r: 250.0, g: 243.0, b: 230.0 }, key_ink: Rgb { r: 104.0, g: 12.0, b: 24.0 },
+        tones: [Rgb { r: 255.0, g: 206.0, b: 92.0 }, Rgb { r: 255.0, g: 158.0, b: 118.0 }, Rgb { r: 255.0, g: 190.0, b: 200.0 }, Rgb { r: 150.0, g: 212.0, b: 236.0 }],
+    },
+]
+
+fn suit(look: i32) -> Suit { SUITS[std.num.clamp(look, 0, 3).to_u64()] }
+
+/// The colour of a drum. The roll, which is none, gets the last one.
+fn lane_tone(z: Suit, lane: i32) -> Rgb {
+    let t = (if lane < 0 { 10 } else { lane }).to_f32() * 0.3
+    let i = std.f32.min(std.f32.floor(t), 2.0)
+    mix(z.tones[i.to_u64()], z.tones[i.to_u64() + 1], t - i)
+}
+
+/// What is on, and the ink on it. On the red case that has to be yellow.
+fn accent(look: i32) -> Rgb { if look == DRIP { rgb(255.0, 206.0, 92.0) } else { skin(look).panel.hot } }
+
+fn on_accent(look: i32) -> Rgb { if look == DRIP { rgb(104.0, 12.0, 24.0) } else { rgb(255.0, 255.0, 255.0) } }

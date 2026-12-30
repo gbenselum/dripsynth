@@ -1,0 +1,579 @@
+/// The drum machine: eight patterns of up to sixteen steps for eleven drums, a chain that strings
+/// them together, and the player that hits the drums in time. It has a kit of its own, so the sound
+/// you were playing is still there when you go back to the synthesizer.
+namespace drip
+
+pub const D_DRUM: u64 = 640
+/// 1 while drip is a drum machine.
+pub const B_MODE: u64 = 640
+pub const B_KIT: u64 = 641
+/// The pattern you see, which also plays unless the chain is on.
+pub const B_PART: u64 = 642
+pub const B_CHAIN: u64 = 643
+/// How many places of the chain are in use, and the pattern in each.
+pub const B_CHAIN_LEN: u64 = 644
+pub const B_SLOT: u64 = 645
+pub const B_HUMAN: u64 = 661
+pub const B_ROLL: u64 = 662
+pub const B_DRIVE: u64 = 663
+pub const B_SQUASH: u64 = 664
+pub const B_TIME: u64 = 665
+pub const B_FEED: u64 = 666
+pub const B_SIZE: u64 = 667
+/// Whether the synthesizer's own pattern plays along.
+pub const B_ALONG: u64 = 668
+pub const B_LOUD: u64 = 669
+/// The groove that was loaded last.
+pub const B_GROOVE: u64 = 670
+/// How many steps each pattern has.
+pub const B_LEN: u64 = 672
+/// Ten values for each drum.
+pub const B_DRUMS: u64 = 680
+/// A number for each step of each drum of each pattern. See `Cell`.
+pub const B_CELL: u64 = 800
+
+pub const PARTS: i32 = 8
+pub const LANE_COUNT: i32 = 11
+pub const CHAIN: i32 = 16
+const LANE_SIZE: u64 = 10
+const PART_SIZE: u64 = 176
+const L_LEVEL: u64 = 0
+const L_PAN: u64 = 1
+const L_TUNE: u64 = 2
+const L_DECAY: u64 = 3
+const L_TONE: u64 = 4
+const L_GRIT: u64 = 5
+const L_ECHO: u64 = 6
+const L_SPACE: u64 = 7
+const L_MUTE: u64 = 8
+const L_SOLO: u64 = 9
+const CELL_CHOICES: i32 = 1024
+
+const LANE_NAMES: [str; 11] = ["kick", "snare", "rim", "clap", "closed hat", "open hat", "tom", "crash", "ride", "bell", "shaker"]
+const LANE_KNOBS: [str; 10] = ["level", "pan", "tune", "decay", "tone", "grit", "echo", "space", "mute", "solo"]
+/// The note that plays each drum.
+const LANE_NOTES: [i32; 11] = [36, 38, 37, 39, 42, 46, 45, 49, 51, 56, 70]
+const PART_NAMES: [str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"]
+const ROLL_NAMES: [str; 6] = ["off", "1/8", "1/16", "1/24", "1/32", "1/64"]
+/// How many steps lie between two hits of a roll.
+const ROLL_STEPS: [f64; 6] = [0.0, 2.0, 1.0, 0.6666667, 0.5, 0.25]
+/// A little room on the snare and the clap, and none on the kick.
+const LANE_SPACE: [f32; 11] = [0.0, 0.16, 0.14, 0.24, 0.0, 0.06, 0.18, 0.2, 0.1, 0.16, 0.08]
+
+pub fn lane_id(lane: u64, what: u64) -> u64 { B_DRUMS + lane * LANE_SIZE + what }
+
+pub fn cell_id(part: u64, lane: u64, step: u64) -> u64 { B_CELL + part * PART_SIZE + lane * 16 + step }
+
+/// One step of one drum, packed into a number so that it is one value to a host.
+@derive(Copy)
+pub struct Cell {
+    /// 0 is silent, and 7 is as hard as it goes.
+    level: i32,
+    /// How often it hits, beyond the first time: 0 to 3.
+    again: i32,
+    /// How many quarters less likely it is: 0 to 3.
+    luck: i32,
+    /// How many eighths of a step it comes late, -3 to 4.
+    nudge: i32,
+}
+
+pub fn no_cell() -> Cell { Cell { level: 0, again: 0, luck: 0, nudge: 0 } }
+
+pub fn cell_of(v: f32) -> Cell {
+    let n = choice(v, CELL_CHOICES)
+    let late = n / 128
+    Cell { level: n % 8, again: n / 8 % 4, luck: n / 32 % 4, nudge: if late > 4 { late - 8 } else { late } }
+}
+
+pub fn Cell.value(k: Cell) -> f32 {
+    if k.level == 0 { return 0.0 }
+    choice_value(k.level + k.again * 8 + k.luck * 32 + (k.nudge & 7) * 128, CELL_CHOICES)
+}
+
+/// How hard a level hits.
+fn hit_strength(level: i32) -> f32 { 0.1 + level.to_f32() / 7.0 * 0.9 }
+
+// ---- what each value is
+
+pub fn beats_rest(id: u64) -> f32 {
+    if id >= B_CELL {
+        let at = id - B_CELL
+        let part = at / PART_SIZE
+        // there is something to play from the start
+        return if part < 2 { groove_cell(0, part, at % PART_SIZE / 16, at % 16).value() } else { 0.0 }
+    }
+    if id >= B_DRUMS {
+        let at = id - B_DRUMS
+        if at >= 110 { return 0.0 }
+        return match (at % LANE_SIZE).to_i32() {
+            0 => 0.75
+            1 | 2 | 3 | 4 => 0.5
+            7 => LANE_SPACE[at / LANE_SIZE]
+            _ => 0.0
+        }
+    }
+    if id >= B_LEN { return 1.0 }
+    if id >= B_SLOT && id < B_SLOT + 16 { return if (id - B_SLOT) % 4 == 3 { choice_value(1, PARTS) } else { 0.0 } }
+    match id.to_i32() {
+        641 => choice_value(GROOVES[0].kit - 1, KIT_COUNT)
+        644 => choice_value(3, CHAIN)
+        663 | 664 => 0.15
+        665 => choice_value(2, 6)
+        666 => 0.4
+        667 => 0.35
+        669 => 0.75
+        _ => 0.0
+    }
+}
+
+pub fn beats_choices(id: u64) -> i32 {
+    if id >= B_CELL { return CELL_CHOICES }
+    if id >= B_DRUMS {
+        let at = id - B_DRUMS
+        return if at < 110 && at % LANE_SIZE >= L_MUTE { 2 } else { 0 }
+    }
+    if id >= B_LEN { return 16 }
+    if id >= B_SLOT && id < B_SLOT + 16 { return PARTS }
+    match id.to_i32() {
+        640 | 643 | 668 => 2
+        641 => KIT_COUNT
+        642 => PARTS
+        644 => CHAIN
+        662 => 6
+        665 => 6
+        670 => GROOVE_COUNT
+        _ => 0
+    }
+}
+
+pub fn beats_text(id: u64, v: f32, mut l: Label) {
+    let n = beats_choices(id)
+    if id >= B_CELL { return l.number(cell_of(v).level) }
+    if id >= B_DRUMS {
+        let at = (id - B_DRUMS) % LANE_SIZE
+        if at >= L_MUTE { return l.add(if v >= 0.5 { "on" } else { "off" }) }
+        if at == L_PAN {
+            let to = std.f32.floor((v - 0.5) * 200.0 + 0.5).to_i32()
+            if to == 0 { return l.add("middle") }
+            l.add(if to < 0 { "left " } else { "right " })
+            return l.number(to.abs())
+        }
+        if at == L_TUNE || at == L_DECAY || at == L_TONE {
+            let to = std.f32.floor((v - 0.5) * (if at == L_TUNE { 24.0 } else { 200.0 }) + 0.5).to_i32()
+            if to > 0 { l.add("+") }
+            return l.number(to)
+        }
+        return percent(v, mut l)
+    }
+    if id >= B_LEN { return l.number(choice(v, 16) + 1) }
+    if id >= B_SLOT && id < B_SLOT + 16 { return l.add(PART_NAMES[choice(v, PARTS).to_u64()]) }
+    match id.to_i32() {
+        640 | 643 | 668 => l.add(if v >= 0.5 { "on" } else { "off" })
+        641 => l.add(KIT_NAMES[(choice(v, n) + 1).to_u64()])
+        642 => l.add(PART_NAMES[choice(v, n).to_u64()])
+        644 => l.number(choice(v, n) + 1)
+        662 => l.add(ROLL_NAMES[choice(v, n).to_u64()])
+        665 => l.add(TIME_NAMES[choice(v, n).to_u64()])
+        670 => l.add(GROOVES[choice(v, n).to_u64()].name)
+        _ => percent(v, mut l)
+    }
+}
+
+pub fn beats_name(id: u64, mut l: Label) {
+    if id >= B_CELL { return }
+    if id >= B_DRUMS {
+        let at = id - B_DRUMS
+        if at >= 110 { return }
+        l.add(LANE_NAMES[at / LANE_SIZE])
+        l.add(" ")
+        return l.add(LANE_KNOBS[at % LANE_SIZE])
+    }
+    l.add(match id.to_i32() {
+        640 => "drum machine"
+        641 => "machine kit"
+        642 => "drum pattern"
+        643 => "drum chain"
+        661 => "drum human"
+        662 => "drum roll"
+        663 => "drum drive"
+        664 => "drum squash"
+        665 => "drum echo time"
+        666 => "drum echo feedback"
+        667 => "drum space size"
+        668 => "synth with drums"
+        669 => "drum volume"
+        _ => ""
+    })
+}
+
+// ---- grooves
+
+/// A beat to start from: two bars, the second one a variation. Each drum has a letter and sixteen
+/// signs. A digit is how hard it hits, a small letter from a to g hits twice, a capital three times,
+/// and p to v come only half of the time.
+struct Groove { name: str, kit: i32, bpm: i32, swing: f32, bars: [str; 2] }
+
+pub const GROOVE_COUNT: i32 = 18
+const GROOVES: [Groove; 18] = [
+    Groove { name: "first hop", kit: 1, bpm: 104, swing: 0.16, bars: [
+        "k7.....5.7....... s....7..2....7..2 h5.3.5.3.5.3.5.b. o..........4.....",
+        "k7.....5.7...5... s....7..2....7.46 h5.3.5.3.5.3.5... o..............6. t.............45.",
+    ] },
+    Groove { name: "four floor", kit: 2, bpm: 124, swing: 0.06, bars: [
+        "k7...7...7...7... p....7.......7... h5.....3.5.....3. o..6...6...6...6. x3233323332333233",
+        "k7...7...7...7.5. p....7.......7..5 h5.....3.5....... o..6...6...6...7. x3233323332333233 r.......5..5.....",
+    ] },
+    Groove { name: "dusty boom", kit: 10, bpm: 88, swing: 0.5, bars: [
+        "k7......5..7..... s....7..2.2..7... h6.4.6.4.6.4.6.4.",
+        "k7......5.67...4. s....7..2....7..3 h6.4.6.4.6.4.6... o..............5.",
+    ] },
+    Groove { name: "trap door", kit: 1, bpm: 140, swing: 0.0, bars: [
+        "k7......6..6..... p........7....... h5.4.5.4b5.4.5.C5 b..............3.",
+        "k7......6..6..7.. p........7.....4. h5.B.5.4.d.d.5.D4 o....5...........",
+    ] },
+    Groove { name: "robot walk", kit: 11, bpm: 116, swing: 0.0, bars: [
+        "k7.....7...7..... s....7.......7... h5555555555555555 b..4..4..4..4..4.",
+        "k7.....7...7...7. s....7.......7.a5 h55555555555555.. b..4..4..4..4.... o..............6.",
+    ] },
+    Groove { name: "warm coast", kit: 1, bpm: 122, swing: 0.1, bars: [
+        "k6..46..46..46..4 r5..5..5...5..5.. h3233323332333233 x4242424242424242",
+        "k6..46..46..46..4 r5..5..5...5..5.5 h3233323332333233 x4242424242424242 t...........4..3.",
+    ] },
+    Groove { name: "broken glass", kit: 8, bpm: 168, swing: 0.08, bars: [
+        "k7.7.......77.... s....7..3.3..7..3 h6.4.6.4.6.4.6.4. d5...5...5...5...",
+        "k7.7.......7..... s....7..3.3....7. h6.4.6.4.6.4.6.4. d5...5...5...5... c..........6.....",
+    ] },
+    Groove { name: "hip sway", kit: 7, bpm: 96, swing: 0.0, bars: [
+        "k7...7...7...7... s...6..6....6..6. h4.4.4.4.4.4.4.4. x.3.3.3.3.3.3.3.3",
+        "k7...7...7...7... s...6..6....6.66. h4.4.4.4.4.4.4.4. x.3.3.3.3.3.3.3.3 t.............5.4",
+    ] },
+    Groove { name: "warehouse", kit: 3, bpm: 134, swing: 0.0, bars: [
+        "k7...7...7...7... h.3.3.3.3.3.3.3.3 o..6...6...6...6. r...4..4...4..4.. p............5...",
+        "k7...7...7...7.7. h.3.3.3.3.3.3.3.3 o..6...6...6...6. r...4..4...4..444 p....5.......5... t..........3.4.5.",
+    ] },
+    Groove { name: "slow giant", kit: 4, bpm: 72, swing: 0.0, bars: [
+        "k7.........5..... s........7....... h5...4...5...4... d..3...3...3...3.",
+        "k7.........5.5... s........7.....34 h5...4...5....... t............6.5. c7...............",
+    ] },
+    Groove { name: "pocket funk", kit: 9, bpm: 102, swing: 0.22, bars: [
+        "k7.6....5..7..... s....7..2.2.27..2 h6464646464646464",
+        "k7.6....5..7..5.. s....7..2.2.27.32 h646464646464.... o............6...",
+    ] },
+    Groove { name: "mirror ball", kit: 9, bpm: 116, swing: 0.0, bars: [
+        "k7...7...7...7... s....7.......7... h5.....5.5.....5. o..6...6...6...6. b4..4..4.4..4..4.",
+        "k7...7...7...7... s....7.......7.55 h5.....5.5....... o..6...6...6..... t............7.65 b4..4..4.4..4....",
+    ] },
+    Groove { name: "neon drive", kit: 8, bpm: 108, swing: 0.0, bars: [
+        "k7...7...7...7... s....7.......7... h5454545454545454 p....5.......5...",
+        "k7...7...7...7... s....7.......7... h545454545454.... p....5.......5... t..........67.665 c7...............",
+    ] },
+    Groove { name: "chip shop", kit: 6, bpm: 150, swing: 0.0, bars: [
+        "k7..7..7...7..... s....7.......7... h5.5.5.5.5.5.5.5.",
+        "k7..7..7...7..... s....7.......7bcd h5.5.5.5.5.5.....",
+    ] },
+    Groove { name: "island time", kit: 5, bpm: 76, swing: 0.3, bars: [
+        "k........7....... r........7....... h6.446.446.446.44 o..............4. b...q.....r......",
+        "k7.......7....... r........7..4.... h6.446.446.446... s.............456",
+    ] },
+    Groove { name: "small hours", kit: 7, bpm: 128, swing: 0.4, bars: [
+        "k7.........5..... s....7.......7..2 h5..45..45..45..4 r.......4.....q.. x..3...3...3...3.",
+        "k7......4..5..... s....7..2....7... h5..45..45..45... o..............5. r.......4..4..... x..3...3...3...3.",
+    ] },
+    Groove { name: "kitchen party", kit: 12, bpm: 112, swing: 0.2, bars: [
+        "k7..5..7...7..... p....7.......7... b..4.4...4.4...4. x4343434343434343 h5.b.5.b.5.b.5.b.",
+        "k7..5..7...7..7.. p....7.......7.55 b..4.4...4.4..... x4343434343434343 t.........5.43.5.",
+    ] },
+    // nothing but silence, to build your own on
+    Groove { name: "blank page", kit: 0, bpm: 0, swing: 0.0, bars: ["", ""] },
+]
+
+const LANE_SIGNS: str = "ksrphotcdbx"
+
+/// What a groove has at one step of one drum.
+fn groove_cell(groove: u64, bar: u64, lane: u64, step: u64) -> Cell {
+    let k = no_cell()
+    let s: view str = GROOVES[groove].bars[bar]
+    let signs = LANE_SIGNS
+    let at = 0u64
+    while at + 16 < s.len() {
+        if s.byte(at) == signs.byte(lane) {
+            let c = s.byte(at + 1 + step).to_i32()
+            if c >= 49 && c <= 55 { k.level = c - 48 }
+            if c >= 97 && c <= 103 {
+                k.level = c - 96
+                k.again = 1
+            }
+            if c >= 65 && c <= 71 {
+                k.level = c - 64
+                k.again = 2
+            }
+            if c >= 112 && c <= 118 {
+                k.level = c - 111
+                k.luck = 2
+            }
+            return k
+        }
+        at += 18
+    }
+    k
+}
+
+// ---- the player
+
+/// A hit that is on its way.
+@repr(C)
+@derive(Copy)
+struct Due { at: f64, every: f64, left: i32, level: f32 }
+
+/// Where a step of the clock falls: the pattern, the step in it, and the place in the chain.
+@derive(Copy)
+struct Spot { part: i32, step: i32, slot: i32 }
+
+@repr(C)
+pub struct Beats {
+    hits: [Hit; 24],
+    /// Two for each drum, as a late step can still wait when the next one comes early.
+    due: [Due; 22],
+    /// The next step to look at. That is a little ahead of the clock, for hits that come early.
+    next: i64,
+    /// The pattern that plays, and the step of the clock it began at.
+    part: i32,
+    began: i64,
+    /// Where the last two steps fell, by whether they are odd: pattern, step and place in the chain.
+    spots: [i32; 6],
+    at: i32,
+    /// How bright each drum's light is.
+    flash: [f32; 11],
+    /// The drums that are held down, for a roll: how hard, and since when.
+    held: [f32; 11],
+    held_at: [f64; 11],
+    free: f64,
+    rolled: i64,
+    seed: u32,
+    quiet: f32,
+    /// The last five hits by hand, each with where it falls in the patterns, and how many there were.
+    taps: [i32; 5],
+    tapped: i32,
+    /// The step each drum leaves out, as a hand has just played it.
+    skip: [i64; 11],
+    bus: Bus,
+}
+
+/// How far ahead of the clock a step is looked at, in steps.
+const AHEAD: f64 = 0.45
+
+pub fn drumming(deep: [f32; 2208]) -> bool { deep[B_MODE] >= 0.5 }
+
+fn part_len(deep: [f32; 2208], part: i32) -> i32 { choice(deep[B_LEN + part.to_u64()], 16) + 1 }
+
+/// Where a step falls when the chain plays. It only depends on the step, so that a song in a host
+/// sounds the same wherever you start it.
+fn chain_spot(deep: [f32; 2208], step: i64) -> Spot {
+    let n = choice(deep[B_CHAIN_LEN], CHAIN) + 1
+    let total = 0i32
+    for i in 0..n { total += part_len(deep, choice(deep[B_SLOT + i.to_u64()], PARTS)) }
+    let whole = total.to_i64()
+    let left = (((step % whole) + whole) % whole).to_i32()
+    for i in 0..n {
+        let part = choice(deep[B_SLOT + i.to_u64()], PARTS)
+        let len = part_len(deep, part)
+        if left < len { return Spot { part, step: left, slot: i } }
+        left -= len
+    }
+    Spot { part: 0, step: 0, slot: 0 }
+}
+
+fn Beats.random(mut b: Beats) -> f32 {
+    let x = b.seed | 1u32
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    b.seed = x
+    (x >> 8u32).to_f32() / 16777216.0
+}
+
+pub fn Beats.init(mut b: Beats) {
+    b.seed = 20260u32
+    b.at = -1
+    b.rolled = -1
+    b.quiet = 1000.0
+    for i in 0..11 { b.skip[i] = -1 }
+    for i in 0..2 { b.spots[i * 3] = -1 }
+}
+
+/// Forgets what was on its way. The clock is at `step` now.
+fn Beats.jump(mut b: Beats, step: i64) {
+    b.next = step
+    b.began = -1
+    for i in 0..22 { b.due[i].left = 0 }
+}
+
+/// Looks at a step, and puts its hits on their way.
+fn Beats.plan(mut b: Beats, deep: [f32; 2208], step: i64, swing: f32) {
+    let spot = Spot { part: 0, step: 0, slot: -1 }
+    if deep[B_CHAIN] >= 0.5 {
+        spot = chain_spot(deep, step)
+        b.began = -1
+    } else {
+        let want = choice(deep[B_PART], PARTS)
+        let len = part_len(deep, b.part).to_i64()
+        if b.began < 0 || b.began > step {
+            // after a jump, a pattern is where it would be had it played all along
+            b.part = want
+            let own = part_len(deep, want).to_i64()
+            b.began = step - ((step % own) + own) % own
+        } else if step - b.began >= len {
+            // another pattern waits for this one to end
+            b.part = want
+            b.began = step
+        }
+        spot.part = b.part
+        spot.step = (step - b.began).to_i32()
+    }
+    let odd = ((step % 2 + 2) % 2).to_u64()
+    b.spots[odd * 3] = spot.part
+    b.spots[odd * 3 + 1] = spot.step
+    b.spots[odd * 3 + 2] = spot.slot
+    let late = if odd == 1 { swing.to_f64() * 0.5 } else { 0.0 }
+    let human = deep[B_HUMAN]
+    for lane in 0..11 {
+        let k = cell_of(deep[cell_id(spot.part.to_u64(), lane, spot.step.to_u64())])
+        if k.level == 0 || b.skip[lane] == step { continue }
+        if k.luck > 0 && b.random() * 4.0 < k.luck.to_f32() { continue }
+        let loose = (b.random() - 0.5) * human * 0.3
+        let soft_by = 1.0 - b.random() * human * 0.4
+        let times = k.again + 1
+        b.due[lane * 2 + odd] = Due {
+            at: step.to_f64() + late + k.nudge.to_f64() * 0.125 + loose.to_f64(),
+            every: 1.0 / times.to_f64(),
+            left: times,
+            level: hit_strength(k.level) * soft_by,
+        }
+    }
+}
+
+/// Whether a drum is to be heard.
+fn lane_heard(deep: [f32; 2208], lane: u64) -> bool {
+    if deep[lane_id(lane, L_MUTE)] >= 0.5 { return false }
+    if deep[lane_id(lane, L_SOLO)] >= 0.5 { return true }
+    for i in 0..11 { if deep[lane_id(i, L_SOLO)] >= 0.5 { return false } }
+    true
+}
+
+/// Notes a hit by hand, for the panel to write down. It goes to the nearest step.
+fn Engine.tap_drum(mut e: Engine, lane: u64, vel: f32) {
+    if e.running == 0 || e.beats.at < 0 { return }
+    let step = std.f64.floor(e.beat + 0.5).to_i64()
+    let part = choice(e.deep[B_PART], PARTS)
+    let at = 0i32
+    if e.deep[B_CHAIN] >= 0.5 {
+        let spot = chain_spot(e.deep, step)
+        part = spot.part
+        at = spot.step
+    } else if e.beats.began >= 0 && step - e.beats.began < part_len(e.deep, e.beats.part).to_i64() {
+        part = e.beats.part
+        at = std.num.max(step - e.beats.began, 0).to_i32()
+    }
+    // it has just been heard, so it is not to be played again when its step comes
+    if cell_of(e.deep[cell_id(part.to_u64(), lane, at.to_u64())]).level == 0 { e.beats.skip[lane] = step }
+    let level = std.num.clamp((vel * 7.0 + 0.5).to_i32(), 1, 7)
+    e.beats.taps[(e.beats.tapped % 5).to_u64()] = ((part * 16 + at) * 16 + lane.to_i32()) * 8 + level
+    e.beats.tapped = (e.beats.tapped + 1) % 1000000
+}
+
+/// Hits a drum of the machine.
+fn Engine.beat_drum(mut e: Engine, note: i32, vel: f32) {
+    let lane = drum_of(note)
+    e.clock = e.clock.wrapping_add(1u32)
+    if !lane_heard(e.deep, lane.to_u64()) { return }
+    e.hits = e.hits.wrapping_add(1u32)
+    let hat = lane == OPEN_HAT || lane == CLOSED_HAT
+    let pick = 0u64
+    let best = 0xffffffffu32
+    for i in 0..24 {
+        let h = e.beats.hits[i]
+        // a drum stops itself, and one hat stops the other
+        if h.active == 1 && (h.which == lane || (hat && (h.which == OPEN_HAT || h.which == CLOSED_HAT))) { e.beats.hits[i].choke = 1 }
+        let cost = if h.active == 0 { 0u32 } else { h.age }
+        if cost < best {
+            best = cost
+            pick = i
+        }
+    }
+    let kit = choice(e.deep[B_KIT], KIT_COUNT) + 1
+    start_drum(mut e.beats.hits[pick], kit, note, vel, e.clock)
+    e.beats.hits[pick].vel = vel * (0.4 + 0.6 * vel)
+    e.beats.flash[lane.to_u64()] = 0.3 + 0.7 * vel
+    e.beats.quiet = 0.0
+}
+
+/// A pad or a key goes down.
+fn Engine.press_drum(mut e: Engine, note: i32, vel: f32) {
+    let lane = drum_of(note).to_u64()
+    e.keys[note.to_u64()] = vel
+    e.beats.held[lane] = vel
+    e.beats.held_at[lane] = e.beats.free
+    e.tap_drum(lane, vel)
+    e.beat_drum(note, vel)
+}
+
+fn Engine.lift_drum(mut e: Engine, note: i32) {
+    e.keys[note.to_u64()] = 0.0
+    e.beats.held[drum_of(note).to_u64()] = 0.0
+}
+
+/// Moves the drum machine on by `n` samples. The clock has not moved yet.
+fn Engine.run_beats(mut e: Engine, n: u64) {
+    let fade = std.f32.exp2(-n.to_f32() / e.sr / 0.07)
+    for i in 0..11 { e.beats.flash[i] *= fade }
+    if !drumming(e.deep) { return }
+    let steps = n.to_f64() * e.bpm().to_f64() / 15.0 / e.sr.to_f64()
+    if e.running == 1 { e.beats.free = e.beat } else { e.beats.free += steps }
+    let rate = choice(e.deep[B_ROLL], 6).to_u64()
+    if rate > 0 {
+        let every = ROLL_STEPS[rate]
+        let k = std.f64.floor(e.beats.free / every + 0.0001).to_i64()
+        if k != e.beats.rolled {
+            e.beats.rolled = k
+            for lane in 0..11 {
+                // the hit that started it was just now
+                if e.beats.held[lane] <= 0.0 || (e.beats.free - e.beats.held_at[lane]).abs() < every * 0.5 { continue }
+                e.tap_drum(lane, e.beats.held[lane] * 0.92)
+                e.beat_drum(LANE_NOTES[lane], e.beats.held[lane] * 0.92)
+            }
+        }
+    }
+    if e.running == 0 || e.target[P_PLAY] < 0.5 {
+        e.beats.at = -1
+        return
+    }
+    let guard = 0i32
+    while e.beats.next.to_f64() <= e.beat + AHEAD && guard < 2 {
+        let step = e.beats.next
+        e.beats.plan(e.deep, step, e.target[P_SWING])
+        e.beats.next = step + 1
+        guard += 1
+    }
+    for i in 0..22 {
+        let d = e.beats.due[i]
+        if d.left <= 0 || e.beat < d.at { continue }
+        d.left -= 1
+        d.at += d.every
+        e.beats.due[i] = d
+        e.beat_drum(LANE_NOTES[i / 2], d.level)
+    }
+}
+
+/// A step of the clock came: this is what the panel shows.
+fn Beats.show(mut b: Beats, step: i64) { b.at = ((step % 2 + 2) % 2).to_i32() }
+
+/// What the page shows of the drums, from 427: a light for each, then the pattern that plays, the
+/// step in it, and the place in the chain, each -1 when there is none. Then the hits by hand.
+fn Engine.beats_tell(e: Engine, mut out: [f32]) {
+    for i in 0..11 { out[427 + i] = e.beats.flash[i] }
+    let on = drumming(e.deep) && e.beats.at >= 0
+    let from = if e.beats.at == 1 { 3u64 } else { 0u64 }
+    for i in 0..3 { out[438 + i] = if on { e.beats.spots[from + i].to_f32() } else { -1.0 } }
+    out[441] = e.beats.tapped.to_f32()
+    for i in 0..5 { out[442 + i] = e.beats.taps[i].to_f32() }
+}

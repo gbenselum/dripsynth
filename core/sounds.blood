@@ -830,12 +830,12 @@ fn Panel.say(mut p: Panel, note: i32, n: i32) {
 
 const STEPS: u64 = 48
 /// Every parameter, then every deep value.
-const ALL: u64 = 714
+const ALL: u64 = 2282
 const SOUND_PART: u64 = 458
 
 /// One thing you did: where all was before and after. `swap` is 1 for a change between A and B.
 @repr(C)
-struct Step { before: [f32; 714], after: [f32; 714], swap: i32 }
+struct Step { before: [f32; 2282], after: [f32; 2282], swap: i32 }
 
 @repr(C)
 pub struct Past {
@@ -844,8 +844,8 @@ pub struct Past {
     count: u64,
     at: u64,
     /// Where all was when your hands were last still, and what they have moved since.
-    base: [f32; 714],
-    mine: [u8; 714],
+    base: [f32; 2282],
+    mine: [u8; 2282],
     dirty: i32,
     moved_at: f32,
     begun: i32,
@@ -859,9 +859,9 @@ pub struct Past {
 
 fn Panel.value_at(p: Panel, i: u64) -> f32 { if i < 74 { p.params[i] } else { p.deep[i - 74] } }
 
-/// A hand is about to move something. The play button is not worth a step.
+/// A hand is about to move something. The play button is not worth a step, and nor is the switch to the drums.
 fn Panel.touch(mut p: Panel, i: u64) {
-    if i == P_PLAY { return }
+    if i == P_PLAY || i == 74 + B_MODE { return }
     p.past.mine[i] = 1u8
     p.past.moved_at = p.time
     if p.past.dirty == 0 && p.open >= ADVANCED { p.stale = 1 }
@@ -918,7 +918,7 @@ fn Panel.remember(mut p: Panel) {
     } else if p.book.asked > 0 { p.answer(p.book.asked - 1) }
     p.past.whole = 0
     p.book.asked = 0
-    if p.past.dirty == 1 && p.held < 0 && p.hand == 0 && p.time > p.past.moved_at + 0.4 { p.flush() }
+    if p.past.dirty == 1 && p.held < 0 && p.hand == 0 && p.pads.held < 0 && p.time > p.past.moved_at + 0.4 { p.flush() }
     if p.book.told == 1 {
         p.book.told = 0
         p.send(EV_BOOK, 0, 0.0)
@@ -938,6 +938,8 @@ fn Panel.can_redo(p: Panel) -> bool { p.past.at < p.past.count && p.past.dirty =
 fn Panel.place(mut p: Panel, i: u64, v: f32) {
     if p.value_at(i) == v { return }
     let deep = i >= 74
+    // no host shows the steps of the drums, and there are a great many of them
+    if i >= 74 + B_CELL { return p.put(i - 74, v) }
     let id = (if deep { i - 74 } else { i }).to_i32()
     p.send(if deep { EV_DEEP_BEGIN } else { EV_BEGIN }, id, 0.0)
     if deep { p.put(i - 74, v) } else { p.set(i, v) }

@@ -42,7 +42,7 @@ struct Mote { x: f32, y: f32, vx: f32, vy: f32, life: f32, tone: f32 }
 pub struct Panel {
     params: [f32; 74],
     /// What the advanced panel shows, and which of its pages.
-    deep: [f32; 640],
+    deep: [f32; 2208],
     page: i32,
     motion: MotionPage,
     /// Which operator the page of operators shows, or 6 for the whole voice, and which corner of
@@ -55,12 +55,12 @@ pub struct Panel {
     /// The MIDI settings, and what the settings screen knows about the keyboard.
     rules: [i32; 144],
     link: Link,
-    shown: [f32; 108],
-    press: [f32; 108],
-    hover: [f32; 108],
-    lit: [f32; 108],
+    shown: [f32; 109],
+    press: [f32; 109],
+    hover: [f32; 109],
+    lit: [f32; 109],
     /// The look each control had when it was last painted.
-    seen: [[f32; 4]; 108],
+    seen: [[f32; 4]; 109],
     /// Which skin it wears, and which one is in `back`, plus one.
     skin: i32,
     worn: i32,
@@ -123,6 +123,8 @@ pub struct Panel {
     /// The meters of the effects page, as they were last painted, and when.
     metered: [f32; 2],
     metered_at: f32,
+    /// All that the drum machine has on top.
+    pads: DrumPage,
     head: u32,
     tail: u32,
     queue: [Event; 4096],
@@ -134,6 +136,9 @@ pub fn Panel.init(mut p: Panel) {
     for i in 0..DEEP { p.deep[i] = deep_rest(i) }
     p.hot = -1
     p.held = -1
+    p.pads.hot = -1
+    p.pads.held = -1
+    p.pads.focus = -1
     p.key_note = -1
     p.focus = -1
     p.focus_at = -10.0
@@ -295,6 +300,7 @@ pub fn Panel.pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: 
             p.stale = 1
         }
     }
+    if drumming(p.deep) { return p.drum_pointer(kind, delta, fine == 1) }
     if p.held < 0 || kind == DOWN || kind == DOUBLE { p.hot = widget_at(x, y, p.skin) }
     if kind == DOWN || kind == DOUBLE {
         if p.held >= 0 { p.let_go() }
@@ -377,6 +383,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
         .Library => p.open_library()
         .Sheet => p.open_sheet(w.index)
         .Grid => p.open_sheet(SEQUENCER)
+        .Mode => p.put(B_MODE, 1.0)
         .Key => p.play_key(w.index)
         .Skin => {
             p.wear(w.index)
@@ -445,6 +452,7 @@ fn Panel.let_go(mut p: Panel) {
 /// Returns 1 when drip used it.
 pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
     if code < 0 || code > 127 { return 0 }
+    if drumming(p.deep) { return p.drum_key(code, down == 1) }
     let slot = code.to_u64()
     let letters = KEY_LETTERS
     for i in 0..letters.len() {
@@ -478,6 +486,7 @@ pub fn Panel.key(mut p: Panel, code: i32, down: i32) -> i32 {
 /// Lets go of everything, for when the window loses the keyboard.
 pub fn Panel.blur(mut p: Panel) {
     p.let_go()
+    p.drum_let_go()
     p.stop_typing()
     if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
@@ -657,12 +666,12 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     let step = std.f32.clamp(dt, 0.0, 0.05)
     p.time += step
     let count = 0i32
-    let fresh = p.w != w || p.h != h || p.worn != p.skin + 1
+    let fresh = p.w != w || p.h != h || p.worn != p.dress()
     if fresh {
         p.w = w
         p.h = h
-        p.worn = p.skin + 1
-        draw_case(mut back, c)
+        p.worn = p.dress()
+        if drumming(p.deep) { draw_drum_case(mut back, c) } else { draw_case(mut back, c) }
         for i in 0..size { fb[i] = back[i] }
         rects[0] = 0
         rects[1] = 0
@@ -672,6 +681,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     }
     p.move_mascot(tele, step)
     if p.hush_at > 0.0 && p.time >= p.hush_at { p.release_key() }
+    if drumming(p.deep) { return p.drum_frame(mut fb, back, c, fresh, step, tele, mut rects, count) }
 
     let quick = unit(step * 28.0)
     let shift = p.shift()

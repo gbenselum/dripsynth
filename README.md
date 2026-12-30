@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
 <p align="center"><b>A small synthesizer with two big engines and a drop who sings along.</b><br>
-557 sounds · 12 drum kits · 4 skins · MIDI · an app and a VST3 plugin, written in <a href="https://blood-lang.org">Blood</a></p>
+557 sounds · a drum machine with 12 kits · 4 skins · MIDI · an app and a VST3 plugin, written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in its four skins, then opening its library of sounds"></a></p>
 
@@ -84,6 +84,23 @@ A sound keeps its place in the list for good, so songs you save keep working.
 Press the small arrows at the end of the pattern. Tap the grid to add a note, drag it to move it, and pull its end to make it longer. A pattern can have up to 64 steps.
 
 The strip below sets how loud each step is. Tap its name for the chance that a step plays, repeats, and slides. **drag midi** gives you the pattern as a MIDI file: drag it into your song from the plugin, or save it from the app.
+
+## The drum machine
+
+<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drums.mp4"><img src="media/drums.webp" width="720" alt="drip turning into a drum machine: the drop becomes a bunny, a beat plays, and hands add hits to it"></a><br>
+<b><a href="https://github.com/jondot/dripsynth/raw/main/media/drums.mp4">▶ Get the clip with sound</a></b></p>
+
+Press **drums** under the case. The whole panel turns into a drum machine, and the drop turns into a bunny. **synth** brings the drop back, and each side keeps what you made.
+
+- **Pads.** Play them with the mouse or the keys `z x c v`, `a s d f` and `q w e r`. The last pad, `r`, picks a roll: then hold any pad and it repeats in time.
+- **Grid.** Eleven drums, sixteen steps. Click for a hit, or drag to paint a row. **m** and **s** mute a drum or play it alone.
+- **Step keys.** The big keys at the bottom edit the drum you picked. Choose **hit**, **repeat**, **chance** or **nudge**, then drag a key up or down.
+- **Eight patterns**, `a` to `h`, or the keys `1` to `8`. Click the numbers above the grid to make one shorter. **chain** plays up to sixteen of them in a row.
+- **Record.** Press the red dot, press play, and what you play is written into the grid.
+- **Knobs.** Eight for the drum you picked, and seven for the whole machine: drive, squash, two for echo, room, human and volume.
+- **Help.** **dice** makes up a beat, **tap** takes your tempo, **copy** and **paste** move a pattern, and **midi** gives you the beat as a file.
+
+There are 12 kits and a set of ready beats on the screen. In the plugin the beat follows your song, and every drum can still have its own output.
 
 ## The advanced panel
 

@@ -16,6 +16,7 @@ pub fn Panel.take_file(mut p: Panel, bytes: [u8]) -> i32 {
 
 /// Writes a file and returns its length. Ask with an empty `out` first to learn how long it is.
 pub fn Panel.give_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
+    if kind == F_MIDI && drumming(p.deep) { return p.drum_file(mut out) }
     if kind == F_MIDI { return p.pattern_file(mut out) }
     if kind == F_SOUND || kind == F_BOOK { return p.sounds_file(kind, mut out) }
     0u32
@@ -23,7 +24,7 @@ pub fn Panel.give_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
 
 /// What to call a file: the sound's name, and an ending for its kind.
 pub fn Panel.file_name(p: Panel, kind: i32, mut l: Label) {
-    if kind == F_BOOK { l.add("my sounds") } else { p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut l) }
+    if kind == F_MIDI && drumming(p.deep) { p.drum_title(mut l) } else if kind == F_BOOK { l.add("my sounds") } else { p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut l) }
     if l.n > 18 { l.n = 18 }
     l.add(if kind == F_MIDI { ".mid" } else { ".drip" })
 }

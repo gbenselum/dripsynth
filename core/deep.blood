@@ -2,8 +2,8 @@
 /// and rests at a value that changes nothing, so a sound that never heard of them stays the same.
 namespace drip
 
-pub const DEEP: u64 = 640
-/// Who owns which: operators, motion, effects, pattern, playing. Those below `D_PATTERN` belong
+pub const DEEP: u64 = 2208
+/// Who owns which: operators, motion, effects, pattern, playing, drum machine. Those below `D_PATTERN` belong
 /// to a sound, and the rest to your song.
 pub const D_FM: u64 = 0
 pub const D_MOTION: u64 = 192
@@ -17,7 +17,8 @@ pub fn deep_rest(id: u64) -> f32 {
     if id < D_STUDIO { return motion_rest(id) }
     if id < D_PATTERN { return studio_rest(id) }
     if id < D_EASE { return pattern_rest(id) }
-    ease_rest(id)
+    if id < D_DRUM { return ease_rest(id) }
+    beats_rest(id)
 }
 
 /// How many choices a deep value has. 0 means it moves smoothly.
@@ -26,7 +27,8 @@ pub fn deep_choices(id: u64) -> i32 {
     if id < D_STUDIO { return motion_choices(id) }
     if id < D_PATTERN { return studio_choices(id) }
     if id < D_EASE { return pattern_choices(id) }
-    ease_choices(id)
+    if id < D_DRUM { return ease_choices(id) }
+    beats_choices(id)
 }
 
 /// Writes a value the way people read it.
@@ -35,7 +37,8 @@ pub fn deep_text(id: u64, v: f32, mut l: Label) {
     if id < D_STUDIO { return motion_text(id, v, mut l) }
     if id < D_PATTERN { return studio_text(id, v, mut l) }
     if id < D_EASE { return pattern_text(id, v, mut l) }
-    ease_text(id, v, mut l)
+    if id < D_DRUM { return ease_text(id, v, mut l) }
+    beats_text(id, v, mut l)
 }
 
 /// What a host calls a value when it automates it. One without a name can't be automated.
@@ -44,28 +47,36 @@ pub fn deep_name(id: u64, mut l: Label) {
     if id < D_STUDIO { return motion_name(id, mut l) }
     if id < D_PATTERN { return studio_name(id, mut l) }
     if id < D_EASE { return pattern_name(id, mut l) }
-    ease_name(id, mut l)
+    if id < D_DRUM { return ease_name(id, mut l) }
+    beats_name(id, mut l)
 }
 
 /// Text for a plain amount.
 fn percent(v: f32, mut l: Label) { l.number((v * 100.0 + 0.5).to_i32()) }
 
 pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
-    if id < 0 || id >= 640 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 2208 || !std.f32.is_finite(value) { return }
     let i = id.to_u64()
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == e.deep[i] { return }
     e.deep[i] = v
     if i < D_MOTION { e.new_patch = 1 } else if i < D_STUDIO { e.motion.wake(e.deep) }
+    // nothing hangs over from one instrument to the other
+    if i == B_MODE {
+        e.all_off()
+        let step = std.f64.ceil(e.beat - 0.0001).to_i64()
+        e.beats.jump(step)
+    }
 }
 
 /// A deep value moved somewhere else, such as in a host.
 pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
-    if id < 0 || id >= 640 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 2208 || !std.f32.is_finite(value) { return }
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == p.deep[id.to_u64()] { return }
     p.follow(74 + id.to_u64(), v)
     p.deep[id.to_u64()] = v
+    if id.to_u64() == B_MODE { p.turn_over() }
     if p.open >= ADVANCED { p.stale = 1 }
 }
 
@@ -77,6 +88,7 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     if v == p.deep[id] { return }
     p.touch(74 + id)
     p.deep[id] = v
+    if id == B_MODE { p.turn_over() }
     if p.open >= ADVANCED { p.stale = 1 }
     p.send(EV_DEEP, id.to_i32(), v)
 }

@@ -39,7 +39,7 @@ enum {
     CC_FIRST = 1000, CCS = 131, CC_END = CC_FIRST + 16 * CCS, CC_BEND = 129, CC_PROGRAM = 130,
     EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
     // The deep values come after those. A slot counts the parameters and then all deep values.
-    DEEP_FIRST = 4000, DEEP = 640, SLOTS = PARAMS + DEEP,
+    DEEP_FIRST = 4000, DEEP = 2208, SLOTS = PARAMS + DEEP,
     SETTINGS = 144, S_CHANNEL = 0, QUEUES = 512,
     TELEMETRY = 448, RECTS = 512, NOTES = 64,
     DRUMS = 11,  // kinds of drums, each with an output of its own
@@ -1321,7 +1321,7 @@ int editor_key(Editor *e, int c, int shift, int shortcut, int down) {
     } else {
         // While it waits, a sign it can't write must not play a note.
         used = down && c > 0 && c < 127 && (drip_panel_type(&e->panel, c) || (c > 32 && drip_panel_typing(&e->panel)));
-        if (!used && ((c >= 'a' && c <= 'z') || c == ';' || c == '\'')) used = drip_panel_key(&e->panel, c, down);
+        if (!used && ((c >= 'a' && c <= 'z') || (c >= '1' && c <= '8') || c == ';' || c == '\'')) used = drip_panel_key(&e->panel, c, down);
     }
     editor_drain(e);
     return used;

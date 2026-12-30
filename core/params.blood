@@ -127,7 +127,7 @@ pub const HOST_NAMES: [str; 74] = [
 ]
 
 /// The folders a host can sort them into. Folder 0 is drip itself.
-pub const HOST_GROUPS: [str; 8] = ["drip", "glass", "velvet", "motion", "effects", "pattern", "playing", "operators"]
+pub const HOST_GROUPS: [str; 9] = ["drip", "glass", "velvet", "motion", "effects", "pattern", "playing", "operators", "drum machine"]
 const HOST_GROUP_OF: str = "00111111112222222222222333444444645556605655555555555555551022233334603302"
 
 /// The folder of a parameter, or of a deep value, whose ids follow those of the parameters.
@@ -137,7 +137,8 @@ pub fn host_group(id: u64) -> i32 {
     if deep < D_MOTION { return 7 }
     if deep < D_STUDIO { return 3 }
     if deep < D_PATTERN { return 4 }
-    if deep < D_EASE { 5 } else { 6 }
+    if deep < D_EASE { return 5 }
+    if deep < D_DRUM { 6 } else { 8 }
 }
 
 /// What the separate outputs of the drums are called, in the order of `drum_of`.

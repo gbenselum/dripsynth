@@ -1,0 +1,75 @@
+namespace drip
+
+test "every step survives the trip to a value and back" {
+    for level in 1i32..8i32 { for again in 0i32..4i32 { for luck in 0i32..4i32 { for nudge in -3i32..5i32 {
+        let k = cell_of(Cell { level, again, luck, nudge }.value())
+        assert k.level == level && k.again == again && k.luck == luck && k.nudge == nudge
+    } } } }
+    assert Cell { level: 0, again: 3, luck: 1, nudge: 2 }.value() == 0.0
+    assert cell_of(0.0).level == 0
+}
+
+test "every groove is written the way it is read" {
+    for g in 0..GROOVE_COUNT.to_u64() {
+        assert GROOVES[g].kit >= 0 && GROOVES[g].kit <= KIT_COUNT
+        for bar in 0..2 {
+            let s: view str = GROOVES[g].bars[bar]
+            assert s.len() == 0 || (s.len() + 1) % 18 == 0
+            for i in 0..s.len() {
+                if i % 18 == 0 {
+                    let known = false
+                    for lane in 0..11 { if LANE_SIGNS.byte(lane) == s.byte(i) { known = true } }
+                    assert known
+                    for j in 0..i { assert j % 18 != 0 || s.byte(j) != s.byte(i) }
+                } else if i % 18 == 17 {
+                    assert s.byte(i) == ' '
+                } else {
+                    let c = s.byte(i).to_i32()
+                    assert c == 46 || (c >= 49 && c <= 55) || (c >= 65 && c <= 71) || (c >= 97 && c <= 103) || (c >= 112 && c <= 118)
+                }
+            }
+        }
+    }
+}
+
+test "a drum machine at rest is off, and has a beat to play" {
+    let d = deep_at_rest()
+    assert !drumming(d)
+    assert cell_of(d[cell_id(0, 0, 0)]).level == 7
+    let n = 0i32
+    for i in 0..176 { if d[B_CELL + 352 + i] > 0.0 { n += 1 } }
+    assert n == 0
+    for i in D_DRUM..DEEP { assert d[i] >= 0.0 && d[i] <= 1.0 }
+}
+
+test "the chain only depends on the step" {
+    let d = deep_at_rest()
+    d[B_CHAIN] = 1.0
+    // a a a b, and b has twelve steps
+    d[B_LEN + 1] = choice_value(11, 16)
+    let s = chain_spot(d, 0)
+    assert s.part == 0 && s.step == 0 && s.slot == 0
+    s = chain_spot(d, 47)
+    assert s.part == 0 && s.step == 15 && s.slot == 2
+    s = chain_spot(d, 48)
+    assert s.part == 1 && s.step == 0 && s.slot == 3
+    s = chain_spot(d, 60)
+    assert s.part == 0 && s.step == 0 && s.slot == 0
+    s = chain_spot(d, 60 * 1000 + 59)
+    assert s.part == 1 && s.step == 11
+    s = chain_spot(d, -1)
+    assert s.part == 1 && s.step == 11
+}
+
+test "one solo silences the others, and mute wins" {
+    let d = deep_at_rest()
+    for i in 0..11 { assert lane_heard(d, i) }
+    d[lane_id(3, L_SOLO)] = 1.0
+    assert lane_heard(d, 3) && !lane_heard(d, 0)
+    d[lane_id(3, L_MUTE)] = 1.0
+    assert !lane_heard(d, 3)
+}
+
+test "every drum has a note that plays it" {
+    for i in 0..11 { assert drum_of(LANE_NOTES[i]) == i.to_i32() }
+}

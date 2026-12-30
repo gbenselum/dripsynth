@@ -1,0 +1,520 @@
+/// Hands on the drum machine: what a pointer and the computer keys do to it.
+namespace drip
+
+/// All that the panel keeps for the drum machine.
+@repr(C)
+pub struct DrumPage {
+    /// The drum in hand, and which side of its steps the big keys show: 0 how hard, 1 how often,
+    /// 2 how likely, 3 how late.
+    lane: i32,
+    tab: i32,
+    /// 1 while what you play is written down.
+    rec: i32,
+    hot: i32,
+    held: i32,
+    /// What a drag over the steps leaves behind.
+    paint: f32,
+    from_y: f32,
+    from_value: f32,
+    moved: i32,
+    fresh: i32,
+    note: i32,
+    /// A pattern that was copied, and its length. `full` is 1 once there is one.
+    clip: [f32; 176],
+    clip_len: f32,
+    full: i32,
+    /// When the tempo was last tapped, and how long the taps took.
+    tap_at: f32,
+    taps: [f32; 4],
+    tap_count: i32,
+    /// How many hits by hand have been written down.
+    tapped: f32,
+    /// A deep value, or a parameter counting from 4000, that is shown large for a while.
+    focus: i32,
+    focus_at: f32,
+    /// How each piece looks, and what it looked like when it was last painted.
+    shown: [f32; 321],
+    press: [f32; 321],
+    hover: [f32; 321],
+    seen: [u32; 321],
+    heard: [i32; 11],
+    // the bunny
+    ear: [f32; 2],
+    ear_v: [f32; 2],
+    stick: [f32; 2],
+    bars: [f32; 11],
+    was: [f32; 11],
+    hand: i32,
+    /// The stick that is to hit next.
+    hand2: u64,
+}
+
+const FROM_PARAM: i32 = 4000
+
+fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else { 0 }) }
+
+/// The synthesizer has become a drum machine, or the other way round.
+fn Panel.turn_over(mut p: Panel) {
+    p.blur()
+    if p.open > 0 { p.shut_library() }
+    p.hot = -1
+    p.pads.hot = -1
+    p.pads.held = -1
+    p.pads.focus = -1
+    p.pads.focus_at = -10.0
+    p.pads.rec = 0
+    p.awake_at = p.time
+    p.happy_at = p.time + 1.4
+    p.squash_v += 13.0
+    p.pads.ear_v = [-420.0, 420.0]
+}
+
+/// The pattern in sight.
+fn Panel.part(p: Panel) -> i32 { choice(p.deep[B_PART], PARTS) }
+
+fn Panel.cell_here(p: Panel, lane: i32, step: i32) -> u64 { cell_id(p.part().to_u64(), lane.to_u64(), step.to_u64()) }
+
+fn Panel.show_value(mut p: Panel, id: i32) {
+    p.pads.focus = id
+    p.pads.focus_at = p.time
+}
+
+fn Panel.dial_id(p: Panel, k: i32) -> u64 { if k < 8 { lane_id(p.pads.lane.to_u64(), k.to_u64()) } else { BUS_DIALS[(k - 8).to_u64()] } }
+
+/// Presses a drum, and takes it in hand.
+fn Panel.hit_drum(mut p: Panel, lane: i32, vel: f32) {
+    p.lift_pad()
+    p.pads.lane = lane
+    p.pads.note = LANE_NOTES[lane.to_u64()] + 1
+    p.awake_at = p.time
+    p.send(EV_ON, p.pads.note - 1, vel)
+}
+
+fn Panel.lift_pad(mut p: Panel) {
+    if p.pads.note > 0 { p.send(EV_OFF, p.pads.note - 1, 0.0) }
+    p.pads.note = 0
+}
+
+fn Panel.drum_pointer(mut p: Panel, kind: i32, delta: f32, fine: bool) {
+    if p.pads.held < 0 || kind == DOWN || kind == DOUBLE { p.pads.hot = piece_at(p.x, p.y) }
+    if kind == DOWN || kind == DOUBLE {
+        p.drum_let_go()
+        if p.pads.hot >= 0 {
+            p.pads.held = p.pads.hot
+            p.pads.moved = 0
+            p.pads.from_y = p.y
+            p.drum_press(piece(p.pads.hot.to_u64()), kind == DOUBLE, fine)
+        }
+    } else if kind == MOVE && p.pads.held >= 0 {
+        p.drum_drag(piece(p.pads.held.to_u64()), fine)
+    } else if kind == UP {
+        p.drum_let_go()
+        p.pads.hot = piece_at(p.x, p.y)
+    } else if kind == WHEEL && p.pads.hot >= 0 && p.pads.held < 0 && delta != 0.0 {
+        let d = piece(p.pads.hot.to_u64())
+        let by = if delta > 0.0 { 1 } else { -1 }
+        let small = delta * (if fine { 0.01 } else { 0.04 })
+        match d.bit {
+            .Dial => {
+                let id = p.dial_id(d.index)
+                let n = deep_choices(id)
+                p.put(id, p.deep[id] + (if n > 1 { by.to_f32() / (n - 1).to_f32() } else { small }))
+                p.show_value(id.to_i32())
+            }
+            .Tempo => {
+                let bpm = std.f32.floor(knob_bpm(p.params[P_BPM]) + 0.5) + by.to_f32()
+                p.set(P_BPM, (bpm - 60.0) / 120.0)
+            }
+            .Swing => p.set(P_SWING, p.params[P_SWING] + small)
+            .Cell => p.nudge_cell(d.index / 16, d.index % 16, by, 0)
+            .Step => p.nudge_cell(p.pads.lane, d.index, by, p.pads.tab)
+            .Kit => p.next_kit(-by)
+            _ => {}
+        }
+    }
+}
+
+/// Moves one side of a step up or down. Only a hit has the other sides, so there will be one.
+fn Panel.nudge_cell(mut p: Panel, lane: i32, step: i32, by: i32, tab: i32) {
+    let id = p.cell_here(lane, step)
+    let k = cell_of(p.deep[id])
+    p.set_side(id, tab, side_of(k, tab) + by)
+}
+
+fn side_of(k: Cell, tab: i32) -> i32 {
+    match tab {
+        0 => k.level
+        1 => k.again
+        2 => 3 - k.luck
+        _ => k.nudge
+    }
+}
+
+fn Panel.set_side(mut p: Panel, id: u64, tab: i32, to: i32) {
+    let k = cell_of(p.deep[id])
+    if tab > 0 && k.level == 0 { k.level = 5 }
+    match tab {
+        0 => { k.level = std.num.clamp(to, 0, 7) }
+        1 => { k.again = std.num.clamp(to, 0, 3) }
+        2 => { k.luck = 3 - std.num.clamp(to, 0, 3) }
+        _ => { k.nudge = std.num.clamp(to, -3, 4) }
+    }
+    p.put(id, k.value())
+}
+
+fn Panel.next_kit(mut p: Panel, by: i32) {
+    let n = KIT_COUNT
+    p.put(B_KIT, choice_value((choice(p.deep[B_KIT], n) + by + n) % n, n))
+    p.happy_at = p.time + 0.9
+    p.squash_v += 5.0
+}
+
+/// Writes a groove into the pattern in sight and the one next to it.
+fn Panel.load_groove(mut p: Panel, g: i32) {
+    let at = (g + GROOVE_COUNT) % GROOVE_COUNT
+    let i = at.to_u64()
+    let first = (p.part() / 2 * 2).to_u64()
+    for bar in 0..2 {
+        p.put(B_LEN + first + bar, 1.0)
+        for lane in 0..11 { for step in 0..16 { p.put(cell_id(first + bar, lane, step), groove_cell(i, bar, lane, step).value()) } }
+    }
+    // the blank page keeps your kit and your tempo
+    if GROOVES[i].bpm > 0 {
+        p.put(B_KIT, choice_value(GROOVES[i].kit - 1, KIT_COUNT))
+        p.set(P_BPM, (GROOVES[i].bpm.to_f32() - 60.0) / 120.0)
+        p.set(P_SWING, GROOVES[i].swing)
+    }
+    p.put(B_GROOVE, choice_value(at, GROOVE_COUNT))
+    p.happy_at = p.time + 0.9
+    p.squash_v += 6.0
+    p.pads.focus = -1
+}
+
+/// How likely the dice put a hit of a drum on a step, in hundredths.
+fn dice_odds(lane: i32, step: i32) -> i32 {
+    let on_beat = step % 4 == 0
+    match lane {
+        0 => if step % 8 == 0 { 96 } else if on_beat { 34 } else if step % 2 == 0 { 26 } else { 9 }
+        1 => if step % 8 == 4 { 97 } else if step % 4 == 3 { 12 } else { 3 }
+        2 => if step % 2 == 1 { 9 } else { 4 }
+        3 => if step % 8 == 4 { 30 } else { 1 }
+        4 => if step % 2 == 0 { 90 } else { 34 }
+        5 => if step % 4 == 2 { 22 } else { 0 }
+        6 => if step > 11 { 24 } else { 3 }
+        7 => if step == 0 { 14 } else { 0 }
+        9 => 7
+        10 => if step % 2 == 1 { 20 } else { 8 }
+        _ => 0
+    }
+}
+
+fn Panel.roll_dice(mut p: Panel) {
+    let part = p.part().to_u64()
+    for lane in 0i32..11i32 {
+        // not every beat has every drum
+        let in_play = lane < 2 || lane == 4 || p.random() < 0.5
+        for step in 0i32..16i32 {
+            let k = no_cell()
+            if in_play && p.random() * 100.0 < dice_odds(lane, step).to_f32() {
+                let strong = dice_odds(lane, step) > 50
+                k.level = (if strong && step % 4 == 0 { 6 } else if strong { 4 } else { 2 }) + (p.random() * 2.0).to_i32()
+                if lane == 4 && p.random() < 0.06 { k.again = 1 }
+                if !strong && p.random() < 0.3 { k.luck = 1 }
+            }
+            p.put(cell_id(part, lane.to_u64(), step.to_u64()), k.value())
+        }
+    }
+    p.happy_at = p.time + 0.9
+    p.squash_v += 9.0
+    p.pads.ear_v = [300.0, -300.0]
+}
+
+fn Panel.tap_tempo(mut p: Panel) {
+    let gap = p.time - p.pads.tap_at
+    p.pads.tap_at = p.time
+    if gap > 2.0 || gap < 0.15 {
+        p.pads.tap_count = 0
+        return
+    }
+    p.pads.taps[(p.pads.tap_count % 4).to_u64()] = gap
+    p.pads.tap_count += 1
+    let n = std.num.min(p.pads.tap_count, 4)
+    let sum = 0.0f32
+    for i in 0..n { sum += p.pads.taps[i.to_u64()] }
+    let bpm = std.f32.floor(60.0 * n.to_f32() / sum + 0.5)
+    p.set(P_BPM, (std.f32.clamp(bpm, 60.0, 180.0) - 60.0) / 120.0)
+}
+
+fn Panel.use_tool(mut p: Panel, i: i32) {
+    let part = p.part().to_u64()
+    match i {
+        0 => p.roll_dice()
+        1 => for k in 0..176 { p.put(cell_id(part, 0, 0) + k, 0.0) }
+        2 => {
+            for k in 0..176 { p.pads.clip[k] = p.deep[cell_id(part, 0, 0) + k] }
+            p.pads.clip_len = p.deep[B_LEN + part]
+            p.pads.full = 1
+        }
+        3 => {
+            if p.pads.full == 0 { return }
+            for k in 0..176 { p.put(cell_id(part, 0, 0) + k, p.pads.clip[k]) }
+            p.put(B_LEN + part, p.pads.clip_len)
+        }
+        4 => p.undo()
+        5 => p.redo()
+        7 => p.tap_tempo()
+        _ => {}
+    }
+}
+
+/// Puts the pattern in sight at a place of the chain. The last place again takes it away.
+fn Panel.set_slot(mut p: Panel, i: i32) {
+    let n = choice(p.deep[B_CHAIN_LEN], CHAIN) + 1
+    let id = B_SLOT + i.to_u64()
+    let here = choice(p.deep[id], PARTS) == p.part()
+    if i >= n {
+        for k in n..i + 1 { p.put(B_SLOT + k.to_u64(), p.deep[B_PART]) }
+        p.put(B_CHAIN_LEN, choice_value(i, CHAIN))
+    } else if i == n - 1 && here && n > 1 {
+        p.put(B_CHAIN_LEN, choice_value(n - 2, CHAIN))
+    } else {
+        p.put(id, p.deep[B_PART])
+    }
+}
+
+fn Panel.drum_press(mut p: Panel, d: Piece, double: bool, fine: bool) {
+    let i = d.index
+    match d.bit {
+        .Pad => {
+            let lane = PADS[i.to_u64()]
+            if lane < 0 { return p.put(B_ROLL, choice_value((choice(p.deep[B_ROLL], 6) + 1) % 6, 6)) }
+            // harder towards the top
+            p.hit_drum(lane, std.f32.clamp(1.0 - (p.y - d.y - 10.0) / (d.h - 20.0) * 0.7, 0.3, 1.0))
+        }
+        .Name => p.hit_drum(i, 0.85)
+        .Mute => p.put(lane_id(i.to_u64(), L_MUTE), 1.0 - p.deep[lane_id(i.to_u64(), L_MUTE)])
+        .Solo => p.put(lane_id(i.to_u64(), L_SOLO), 1.0 - p.deep[lane_id(i.to_u64(), L_SOLO)])
+        .Cell => {
+            let id = p.cell_here(i / 16, i % 16)
+            let level = if fine { 7 } else { 5 }
+            p.pads.lane = i / 16
+            // on a hit the same drag wipes, but shift makes it a hard one
+            let old = cell_of(p.deep[id])
+            if old.level > 0 && !(fine && old.level < 7) { p.pads.paint = 0.0 } else {
+                old.level = level
+                p.pads.paint = Cell { level, again: 0, luck: 0, nudge: 0 }.value()
+                p.put(id, old.value())
+                return
+            }
+            p.put(id, 0.0)
+        }
+        .Count => p.put(B_LEN + p.part().to_u64(), choice_value(i, 16))
+        .Dial => {
+            let id = p.dial_id(i)
+            p.send(EV_DEEP_BEGIN, id.to_i32(), 0.0)
+            if double { p.put(id, deep_rest(id)) }
+            p.pads.from_value = p.deep[id]
+            p.show_value(id.to_i32())
+        }
+        .Part => p.put(B_PART, choice_value(i, PARTS))
+        .Chain => p.put(B_CHAIN, 1.0 - p.deep[B_CHAIN])
+        .Slot => p.set_slot(i)
+        .Tool => p.use_tool(i)
+        .Tab => { p.pads.tab = i }
+        .Step => {
+            let k = cell_of(p.deep[p.cell_here(p.pads.lane, i)])
+            p.pads.fresh = if k.level == 0 { 1 } else { 0 }
+            if k.level == 0 { p.set_side(p.cell_here(p.pads.lane, i), 0, 5) }
+            p.pads.from_value = side_of(cell_of(p.deep[p.cell_here(p.pads.lane, i)]), p.pads.tab).to_f32()
+        }
+        .Play => p.cycle(P_PLAY, 1)
+        .Rec => {
+            p.pads.rec = 1 - p.pads.rec
+            // there has to be a beat to play to
+            if p.pads.rec == 1 && p.params[P_PLAY] < 0.5 { p.cycle(P_PLAY, 1) }
+        }
+        .Tempo | .Swing => {
+            let id = if d.bit is .Tempo { P_BPM } else { P_SWING }
+            p.send(EV_BEGIN, id.to_i32(), 0.0)
+            if double { p.set(id, if id == P_BPM { 0.5 } else { 0.0 }) }
+            p.pads.from_value = p.params[id]
+        }
+        .Kit => p.next_kit(i * 2 - 1)
+        .Beat => p.load_groove(choice(p.deep[B_GROOVE], GROOVE_COUNT) + i * 2 - 1)
+        .Poke => {
+            p.poked_at = p.time
+            p.squash_v += 17.0
+            p.lean_v += if p.x > MASCOT_X { -220.0 } else { 220.0 }
+            p.pads.ear_v = [-520.0, 520.0]
+        }
+        .Mode => p.put(B_MODE, 0.0)
+        .Skin => {
+            p.wear(i)
+            p.send(EV_SKIN, i, 0.0)
+        }
+        .Sheet => p.open_sheet(2)
+        _ => {}
+    }
+}
+
+fn Panel.drum_drag(mut p: Panel, d: Piece, fine: bool) {
+    let dy = p.pads.from_y - p.y
+    if dy.abs() > 3.0 { p.pads.moved = 1 }
+    match d.bit {
+        .Pad => {
+            // a finger that slides plays the next pad
+            let to = piece_at(p.x, p.y)
+            if to >= 0 && to != p.pads.held && to < 11 && PADS[d.index.to_u64()] >= 0 {
+                p.pads.held = to
+                p.pads.hot = to
+                p.drum_press(piece(to.to_u64()), false, false)
+            }
+        }
+        .Cell => {
+            let to = piece_at(p.x, p.y)
+            if to < PI_CELL.to_i32() || to >= PI_COUNT.to_i32() || to == p.pads.held { return }
+            let from = p.pads.held - PI_CELL.to_i32()
+            let k = to - PI_CELL.to_i32()
+            p.pads.held = to
+            p.pads.hot = to
+            // a quick hand skips some, so all between are painted too
+            let row = k / 16
+            let a = k % 16
+            let b = if from / 16 == row { from % 16 } else { a }
+            for step in std.num.min(a, b)..std.num.max(a, b) + 1 {
+                if step == b && a != b { continue }
+                let id = p.cell_here(row, step)
+                if (p.deep[id] > 0.0) != (p.pads.paint > 0.0) { p.put(id, p.pads.paint) }
+            }
+        }
+        .Count => {
+            let step = std.num.clamp(((p.x - GRID_X) / 39.5).to_i32(), 0, 15)
+            p.put(B_LEN + p.part().to_u64(), choice_value(step, 16))
+        }
+        .Dial => {
+            if p.pads.moved == 0 { return }
+            let id = p.dial_id(d.index)
+            let to = std.f32.clamp(p.pads.from_value + dy / 150.0 * (if fine { 0.2 } else { 1.0 }), 0.0, 1.0)
+            if deep_choices(id) == 0 {
+                p.pads.from_value = to
+                p.pads.from_y = p.y
+            }
+            p.put(id, to)
+            p.show_value(id.to_i32())
+        }
+        .Tempo | .Swing => {
+            if p.pads.moved == 0 { return }
+            let id = if d.bit is .Tempo { P_BPM } else { P_SWING }
+            let to = std.f32.clamp(p.pads.from_value + dy / (if id == P_BPM { 240.0 } else { 150.0 }) * (if fine { 0.2 } else { 1.0 }), 0.0, 1.0)
+            p.pads.from_value = to
+            p.pads.from_y = p.y
+            // whole beats, unless shift is down
+            if id == P_BPM && !fine { to = std.f32.floor(to * 120.0 + 0.5) / 120.0 }
+            p.set(id, to)
+        }
+        .Step => {
+            if p.pads.moved == 0 { return }
+            let far = match p.pads.tab {
+                0 => 9.0
+                3 => 9.0
+                _ => 18.0
+            }
+            let to = std.f32.floor(p.pads.from_value + dy / far + 0.5).to_i32()
+            p.set_side(p.cell_here(p.pads.lane, d.index), p.pads.tab, if p.pads.tab == 0 { std.num.max(to, 1) } else { to })
+        }
+        .Tool => {
+            if d.index == 6 && p.pads.moved == 1 && p.pads.hand == 0 {
+                p.pads.hand = 1
+                p.send(EV_DRAG, F_MIDI, 0.0)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn Panel.drum_let_go(mut p: Panel) {
+    if p.pads.held < 0 || !drumming(p.deep) {
+        p.pads.held = -1
+        return
+    }
+    let d = piece(p.pads.held.to_u64())
+    match d.bit {
+        .Pad | .Name => p.lift_pad()
+        .Dial => p.send(EV_DEEP_END, p.dial_id(d.index).to_i32(), 0.0)
+        .Tempo => p.send(EV_END, P_BPM.to_i32(), 0.0)
+        .Swing => p.send(EV_END, P_SWING.to_i32(), 0.0)
+        .Step => {
+            if p.pads.moved == 0 && p.pads.fresh == 0 {
+                // a press alone goes on to the next choice
+                let id = p.cell_here(p.pads.lane, d.index)
+                let v = side_of(cell_of(p.deep[id]), p.pads.tab)
+                match p.pads.tab {
+                    0 => { p.put(id, 0.0) }
+                    1 => { p.set_side(id, 1, (v + 1) % 4) }
+                    2 => { p.set_side(id, 2, (v + 3) % 4) }
+                    _ => { p.set_side(id, 3, if v == 4 { -3 } else { v + 1 }) }
+                }
+            }
+        }
+        .Tool => { if d.index == 6 && p.pads.hand == 0 { p.send(EV_SAVE, F_MIDI, 0.0) } }
+        _ => {}
+    }
+    p.pads.hand = 0
+    p.pads.held = -1
+}
+
+/// A computer key: the pads lie under your left hand, and the numbers choose a pattern.
+fn Panel.drum_key(mut p: Panel, code: i32, down: bool) -> i32 {
+    let slot = code.to_u64()
+    let letters = PAD_LETTERS
+    for i in 0..letters.len() {
+        if letters.byte(i).to_i32() != code { continue }
+        let lane = PADS[i]
+        p.awake_at = p.time
+        if lane < 0 {
+            if down && p.keys[slot] == 0 {
+                p.keys[slot] = 1
+                p.put(B_ROLL, choice_value((choice(p.deep[B_ROLL], 6) + 1) % 6, 6))
+            } else if !down { p.keys[slot] = 0 }
+            return 1
+        }
+        if down && p.keys[slot] == 0 {
+            let note = LANE_NOTES[lane.to_u64()]
+            p.keys[slot] = note + 1
+            p.pads.lane = lane
+            p.send(EV_ON, note, 0.86)
+        } else if !down && p.keys[slot] > 0 {
+            p.send(EV_OFF, p.keys[slot] - 1, 0.0)
+            p.keys[slot] = 0
+        }
+        return 1
+    }
+    if code >= 49 && code <= 56 {
+        if down { p.put(B_PART, choice_value(code - 49, PARTS)) }
+        return 1
+    }
+    if code != 1 && code != 2 && code != 32 { return 0 }
+    if down {
+        if code == 32 { p.cycle(P_PLAY, 1) } else { p.next_kit(if code == 1 { -1 } else { 1 }) }
+    }
+    1
+}
+
+/// Writes down what the hands have played since the last frame.
+fn Panel.write_down(mut p: Panel, tele: [f32]) {
+    let now = tele[441]
+    let some = now - p.pads.tapped
+    if some == 0.0 { return }
+    p.pads.tapped = now
+    p.awake_at = p.time
+    if p.pads.rec == 0 || some < 0.0 { return }
+    let n = std.f32.min(some, 5.0).to_i32()
+    for i in 0i32..n {
+        let all = tele[442 + ((now.to_i32() - 1 - i) % 5).to_u64()].to_i32()
+        let id = cell_id((all / 2048 % 8).to_u64(), (all / 8 % 16).to_u64(), (all / 128 % 16).to_u64())
+        if id >= DEEP { continue }
+        let k = cell_of(p.deep[id])
+        k.level = std.num.max(all % 8, 1)
+        p.put(id, k.value())
+    }
+}

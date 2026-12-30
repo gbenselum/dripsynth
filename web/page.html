@@ -404,7 +404,7 @@ const start = async () => {
   const CODES = { ArrowLeft: 1, ArrowRight: 2, Space: 32, Semicolon: 59, Quote: 39 };
   const typing = () => w.drip_panel_typing(panel) === 1;
   const type = c => { const used = w.drip_panel_type(panel, c) === 1; drain(); return used; };
-  const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : 0);
+  const code = e => CODES[e.code] ?? (/^Key[A-Z]$/.test(e.code) ? e.code.charCodeAt(3) + 32 : /^Digit[1-8]$/.test(e.code) ? e.code.charCodeAt(5) : 0);
   addEventListener('keydown', e => {
     // Going back and forth goes by the letter, or by its place where the letters aren't Latin.
     if ((e.metaKey || e.ctrlKey) && !e.altKey) {

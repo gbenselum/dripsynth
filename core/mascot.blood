@@ -132,7 +132,7 @@ fn draw_headphones(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32, 
     }
 }
 
-fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
+fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
     let gx = x + m.look_x * 6.0
@@ -166,7 +166,14 @@ fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
             }
         }
     }
-    let my = gy + 13.0
+}
+
+fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
+    draw_eyes(mut fb, c, x, cy, sx, m)
+    let coat = skin(c.skin).coat
+    let dark = coat.face
+    let gx = x + m.look_x * 6.0
+    let my = cy + 16.0 + m.look_y * 4.5
     if m.poked > 0.25 {
         smile(mut fb, c, gx, my + 3.0, 4.2, 2.8, true, dark, 1.0)
     } else if m.mouth > 0.1 {

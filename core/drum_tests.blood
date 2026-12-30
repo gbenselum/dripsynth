@@ -1,0 +1,223 @@
+/// Tests for the hands and the paper of the drum machine.
+namespace drip
+
+test "a press on the drums does what it shows" { provide { std.Unsafe } { provide { Room } { with_panel(17, 0u64) } } }
+test "the step keys change one side of a step" { provide { std.Unsafe } { provide { Room } { with_panel(18, 0u64) } } }
+test "the beat is a midi file" { provide { std.Unsafe } { provide { Room } { with_panel(19, 0u64) } } }
+test "what you play is written down" { provide { std.Unsafe } { provide { Room } { with_panel(20, 0u64) } } }
+test "wild hands do no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(21, seed) } } }
+
+test "no two pieces of the drum machine lie on each other" {
+    for i in 0..PIECES {
+        let a = piece(i)
+        assert a.w > 0.0 && a.h > 0.0 && a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= PANEL_W && a.y + a.h <= PANEL_H
+        if a.bit is .Title { continue }
+        assert piece_at(a.x + a.w * 0.5, a.y + a.h * 0.5) == i.to_i32()
+        for j in i + 1..PIECES {
+            let b = piece(j)
+            assert a.x + a.w <= b.x + 0.1 || b.x + b.w <= a.x + 0.1 || a.y + a.h <= b.y + 0.1 || b.y + b.h <= a.y + 0.1
+        }
+    }
+}
+
+/// Presses the middle of a piece and lets go.
+fn press_piece(mut p: Panel, i: u64) {
+    let d = piece(i)
+    let x = d.x + d.w * 0.5
+    let y = d.y + d.h * 0.5
+    p.pointer(0, x, y, 0.0, 0)
+    p.pointer(1, x, y, 0.0, 0)
+    p.pointer(2, x, y, 0.0, 0)
+    wait_frames(mut p, 12)
+}
+
+fn drag_piece(mut p: Panel, i: u64, by: f32) {
+    let d = piece(i)
+    let x = d.x + d.w * 0.5
+    let y = d.y + d.h * 0.5
+    p.pointer(0, x, y, 0.0, 0)
+    p.pointer(1, x, y, 0.0, 0)
+    for k in 1..9 { p.pointer(0, x, y - by * k.to_f32() / 8.0, 0.0, 0) }
+    p.pointer(2, x, y - by, 0.0, 0)
+    wait_frames(mut p, 12)
+}
+
+fn drum_mode(mut p: Panel) {
+    let w = widget(W_MODE, 0)
+    p.pointer(1, w.x + 120.0, w.y + 15.0, 0.0, 0)
+    p.pointer(2, w.x + 120.0, w.y + 15.0, 0.0, 0)
+    wait_frames(mut p, 12)
+    assert drumming(p.deep)
+}
+
+fn drum_touch(mut p: Panel) {
+    drum_mode(mut p)
+    let row = 10u64
+    let first = PI_CELL + row * 16
+    press_piece(mut p, first + 3)
+    assert cell_of(p.deep[cell_id(0, row, 3)]).level == 5 && p.pads.lane == 10
+    p.undo()
+    assert p.deep[cell_id(0, row, 3)] == 0.0
+    // a fast hand from the first step to the last fills them all
+    let a = piece(first)
+    let b = piece(first + 15)
+    p.pointer(1, a.x + 5.0, a.y + 5.0, 0.0, 0)
+    p.pointer(0, b.x + 5.0, b.y + 5.0, 0.0, 0)
+    p.pointer(2, b.x + 5.0, b.y + 5.0, 0.0, 0)
+    for s in 0..16 { assert cell_of(p.deep[cell_id(0, row, s)]).level == 5 }
+    wait_frames(mut p, 12)
+    // and it comes off in one go
+    p.undo()
+    for s in 0..16 { assert p.deep[cell_id(0, row, s)] == 0.0 }
+    p.redo()
+    assert cell_of(p.deep[cell_id(0, row, 15)]).level == 5
+
+    press_piece(mut p, PI_MUTE + 1)
+    assert !lane_heard(p.deep, 1) && lane_heard(p.deep, 0)
+    press_piece(mut p, PI_SOLO + 2)
+    assert !lane_heard(p.deep, 0) && lane_heard(p.deep, 2)
+    drag_piece(mut p, PI_DIAL + 1, 30.0)
+    assert p.deep[lane_id(10, L_PAN)] > 0.6
+    drag_piece(mut p, PI_DIAL + 8, 30.0)
+    assert p.deep[B_DRIVE] > deep_rest(B_DRIVE)
+
+    // copy a, turn to c, paste
+    press_piece(mut p, PI_TOOL + 2)
+    press_piece(mut p, PI_PART + 2)
+    assert p.part() == 2 && !p.filled(2)
+    press_piece(mut p, PI_TOOL + 3)
+    for i in 0..176 { assert p.deep[cell_id(2, 0, 0) + i] == p.deep[cell_id(0, 0, 0) + i] }
+    press_piece(mut p, PI_TOOL + 1)
+    assert !p.filled(2) && p.filled(0)
+    p.undo()
+    assert p.filled(2)
+    assert p.key(52, 1) == 1 && p.part() == 3
+    // the dice always throw something
+    press_piece(mut p, PI_TOOL)
+    assert p.filled(3)
+
+    press_piece(mut p, PI_COUNT + 11)
+    assert part_len(p.deep, 3) == 12
+    press_piece(mut p, PI_KIT + 1)
+    assert choice(p.deep[B_KIT], KIT_COUNT) == 1
+    for g in 0..GROOVE_COUNT { press_piece(mut p, PI_BEAT + 1) }
+    press_piece(mut p, PI_MODE)
+    assert !drumming(p.deep)
+}
+
+fn drum_sides(mut p: Panel) {
+    drum_mode(mut p)
+    p.pads.lane = 3
+    let id = p.cell_here(3, 6)
+    let key = PI_STEP + 6
+    press_piece(mut p, key)
+    assert cell_of(p.deep[id]).level == 5
+    drag_piece(mut p, key, 60.0)
+    assert cell_of(p.deep[id]).level == 7
+    press_piece(mut p, PI_TAB + 1)
+    press_piece(mut p, key)
+    press_piece(mut p, key)
+    assert cell_of(p.deep[id]).again == 2 && cell_of(p.deep[id]).level == 7
+    press_piece(mut p, PI_TAB + 2)
+    press_piece(mut p, key)
+    assert cell_of(p.deep[id]).luck == 1
+    press_piece(mut p, PI_TAB + 3)
+    drag_piece(mut p, key, -60.0)
+    assert cell_of(p.deep[id]).nudge == -3
+    press_piece(mut p, PI_TAB)
+    press_piece(mut p, key)
+    assert p.deep[id] == 0.0
+}
+
+/// Reads the file back: hits of a drum at a tick, and the length.
+struct Paper { hits: i32, offs: i32, at: i32, vel: i32, end: i32 }
+
+fn read_paper(b: [u8], n: u64, note: i32, tick: i32) -> Paper {
+    let r = Paper { hits: 0, offs: 0, at: 0, vel: 0, end: 0 }
+    let i = 22u64
+    let now = 0i32
+    while i < n {
+        let t = 0i32
+        loop {
+            let v = b[i].to_i32()
+            i += 1
+            t = t * 128 + v % 128
+            if v < 128 { break }
+        }
+        now += t
+        let k = b[i].to_i32()
+        if k == 255 {
+            if b[i + 1].to_i32() == 47 { r.end = now }
+            i += 3 + b[i + 2].to_u64()
+            continue
+        }
+        assert k == 153 || k == 137
+        assert b[i + 1].to_i32() < 128 && b[i + 2].to_i32() < 128
+        if k == 153 { r.hits += 1 } else { r.offs += 1 }
+        if k == 153 && b[i + 1].to_i32() == note && now == tick {
+            r.at += 1
+            r.vel = b[i + 2].to_i32()
+        }
+        i += 3
+    }
+    assert i == n
+    r
+}
+
+fn drum_paper(mut p: Panel) {
+    drum_mode(mut p)
+    p.set(P_SWING, 0.5)
+    p.put(cell_id(0, 7, 1), Cell { level: 7, again: 1, luck: 0, nudge: 1 }.value())
+    let none: [u8; 0] = []
+    let n = p.drum_file(mut none).to_u64()
+    let b = Vec.zeroed_u8(n)
+    assert p.drum_file(mut b).to_u64() == n
+    let size = b[18].to_u64() * 16777216 + b[19].to_u64() * 65536 + b[20].to_u64() * 256 + b[21].to_u64()
+    assert size == n - 22
+    // the second step swings a quarter late and is nudged an eighth, and hits twice
+    let r = read_paper(b, n, 49, 165)
+    assert r.at == 1 && r.vel == 127 && r.end == 1920 && r.hits == r.offs && r.hits > 5
+    assert read_paper(b, n, 49, 225).at == 1
+    // a chain is written from end to end
+    p.put(B_CHAIN, 1.0)
+    let m = p.drum_file(mut none).to_u64()
+    let c = Vec.zeroed_u8(m)
+    p.drum_file(mut c)
+    assert read_paper(c, m, 36, 1920).end == 1920 * (choice(p.deep[B_CHAIN_LEN], CHAIN) + 1)
+    assert read_paper(c, m, 36, 1920).at == 1
+}
+
+fn drum_notes(mut p: Panel) {
+    drum_mode(mut p)
+    let tele = [0.0f32; 448]
+    // hits before recording are only heard
+    tele[441] = 1.0
+    tele[442] = 14.0
+    p.write_down(tele)
+    let id = cell_id(1, 9, 5)
+    p.pads.rec = 1
+    tele[441] = 2.0
+    tele[443] = 2766.0
+    p.write_down(tele)
+    assert cell_of(p.deep[id]).level == 6
+    p.put(id, 0.0)
+    p.write_down(tele)
+    assert p.deep[id] == 0.0
+}
+
+fn drum_dirt(mut p: Panel, seed: u64) {
+    drum_mode(mut p)
+    let s = seed
+    for i in 0..160 {
+        s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let x = ((s >> 33u64) % 1400u64).to_f32() - 100.0
+        let y = ((s >> 21u64) % 1000u64).to_f32() - 100.0
+        p.pointer(((s >> 50u64) % 5u64).to_i32(), x, y, ((s >> 12u64) % 9u64).to_f32() - 4.0, ((s >> 8u64) % 2u64).to_i32())
+        if i % 7 == 0 { p.key(((s >> 40u64) % 128u64).to_i32(), ((s >> 9u64) % 2u64).to_i32()) }
+        if i % 40 == 0 { p.blur() }
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+    }
+    for i in 0..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+    for i in 0..74 { assert p.params[i] >= 0.0 && p.params[i] <= 1.0 }
+}
