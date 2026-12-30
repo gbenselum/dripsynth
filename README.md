@@ -3,9 +3,9 @@
 <p align="center"><b>A small synthesizer with two big engines and a drop who sings along.</b><br>
 557 sounds · 12 drum kits · 4 skins · MIDI · an app and a VST3 plugin, written in <a href="https://blood-lang.org">Blood</a></p>
 
-<p align="center"><a href="media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in its four skins, then opening its library of sounds"></a></p>
+<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in its four skins, then opening its library of sounds"></a></p>
 
-<p align="center"><b><a href="media/drip.mp4">▶ Watch it with sound</a></b> (35 seconds)<br>
+<p align="center"><b><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4">▶ Get the video with sound</a></b> (35 seconds, 6 MB)<br>
 Every sound in the song is drip: 15 of them, mixed together.</p>
 
 It has two engines and one big slider that morphs between them:
@@ -17,20 +17,20 @@ Around them are a 16-step pattern, an arpeggiator, chords, echo and reverb.
 
 ## Listen
 
-One sound from each bank, straight out of one drip. Press a picture to play it.
+One sound from each bank, straight out of one drip. Press a picture to download its clip (under 1 MB each).
 
 <table>
 <tr>
-<td align="center" width="25%"><a href="media/drip-bank.mp4"><img src="media/drip-bank.jpg" alt="Play drip: rainy arcade, and the big slider"></a><br><b>drip</b><br>rainy arcade, and the big slider</td>
-<td align="center" width="25%"><a href="media/fm-83.mp4"><img src="media/fm-83.jpg" alt="Play fm 83: e.piano 1"></a><br><b>fm 83</b><br>e.piano 1</td>
-<td align="center" width="25%"><a href="media/poly-84.mp4"><img src="media/poly-84.jpg" alt="Play poly 84: moving strings"></a><br><b>poly 84</b><br>moving strings</td>
-<td align="center" width="25%"><a href="media/pocket.mp4"><img src="media/pocket.jpg" alt="Play pocket: paperclip"></a><br><b>pocket</b><br>paperclip</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip-bank.mp4"><img src="media/drip-bank.jpg" alt="Clip of drip: rainy arcade, and the big slider"></a><br><b>drip</b><br>rainy arcade, and the big slider</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/fm-83.mp4"><img src="media/fm-83.jpg" alt="Clip of fm 83: e.piano 1"></a><br><b>fm 83</b><br>e.piano 1</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/poly-84.mp4"><img src="media/poly-84.jpg" alt="Clip of poly 84: moving strings"></a><br><b>poly 84</b><br>moving strings</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/pocket.mp4"><img src="media/pocket.jpg" alt="Clip of pocket: paperclip"></a><br><b>pocket</b><br>paperclip</td>
 </tr>
 <tr>
-<td align="center" width="25%"><a href="media/chip.mp4"><img src="media/chip.jpg" alt="Play chip: hero theme"></a><br><b>chip</b><br>hero theme</td>
-<td align="center" width="25%"><a href="media/neon.mp4"><img src="media/neon.jpg" alt="Play neon: neon runner"></a><br><b>neon</b><br>neon runner</td>
-<td align="center" width="25%"><a href="media/beats.mp4"><img src="media/beats.jpg" alt="Play beats: kit neon night"></a><br><b>beats</b><br>kit neon night</td>
-<td align="center" width="25%"><a href="media/more-fm.mp4"><img src="media/more-fm.jpg" alt="Play more fm: harp 1 b"></a><br><b>more fm</b><br>harp 1 b</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/chip.mp4"><img src="media/chip.jpg" alt="Clip of chip: hero theme"></a><br><b>chip</b><br>hero theme</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/neon.mp4"><img src="media/neon.jpg" alt="Clip of neon: neon runner"></a><br><b>neon</b><br>neon runner</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/beats.mp4"><img src="media/beats.jpg" alt="Clip of beats: kit neon night"></a><br><b>beats</b><br>kit neon night</td>
+<td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/more-fm.mp4"><img src="media/more-fm.jpg" alt="Clip of more fm: harp 1 b"></a><br><b>more fm</b><br>harp 1 b</td>
 </tr>
 </table>
 
