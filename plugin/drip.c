@@ -139,7 +139,19 @@ static void look(Drip *d) {
     atomic_flag_clear_explicit(&d->looking, memory_order_release);
 }
 
-// Does what MIDI came to mean, and tells the panel and the host of the knobs that moved.
+// MIDI moved a knob: the panel and the host should know.
+static void heard(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at, int slot, float value) {
+    atomic_store_explicit(&d->values[slot], value, memory_order_relaxed);
+    atomic_store(&d->turned[slot], true);
+    atomic_store(&d->any_turned, true);
+    struct Steinberg_Vst_IParameterChanges *c = data ? data->outputParameterChanges : NULL;
+    Steinberg_Vst_ParamID tag = id_of(slot);
+    i32 index = 0;
+    struct Steinberg_Vst_IParamValueQueue *q = c ? c->lpVtbl->addParameterData(c, &tag, &index) : NULL;
+    if (q) q->lpVtbl->addPoint(q, at, value, &index);
+}
+
+// Does what MIDI came to mean.
 static void hear(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at) {
     float out[2];
     for (int kind; (kind = drip_midi_poll(d->ears, out, 2)) != 0;) {
@@ -152,22 +164,16 @@ static void hear(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at) {
         }
         drip_midi_apply(d->engine, kind, id, out[1]);
         if (kind != 1 && kind != 10) continue;
-        // A sound that a keyboard picked is one of the library, where the deep values rest.
-        for (int i = 0; kind == 10 && id == P_PRESET && i < (int)drip_deep_sound(); i++) {
+        heard(d, data, at, id, out[1]);
+        // A sound of the library that a keyboard picked has its deep values at rest. One of yours
+        // is in the panel's book, so that brings them.
+        bool ours = kind == 10 && id == P_PRESET && (int)(out[1] * (drip_param_choices(P_PRESET) - 1) + 0.5f) < (int)drip_preset_count();
+        for (int i = 0; ours && i < (int)drip_deep_sound(); i++) {
             float rest = drip_deep_rest(i);
             if (atomic_load_explicit(&d->values[PARAMS + i], memory_order_relaxed) == rest) continue;
-            atomic_store_explicit(&d->values[PARAMS + i], rest, memory_order_relaxed);
-            atomic_store(&d->turned[PARAMS + i], true);
             drip_deep(d->engine, i, rest);
+            heard(d, data, at, PARAMS + i, rest);
         }
-        atomic_store_explicit(&d->values[id], out[1], memory_order_relaxed);
-        atomic_store(&d->turned[id], true);
-        atomic_store(&d->any_turned, true);
-        struct Steinberg_Vst_IParameterChanges *c = data ? data->outputParameterChanges : NULL;
-        Steinberg_Vst_ParamID tag = (uint32_t)id;
-        i32 index = 0;
-        struct Steinberg_Vst_IParamValueQueue *q = c ? c->lpVtbl->addParameterData(c, &tag, &index) : NULL;
-        if (q) q->lpVtbl->addPoint(q, at, out[1], &index);
     }
 }
 
@@ -991,10 +997,17 @@ static void book_load(Editor *e) {
     size_t n;
     unsigned char *bytes = file_read(path, &n);
     if (!bytes) return;
-    drip_panel_take(&e->panel, bytes, n);
+    // A broken file is kept beside the next one, as someone may still save what is in it.
+    if (drip_panel_restore(&e->panel, bytes, n) < 0 && file_own(path, NULL, "sounds broken.drip")) file_replace(path, bytes, n);
     free(bytes);
-    float out[2];
-    while (drip_panel_poll(&e->panel, out, 2)); // nothing changed that anyone must hear of
+}
+
+// Another drip that is open may have saved a sound.
+static void book_follow(Editor *e, double now) {
+    char path[PATH_ROOM];
+    if (now < e->looked + 2) return;
+    e->looked = now;
+    if (!drip_panel_typing(&e->panel) && book_path(path) && file_changed(path) != e->book) book_load(e);
 }
 
 // A dragged file has to stay after the drag, as nobody says when a host has read it.
@@ -1132,6 +1145,7 @@ Picture editor_tick(Editor *e) {
         window_letters(e->window, drip_panel_typing(&e->panel));
     }
     editor_drain(e);
+    book_follow(e, now);
     return (Picture){e->front, e->w, e->h, e->rects, count};
 }
 

@@ -1,0 +1,24 @@
+namespace drip
+
+fn same(a: Label, b: Label) -> bool {
+    if a.n != b.n { return false }
+    for i in 0..a.n { if a.b[i] != b.b[i] { return false } }
+    true
+}
+
+test "no two things a host can automate have the same name" {
+    let names: [Label; 714] = [label(); 714]
+    for i in 0..74 { names[i].add(HOST_NAMES[i]) }
+    for i in 0..640 { deep_name(i, mut names[74 + i]) }
+    for i in 0..714 {
+        assert i >= 74 || names[i].n > 0
+        for j in 0..i { assert names[i].n == 0 || !same(names[i], names[j]) }
+    }
+}
+
+test "every value has a folder" {
+    for i in 0u64..714u64 {
+        let g = host_group(i)
+        assert g >= 0 && g < 8
+    }
+}
