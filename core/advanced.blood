@@ -84,11 +84,11 @@ fn dial_text(d: Dial, v: f32, mut l: Label) {
     if d.id >= 0 { deep_text(d.id.to_u64(), v, mut l) } else { describe((-1 - d.id).to_u64(), v, mut l) }
 }
 
-/// Where a dial rests: where the sound has a parameter, and where a deep value changes nothing.
+/// Where a dial rests: where the sound has it.
 fn Panel.rest_of(p: Panel, d: Dial) -> f32 {
-    if d.id >= 0 { return deep_rest(d.id.to_u64()) }
+    if d.id >= 0 { return p.deep_home(d.id.to_u64()) }
     let row: [f32; 74] = [0.0; 74]
-    preset(choice(p.params[P_PRESET], SOUND_SLOTS), mut row)
+    p.sound_rest(mut row)
     row[(-1 - d.id).to_u64()]
 }
 
@@ -201,6 +201,7 @@ fn Panel.tinker(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
     p.hot = -1
     if kind == DOWN || kind == DOUBLE {
         p.drop_dial()
+        p.stop_typing()
         let on = p.touch_at(x, y)
         p.hand = on
         p.over = on
@@ -313,7 +314,7 @@ fn Panel.draw_dial(p: Panel, mut fb: [u32], c: Canvas, z: Palette, i: u64) {
             let n = dial_choices(d)
             let cx = d.x + d.w * 0.5
             let cy = d.y + 26.0
-            let half = p.rest_of(d) == 0.5 && n == 0
+            let half = (if d.id >= 0 { deep_rest(d.id.to_u64()) } else { p.rest_of(d) }) == 0.5 && n == 0
             fill_circle(mut fb, c, cx, cy, 17.0, z.deep, if over { 0.95 } else { 0.6 })
             let dots = if n > 1 && n < 16 { n } else { 13 }
             for k in 0..dots {
