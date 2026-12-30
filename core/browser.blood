@@ -13,10 +13,10 @@ const COLUMNS: i32 = 6
 const ROW_H: f32 = 24.4
 const COLUMN_W: f32 = 178.0
 
-const TABS: i32 = 9
-const T_MORE: i32 = 8
-const TAB_NAMES: [str; 9] = ["all", "drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more knobs"]
-const TAB_X: [f32; 10] = [66.0, 122.0, 196.0, 256.0, 338.0, 440.0, 522.0, 606.0, 700.0, 852.0]
+const TABS: i32 = 10
+const T_MORE: i32 = 9
+const TAB_NAMES: [str; 10] = ["all", "drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more fm", "more knobs"]
+const TAB_X: [f32; 11] = [66.0, 114.0, 176.0, 252.0, 346.0, 434.0, 502.0, 574.0, 654.0, 748.0, 874.0]
 const CHIP_X: [f32; 14] = [66.0, 112.0, 174.0, 234.0, 291.0, 352.0, 420.0, 502.0, 570.0, 622.0, 695.0, 744.0, 786.0, 852.0]
 
 /// The parameters on the last tab.
@@ -79,6 +79,7 @@ fn Panel.find(mut p: Panel) {
 }
 
 fn Panel.open_library(mut p: Panel) {
+    p.stop_learning()
     p.open = 1
     p.over = 0
     p.hand = 0
@@ -88,6 +89,7 @@ fn Panel.open_library(mut p: Panel) {
 }
 
 fn Panel.shut_library(mut p: Panel) {
+    p.stop_learning()
     if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
     p.open = 0
@@ -244,11 +246,9 @@ fn family_tone(z: Palette, k: i32) -> Rgb {
 }
 
 fn Panel.draw_library(p: Panel, mut fb: [u32], full: Canvas) {
-    let look = skin(full.skin)
-    let z = look.screen
+    let z = skin(full.skin).screen
     let c = full.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
-    fill_box(mut fb, c, SHEET_X - 3.0, SHEET_Y - 3.0, SHEET_W + 6.0, SHEET_H + 6.0, 17.0, mix(z.ink, z.deep, 0.35), 1.0)
-    fill_box(mut fb, c, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 14.0, z.ink, 1.0)
+    draw_sheet(mut fb, c, z)
 
     for k in 0..TABS {
         let i = k.to_u64()
@@ -258,10 +258,7 @@ fn Panel.draw_library(p: Panel, mut fb: [u32], full: Canvas) {
         if on || over { fill_box(mut fb, c, TAB_X[i], 57.0, w, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
         text_mid(mut fb, c, TAB_NAMES[i], TAB_X[i] + w * 0.5, 77.2, 10.4, 2.4, if on { z.ink } else { z.light }, 1.0)
     }
-    let a = if p.over == O_CLOSE { 1.0 } else { 0.65 }
-    line(mut fb, c, 1118.0, 65.0, 1132.0, 79.0, 3.2, z.light, a)
-    line(mut fb, c, 1132.0, 65.0, 1118.0, 79.0, 3.2, z.light, a)
-    fill_box(mut fb, c, 66.0, 93.5, 1068.0, 1.4, 0.6, z.deep, 0.9)
+    p.draw_sheet_top(mut fb, c, z, "library")
 
     if p.tab == T_MORE { return p.draw_more(mut fb, c, z) }
 

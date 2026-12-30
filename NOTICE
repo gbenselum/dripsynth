@@ -1,0 +1,23 @@
+drip
+====
+
+`core/classic.blood` is a Blood version of parts of the FM engine "msfa" (Music Synthesizer for
+Android), as found in Dexed: https://github.com/asb2m10/dexed, in source/msfa.
+
+    Copyright 2012-2013 Google Inc.
+    Copyright 2016-2025 Pascal Gauthier.
+    Copyright 2019 Jean Pierre Cimalando.
+
+It is used under the Apache License, Version 2.0, in licenses/Apache-2.0.txt. It has been changed:
+rewritten in another language, put into drip's own voices and effects, and voices that would never
+fall silent now fade. Nothing was taken from the parts of Dexed under the GPL.
+
+The voices in `core/bank_fm.blood`, `core/bank_fm2.blood` and `core/bank_poly.blood` are the
+settings of the factory sounds of two keyboards from 1983 and 1984, written in drip's own form.
+The synthesizer that plays the poly voices, `core/poly.blood`, was written for drip and tuned by
+measuring the sound of KR-106 (https://github.com/kayrockscreenprinting/ultramaster_kr106). It
+holds no code from it.
+
+drip is not made, sponsored or approved by Yamaha, Roland, Akai, M-VAVE or any other maker of the
+instruments it can sound like or connect to. Their names belong to them, and are used only to say
+what drip works with.

@@ -13,6 +13,10 @@ pub struct Engine {
     target: [f32; 74],
     now: [f32; 74],
     bend: f32,
+    /// The modulation wheel, pressure and expression: where they are, and where they go.
+    play: [f32; 3],
+    play_to: [f32; 3],
+    clock_bpm: f32,
     lfo: f32,
     last_pitch: f32,
     /// Sequencer position in sixteenth notes.
@@ -59,6 +63,8 @@ pub fn Engine.init(mut e: Engine, sr: f32) {
     e.seq_note = -1
     e.arp_note = -1
     e.host_bpm = 0.0
+    e.play[2] = 1.0
+    e.play_to[2] = 1.0
     e.fx.seed = 77u32
     e.fx.echo_time = e.sr * 0.3
     for i in 0..VOICES { e.voices[i].seed = 1234567u32.wrapping_mul(i.to_u32() + 1u32) | 1u32 }
@@ -379,6 +385,7 @@ pub const ECHO_STEPS: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]
 /// Turns the knobs into numbers the voices can use.
 fn Engine.block(mut e: Engine, n: u64) -> Block {
     for i in 0..P_COUNT { if is_smooth(i) { e.now[i] += (e.target[i] - e.now[i]) * 0.06 } }
+    for i in 0..3 { e.play[i] += (e.play_to[i] - e.play[i]) * 0.06 }
     let p = e.now
     let dt = n.to_f32() / e.sr
     let hz = 0.08 * std.f32.exp2(p[P_RATE] * 7.6)
@@ -391,6 +398,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
     let glide = p[P_GLIDE]
     let push = p[P_BEND] * 2.0 - 1.0
     let amp_mode = choice(e.target[P_VCA], 4)
+    let hand = wave * (e.play[0] * e.play[0] * 0.8 + e.play[1] * e.play[1] * 0.2)
     Block {
         sr: e.sr,
         dt: dt,
@@ -413,7 +421,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         sub: p[P_SUB],
         noise: p[P_NOISE] * p[P_NOISE] * 0.8,
         width: if e.target[P_PWMODE] >= 0.5 { 0.5 - p[P_PWM] * 0.45 } else { std.f32.clamp(0.5 - p[P_PWM] * 0.42 * (0.55 + 0.45 * wave), 0.05, 0.95) },
-        cutoff: p[P_CUTOFF],
+        cutoff: p[P_CUTOFF] + e.play[1] * 0.1,
         reso: p[P_RESO],
         env: p[P_ENV] * p[P_ENV] * 8.0,
         hpf: p[P_HPF],
@@ -421,7 +429,8 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         ed: 0.03 + p[P_DEC] * p[P_DEC] * p[P_DEC] * 14.0,
         es: p[P_SUS],
         er: 0.02 + p[P_REL] * p[P_REL] * p[P_REL] * 12.0,
-        vib: wave * p[P_VIB] * p[P_VIB] * 1.5,
+        vib: wave * p[P_VIB] * p[P_VIB] * 1.5 + hand,
+        hand,
         wah: wave * p[P_WAH] * 2.2,
         glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * 0.35)) },
         bend: e.bend,
@@ -453,6 +462,8 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
         let poly = e.poly
         let now = e.now
         let q = poly_block(mut e.sway, poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
+        q.vib += b.hand
+        q.code += e.play[1] * 1600.0
         let two: [f32; 32] = [0.0; 32]
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
@@ -477,7 +488,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) {
             space: e.now[P_SPACE],
             size: e.now[P_SIZE],
             poly: poly.on == 1,
-            gain: volume * volume * 1.9 * std.f32.exp2((e.now[P_TRIM] - 0.5) * 8.0),
+            gain: e.play[2] * e.play[2] * volume * volume * 1.9 * std.f32.exp2((e.now[P_TRIM] - 0.5) * 8.0),
         }
         run_effects(mut e.fx, rack, mut l, mut r, n)
         for i in 0..n {

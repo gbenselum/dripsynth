@@ -26,7 +26,7 @@ app() {
 
 bundle() { # folder, name, file
     mkdir -p "out/drip.vst3/Contents/$1" out/drip.vst3/Contents/Resources
-    cp plugin/vst3_c_api.LICENSE.txt out/drip.vst3/Contents/Resources/
+    cp plugin/vst3_c_api.LICENSE.txt NOTICE licenses/Apache-2.0.txt out/drip.vst3/Contents/Resources/
     cp "$3" "out/drip.vst3/Contents/$1/$2"
 }
 

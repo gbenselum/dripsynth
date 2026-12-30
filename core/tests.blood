@@ -87,3 +87,34 @@ test "every key answers at its own place on every skin" {
         }
     }
 }
+
+// what a sound without its own voice leaves behind
+fn no_classic() -> Classic {
+    let op = ClassicOp { rate: [0; 4], level: [0; 4], middle: 0, left: 0, right: 0, left_curve: 0, right_curve: 0, rate_scale: 0, amp_sense: 0, vel_sense: 0, out: 0, fixed: 0, coarse: 0, fine: 0, detune: 0 }
+    Classic { on: 0, ops: [op; 6], pitch_rate: [0; 4], pitch_level: [0; 4], sync: 0, lfo_rate: 0, lfo_delay: 0, lfo_pitch: 0, lfo_amp: 0, lfo_sync: 0, lfo_wave: 0, pitch_sense: 0, transpose: 0 }
+}
+
+test "each fm and poly sound reads its own voice" {
+    let bad = 0i32
+    for n in 0..PRESET_COUNT {
+        let fm = no_classic()
+        let poly = Poly { on: 0, follow: 0.0 }
+        let is_fm = sound_classic(n, mut fm)
+        let is_poly = sound_poly(n, mut poly)
+        let bank = sound_bank(n)
+        if is_fm != (bank == 1 || bank == 7) || is_poly != (bank == 2) { bad += 1 }
+        if is_poly && (poly.on != 1 || poly.follow < 0.0 || poly.follow > 1.0) { bad += 1 }
+        if is_fm {
+            // at least one operator has to be heard, and every setting has to be in its range
+            let loud = 0i32
+            for op in 0..6 {
+                let o = fm.ops[op]
+                loud = std.num.max(loud, o.out)
+                for k in 0..4 { if o.rate[k] < 0 || o.rate[k] > 99 || o.level[k] < 0 || o.level[k] > 99 { bad += 1 } }
+                if o.out > 99 || o.coarse > 31 || o.fine > 99 || o.detune > 14 || o.left_curve > 3 || o.right_curve > 3 { bad += 1 }
+            }
+            if fm.on != 1 || loud < 60 || fm.transpose < 0 || fm.transpose > 48 || fm.lfo_wave > 5 { bad += 1 }
+        }
+    }
+    assert bad == 0
+}

@@ -15,11 +15,11 @@ namespace drip
 pub const SOUND_SLOTS: i32 = 1024
 
 pub const FAMILIES: [str; 12] = ["bass", "lead", "pad", "keys", "pluck", "strings", "brass", "bell", "organ", "arp", "fx", "drum"]
-pub const BANK_COUNT: i32 = 7
-pub const BANK_NAMES: [str; 7] = ["drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats"]
+pub const BANK_COUNT: i32 = 8
+pub const BANK_NAMES: [str; 8] = ["drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more fm"]
 /// The first slot of each bank, and the end. New sounds only ever go at the end of the last bank.
-pub const BANK_START: [i32; 8] = [0, 16, 144, 272, 320, 384, 432, 480]
-pub const PRESET_COUNT: i32 = 480
+pub const BANK_START: [i32; 9] = [0, 16, 144, 272, 320, 384, 432, 480, 557]
+pub const PRESET_COUNT: i32 = 557
 
 /// The line of a sound, or nothing.
 pub fn sound_line(slot: i32) -> str {
@@ -30,7 +30,8 @@ pub fn sound_line(slot: i32) -> str {
     if slot < 320 { return POCKET_BANK[(slot - 272).to_u64()] }
     if slot < 384 { return CHIP_BANK[(slot - 320).to_u64()] }
     if slot < 432 { return NEON_BANK[(slot - 384).to_u64()] }
-    BEATS_BANK[(slot - 432).to_u64()]
+    if slot < 480 { return BEATS_BANK[(slot - 432).to_u64()] }
+    FM2_BANK[(slot - 480).to_u64()]
 }
 
 pub fn sound_bank(slot: i32) -> i32 {

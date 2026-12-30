@@ -7,7 +7,7 @@ It has two engines and one big slider that morphs between them:
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
 
-Around them are 480 sounds, 12 drum kits, a 16-step pattern, an arpeggiator, chords, echo, reverb, and a drop called Drip who sings along.
+Around them are 557 sounds, 12 drum kits, a 16-step pattern, an arpeggiator, chords, echo, reverb, and a drop called Drip who sings along.
 
 ## Play
 
@@ -15,25 +15,46 @@ The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` ch
 
 ## The library
 
-Click the name on the screen to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
+Press **library** under the case, or click the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
 
 | Bank | Sounds | What is in it |
 |---|---|---|
 | **drip** | 16 | drip's own, each with a pattern |
-| **dx** | 128 | One for each factory sound of the DX7: pianos, basses, bells, brass, effects |
-| **juno** | 128 | One for each factory sound of the Juno-106: strings, pads, brass, sweeps |
+| **fm 83** | 128 | The factory sounds of the best-known FM keyboard of 1983: pianos, basses, bells, brass, effects |
+| **poly 84** | 128 | The factory sounds of a much-loved polysynth of 1984: strings, pads, brass, sweeps |
 | **pocket** | 48 | Small, odd and friendly, like a toy you keep in a coat |
 | **chip** | 64 | Old consoles and home computers: square leads, fast arps, coins and jumps |
 | **neon** | 48 | Chiptune meets synthwave: big leads, rolling basses, glitches, city pads |
 | **beats** | 48 | 12 drum kits and 36 single drums and effects |
+| **more fm** | 77 | Later sounds for the same FM keyboard, without those that nearly repeat one in **fm 83** |
 
-The dx and juno sounds follow the original names and order, but they are new sounds made for drip. They hold no data from the originals and will not match them exactly.
+The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
 
 A sound keeps its place in the list for good, so songs you save keep working.
 
+## MIDI
+
+Plug in a keyboard and play. In the app, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
+
+Press **settings** under the case to see what drip hears, and to choose the keyboard, channel, octave, touch, bend range and drum kit for the pads.
+
+To give a knob another job, press a name on the right, then turn the knob. The small **x** forgets it, and **forget all** goes back to the start.
+
+Keys, pitch bend, mod wheel, aftertouch, sustain pedal, volume and the usual knob numbers work with any keyboard. Pads on channel 10 play drums. Program changes pick sounds, and bank select picks the bank. The app can also follow a MIDI clock.
+
+**Akai MPK mini.** drip knows the factory settings. The eight knobs are morph, cutoff, resonance, envelope, attack, release, echo and space.
+
+- On the mk2, knob 1 and the joystick send the same number, so knob 1 is the mod wheel and knob 4 is morph.
+- On the MPK mini IV, the knobs are known only for its DAW program. If they do nothing, teach them.
+- A plugin can't see the name of your keyboard. Pick it once at **made for**.
+
+**M-VAVE FM-1.** Its keys play drip. As it comes from the shop it sends only notes, so its knobs can't move anything. With the free CTL-1 or NOCT FM firmware they can, and drip knows their numbers.
+
+Some hosts keep program changes and a few controllers to themselves.
+
 ## Make a whole song
 
-Put one drip on each track and give each its own sound. A start: a kit from **beats**, a bass from **neon**, strings from **juno**, an electric piano from **dx**, and a lead from **chip**.
+Put one drip on each track and give each its own sound. A start: a kit from **beats**, a bass from **neon**, strings from **poly 84**, an electric piano from **fm 83**, and a lead from **chip**.
 
 Kits put their drums where most drum machines do: 36 kick, 38 snare, 39 clap, 42 closed hat, 46 open hat, 49 crash. Keys below 35 play the kick as a bass.
 
@@ -44,8 +65,8 @@ The pattern plays only when you press play on drip. Arpeggios, echoes and the pa
 Pick one under the case. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
 
 - **plastic** is a white box with a few loud knobs. drip starts with this one.
-- **dx** is dark brown with teal keys, red numbers and a green screen.
-- **juno** is charcoal with red and blue strips, white sliders and bright buttons.
+- **fm 83** is dark brown with teal keys, red numbers and a green screen.
+- **poly 84** is charcoal with red and blue strips, white sliders and bright buttons.
 - **drip** is glossy, red and dripping.
 
 ## Build
@@ -77,3 +98,5 @@ The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xatt
 | `plugin/` | The C layer that hosts call, and one small window file per system. |
 
 `plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH.
+
+The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. drip is not connected to Yamaha, Roland, Akai or M-VAVE.

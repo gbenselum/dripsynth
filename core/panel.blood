@@ -8,6 +8,12 @@ const EV_OFF: i32 = 3
 const EV_BEGIN: i32 = 4
 const EV_END: i32 = 5
 const EV_SKIN: i32 = 6
+/// A MIDI setting changed.
+const EV_RULE: i32 = 7
+/// A parameter waits to be taught a knob, or -1 when none does.
+const EV_LEARN: i32 = 8
+/// An input was picked: 0 for every one. Also asks for MIDI where a page has to.
+const EV_INPUT: i32 = 9
 
 /// Something the panel tells its host: a parameter moved, or a note started or stopped.
 @repr(C)
@@ -22,16 +28,19 @@ struct Mote { x: f32, y: f32, vx: f32, vy: f32, life: f32, tone: f32 }
 @repr(C)
 pub struct Panel {
     params: [f32; 74],
-    shown: [f32; 104],
-    press: [f32; 104],
-    hover: [f32; 104],
-    lit: [f32; 104],
+    /// The MIDI settings, and what the settings screen knows about the keyboard.
+    rules: [i32; 144],
+    link: Link,
+    shown: [f32; 106],
+    press: [f32; 106],
+    hover: [f32; 106],
+    lit: [f32; 106],
     /// The look each control had when it was last painted.
-    seen: [[f32; 4]; 104],
+    seen: [[f32; 4]; 106],
     /// Which skin it wears, and which one is in `back`, plus one.
     skin: i32,
     worn: i32,
-    // the library, when it is open
+    // the sheet that is open: 1 for the library, 2 for the settings
     open: i32,
     tab: i32,
     /// The family it shows, counting from 1, or 0 for every one.
@@ -107,6 +116,7 @@ pub fn Panel.init(mut p: Panel) {
     p.x = 600.0
     p.y = 300.0
     p.seed = 9001u32
+    for i in 0..16 { p.rules[i] = setting_rest(i) }
     for i in 0..WIDGETS { p.shown[i] = p.params[widget(i, p.skin).param] }
     for i in 0..16 { p.memory[i] = choice_value(13, 26) }
 }
@@ -168,15 +178,7 @@ fn Panel.cycle(mut p: Panel, id: u64, by: i32) {
 pub fn Panel.load(mut p: Panel, index: i32) {
     let n = (index % PRESET_COUNT + PRESET_COUNT) % PRESET_COUNT
     let row: [f32; 74] = [0.0; 74]
-    preset(n, mut row)
-    row[P_MASTER] = p.params[P_MASTER]
-    row[P_PLAY] = p.params[P_PLAY]
-    row[P_PRESET] = choice_value(n, SOUND_SLOTS)
-    if n >= 16 {
-        row[P_BPM] = p.params[P_BPM]
-        row[P_SWING] = p.params[P_SWING]
-        for i in P_STEP0..P_TONE { row[i] = p.params[i] }
-    }
+    sound_row(n, p.params, mut row)
     for i in 0..74 { p.set(i, row[i]) }
     if p.open == 1 { p.find() }
     p.focus = -1
@@ -229,9 +231,12 @@ pub fn Panel.pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: 
     p.x = x
     p.y = y
     p.awake_at = p.time
-    if p.open == 1 && p.held < 0 {
+    if p.open > 0 && p.held < 0 {
         // a finger that went down on the library belongs to it until it is lifted
-        if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 { return p.browse(kind, x, y, delta, fine) }
+        if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 {
+            if p.open == 2 { return p.adjust(kind, x, y, delta) }
+            return p.browse(kind, x, y, delta, fine)
+        }
         if p.over > 0 {
             p.over = 0
             p.stale = 1
@@ -317,6 +322,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.lean_v += if p.x > MASCOT_X { -260.0 } else { 260.0 }
         }
         .Library => p.open_library()
+        .Sheet => p.open_sheet(w.index)
         .Key => p.play_key(w.index)
         .Skin => {
             p.wear(w.index)
@@ -591,7 +597,7 @@ fn Panel.look(p: Panel, i: u64) -> Look {
 /// `rects` becomes a changed rectangle: x, y, width and height. Returns how many there are.
 pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32, dt: f32, tele: [f32], mut rects: [i32]) -> i32 {
     let size = (w.to_i64() * h.to_i64()).to_u64()
-    if w < 16 || h < 16 || fb.len() < size || back.len() < size || tele.len() < TELEMETRY || rects.len() < 424 { return 0 }
+    if w < 16 || h < 16 || fb.len() < size || back.len() < size || tele.len() < TELEMETRY || rects.len() < 432 { return 0 }
     let c = canvas(w, h, p.skin)
     let step = std.f32.clamp(dt, 0.0, 0.05)
     p.time += step
@@ -627,6 +633,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             .Voice => { if choice(v, 8) == d.index && choice(p.params[P_TONE], SOUND_SLOTS) == 0 { lit = 1.0 } }
             .Chorus => { if choice(v, 4) & d.index != 0 { lit = 1.0 } }
             .Skin => { if d.index == p.skin { lit = 1.0 } }
+            .Sheet => { if d.index == p.open { lit = 1.0 } }
             .Play => { if v >= 0.5 { lit = 1.0 } }
             .Step => { if tele[1] >= 0.0 && tele[1].to_i32() == d.index { lit = 1.0 } }
             .Key => {
@@ -650,7 +657,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             .Preset | .Library | .Poke | .Nothing => true
             _ => false
         }
-        if quiet || (p.open == 1 && i < W_PLAY) { continue }
+        if quiet || (p.open > 0 && i < W_PLAY) { continue }
         let k = p.look(i)
         let s = p.seen[i]
         let same = (s[0] - k.value).abs() < 0.0012 && (s[1] - k.press).abs() < 0.03 && (s[2] - k.hover).abs() < 0.04 && s[3] == k.lit
@@ -694,11 +701,12 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     // the screen comes alive every frame
     let wants = p.focus >= 0 && (p.time - p.focus_at < 1.5 || (p.held >= 0 && p.held < W_KEY.to_i32()))
     p.focus_in += ((if wants { 1.0 } else { 0.0 }) - p.focus_in) * unit(step * 16.0)
-    if p.open == 1 {
+    p.watch()
+    if p.open > 0 {
         if fresh || p.stale == 1 {
             let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
             restore(mut fb, back, r)
-            p.draw_library(mut fb, c)
+            if p.open == 2 { p.draw_settings(mut fb, c) } else { p.draw_library(mut fb, c) }
             if p.skin == DX { draw_crystals(mut fb, c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
             count = add_rect(mut rects, count, r)
             p.stale = 0

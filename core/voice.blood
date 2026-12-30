@@ -96,6 +96,8 @@ pub struct Block {
     es: f32,
     er: f32,
     vib: f32,
+    /// The part of the vibrato that comes from the player's hand.
+    hand: f32,
     wah: f32,
     glide: f32,
     bend: f32,
