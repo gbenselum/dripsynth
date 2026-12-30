@@ -595,10 +595,11 @@ fn answers_all(mut p: Panel) {
     assert p.playing() == 0 && at_rest(p)
 }
 
-test "a program change puts the deep values of the sound to rest" {
+/// Which deep values a program change puts to rest.
+fn rested(program: i32) -> [bool; 640] {
     let m = plug()
     m.byte(0xc0, 0.0)
-    m.byte(5, 0.0)
+    m.byte(program, 0.0)
     let seen: [bool; 640] = [false; 640]
     loop {
         let e = m.poll()
@@ -607,6 +608,19 @@ test "a program change puts the deep values of the sound to rest" {
         assert e.value == deep_rest(e.id.to_u64())
         seen[e.id.to_u64()] = true
     }
+    seen
+}
+
+test "a program change puts the deep values of the sound to rest" {
+    let seen = rested(40)
     // those of the song stay as they are
     for i in 0..DEEP { assert seen[i] == (i < D_PATTERN) }
+}
+
+test "a program change to a sound with its own tune makes the steps plain" {
+    let seen = rested(5)
+    for i in 0..DEEP {
+        let plain = i == D_LEN || (i >= D_LOUD && i < D_LOUD + 16) || (i >= D_FEEL && i < D_FEEL + 16)
+        assert seen[i] == (i < D_PATTERN || plain)
+    }
 }

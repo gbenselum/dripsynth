@@ -578,12 +578,21 @@ fn Midi.load(mut m: Midi, index: i32) {
     }
     let row: [f32; 74] = [0.0; 74]
     sound_row(index, m.values, mut row)
+    let tune = false
+    for i in P_STEP0..P_TONE { if row[i] != m.values[i] { tune = true } }
     for i in 0..74 {
         if row[i] == m.values[i] { continue }
         m.values[i] = row[i]
         m.send(M_LOAD, i.to_i32(), row[i])
     }
     for i in 0..D_PATTERN { m.send(M_DEEP, i.to_i32(), deep_rest(i)) }
+    // a tune the sound brings is sixteen plain steps
+    if !tune { return }
+    m.send(M_DEEP, D_LEN.to_i32(), deep_rest(D_LEN))
+    for i in 0..16 {
+        m.send(M_DEEP, (D_LOUD + i).to_i32(), deep_rest(D_LOUD + i))
+        m.send(M_DEEP, (D_FEEL + i).to_i32(), deep_rest(D_FEEL + i))
+    }
 }
 
 /// Where the knobs go for a sound. The volume and the play button stay as they are, and so does
