@@ -247,6 +247,10 @@ Every push is built and tried on Windows, Mac and Linux by `.github/workflows/bu
 | `web/` | The page around the WebAssembly build. |
 | `plugin/` | The C layer that hosts call: `drip.c` is the VST3 plugin, `clap.c` and `au.c` translate for the other two, and there is one small window file per system. |
 
+## License
+
+drip is under the [MIT license](LICENSE). The parts that came from others keep their own:
+
 `plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH. `plugin/clap/` holds the headers of [CLAP](https://github.com/free-audio/clap) 1.2.6, under the license in that folder.
 
 The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Korg, Moog Music, Akai or M-VAVE.

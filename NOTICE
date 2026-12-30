@@ -1,6 +1,8 @@
 drip
 ====
 
+drip is under the MIT license, in LICENSE. The parts named below that came from others keep their own.
+
 `core/classic.blood` is a Blood version of parts of the FM engine "msfa" (Music Synthesizer for
 Android), as found in Dexed: https://github.com/asb2m10/dexed, in source/msfa.
 

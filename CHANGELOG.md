@@ -6,6 +6,7 @@
 - Every button is on the case now. The one in the top right corner opens a menu with **synth**, **mono** and **drums**, the skins, and the way to the sounds, the advanced pages and the settings
 - drip plays in your browser at https://jondot.github.io/dripsynth/, with nothing to download
 - Any computer key can play any note, pad or button: see **keyboard + midi**, then **computer**. It starts with four layouts to pick from
+- drip is under the MIT license
 
 ## 1.2.0
 

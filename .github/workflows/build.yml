@@ -125,7 +125,7 @@ jobs:
               local system=$1 part; shift
               mkdir -p "pack/$system"
               for part in "$@"; do tar -C "pack/$system" -xf "parts/part-$part/part.tar"; done
-              cp .github/INSTALL.txt "pack/$system/"
+              cp .github/INSTALL.txt LICENSE NOTICE "pack/$system/"
               (
                   cd "pack/$system"
                   if [[ $system == mac ]]; then

@@ -33,7 +33,7 @@ app() {
 
 bundle() { # folder, name, file
     mkdir -p "out/drip.vst3/Contents/$1" out/drip.vst3/Contents/Resources
-    cp plugin/vst3_c_api.LICENSE.txt NOTICE licenses/Apache-2.0.txt out/drip.vst3/Contents/Resources/
+    cp plugin/vst3_c_api.LICENSE.txt LICENSE NOTICE licenses/Apache-2.0.txt out/drip.vst3/Contents/Resources/
     cp plugin/clap/LICENSE out/drip.vst3/Contents/Resources/clap.LICENSE.txt
     cp "$3" "out/drip.vst3/Contents/$1/$2"
 }
@@ -117,7 +117,7 @@ mac_about() { # format, bundle
 
 mac_bundle() { # format, bundle, file
     mkdir -p "$2/Contents/MacOS" "$2/Contents/Resources"
-    cp plugin/vst3_c_api.LICENSE.txt NOTICE licenses/Apache-2.0.txt "$2/Contents/Resources/"
+    cp plugin/vst3_c_api.LICENSE.txt LICENSE NOTICE licenses/Apache-2.0.txt "$2/Contents/Resources/"
     cp plugin/clap/LICENSE "$2/Contents/Resources/clap.LICENSE.txt"
     cp "$3" "$2/Contents/MacOS/drip"
     mac_about "$1" "$2"
