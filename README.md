@@ -8,6 +8,8 @@
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4">▶ Get the video with sound</a></b> (35 seconds, 6 MB)<br>
 Every sound in the song is drip: 15 of them, mixed together.</p>
 
+<p align="center"><b><a href="https://jondot.github.io/dripsynth/">▶ Play drip in your browser</a></b></p>
+
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/releases/latest">⬇ Download drip</a></b><br>
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · Plugin for
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a>,
