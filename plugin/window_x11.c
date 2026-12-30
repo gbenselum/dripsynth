@@ -20,6 +20,22 @@
 
 const char *const WINDOW_TYPE = "X11EmbedWindowID";
 
+// The newest fmodf would keep drip off systems older than 2023, so ask for the first one. The linker
+// sends every call here.
+#ifdef __GLIBC__
+#ifdef __x86_64__
+__asm__(".symver first_fmodf, fmodf@GLIBC_2.2.5");
+#else
+__asm__(".symver first_fmodf, fmodf@GLIBC_2.17");
+#endif
+float first_fmodf(float, float);
+#else
+float __real_fmodf(float, float);
+#define first_fmodf __real_fmodf
+#endif
+float __wrap_fmodf(float a, float b);
+float __wrap_fmodf(float a, float b) { return first_fmodf(a, b); }
+
 extern char **environ;
 
 // The words of XDND, which is how windows on Linux drag things to each other.

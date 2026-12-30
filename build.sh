@@ -3,7 +3,8 @@
 #
 #   ./build.sh app       out/drip.html, the app: open it in a browser
 #   ./build.sh plugin    out/drip.vst3 for the computer this runs on (Linux, or a Mac with Apple silicon)
-#   ./build.sh linux | windows | mac    adds one system to out/drip.vst3, from x86-64 Linux
+#   ./build.sh linux     adds this Linux computer's kind (Intel/AMD or ARM) to out/drip.vst3
+#   ./build.sh windows | mac    adds one of those, both kinds, from x86-64 Linux
 #
 # Everything needs Blood 0.0.26 (https://blood-lang.org). Linux needs the X11 headers.
 # From Linux, Windows also needs zig 0.17, clang and LLVM 18; the Mac needs those and lld 18.
@@ -17,7 +18,10 @@ export BLOOD_CPU=${BLOOD_CPU:-generic} # so it also runs on computers older than
 
 blood_build() { (cd "$root/core" && blood build drip "$@"); }
 
-header() { blood_build --emit cdylib --emit-header "$work/drip.h" -o "$work/native"; }
+header() {
+    blood_build --emit cdylib --emit-header "$work/drip.h" -o "$work/native"
+    echo "#define DRIP_VERSION \"$(cat VERSION)\"" > "$work/version.h"
+}
 
 app() {
     blood_build --target wasm32-unknown-unknown --emit cdylib -o "$work/drip.wasm"
@@ -36,7 +40,7 @@ linux() {
     blood_build --emit staticlib -o "$dir/core.a"
     ${CC:-cc} -std=c11 -D_GNU_SOURCE -O2 $warn -fPIC -fvisibility=hidden -shared -I"$work" \
         plugin/drip.c plugin/files.c plugin/window_x11.c "$dir/core.a" \
-        -lX11 -lm -lpthread -ldl -Wl,-z,defs -Wl,--exclude-libs,ALL -s -o "$dir/drip.so"
+        -lX11 -lm -lpthread -ldl -Wl,-z,defs -Wl,--exclude-libs,ALL -Wl,--wrap=fmodf -s -o "$dir/drip.so"
     bundle "$(uname -m)-linux" drip.so "$dir/drip.so"
 }
 
@@ -67,20 +71,27 @@ W
     ls "$dir"/objects/*.o > /dev/null
 }
 
-windows() {
-    local dir=$work/windows
-    objects windows-x64 "$dir"
+windows_half() { # Blood's name, zig's name, dlltool's name, the folder
+    local dir=$work/$4
+    objects "windows-$1" "$dir"
     printf '%s\n' 'LIBRARY api-ms-win-core-synch-l1-2-0.dll' EXPORTS WaitOnAddress WakeByAddressSingle WakeByAddressAll > "$dir/sync.def"
-    "$zig" dlltool -m i386:x86-64 -d "$dir/sync.def" -l "$dir/libsync.a"
-    "$zig" cc -target x86_64-windows-gnu -std=c11 -O2 $warn -shared -s -I"$work" \
+    "$zig" dlltool -m "$3" -d "$dir/sync.def" -l "$dir/libsync.a"
+    "$zig" cc -target "$2-windows-gnu" -std=c11 -O2 $warn -shared -s -I"$work" \
         plugin/drip.c plugin/files.c plugin/window_win32.c "$dir"/objects/*.o "$dir/libsync.a" \
         -lgdi32 -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -o "$dir/drip.dll"
-    bundle x86_64-win drip.vst3 "$dir/drip.dll"
+    bundle "$4" drip.vst3 "$dir/drip.dll"
+}
+
+windows() {
+    windows_half x64 x86_64 i386:x86-64 x86_64-win &
+    local other=$!
+    windows_half arm64 aarch64 arm64 arm64-win
+    wait $other
 }
 
 mac_plist() {
     bundle MacOS drip "$1"
-    cp plugin/mac/Info.plist out/drip.vst3/Contents/
+    sed "s/VERSION/$(cat VERSION)/" plugin/mac/Info.plist > out/drip.vst3/Contents/Info.plist
     printf 'BNDL????' > out/drip.vst3/Contents/PkgInfo
 }
 
@@ -137,5 +148,5 @@ case ${1:-} in
     app) app ;;
     linux | windows | mac) header; "$1" ;;
     plugin) header; if [[ $(uname) == Darwin ]]; then mac_here; else linux; fi ;;
-    *) sed -n '2,9s/^# \{0,1\}//p' build.sh; exit 1 ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' build.sh; exit 1 ;;
 esac

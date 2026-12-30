@@ -1,0 +1,14 @@
+drip, a VST3 plugin
+
+Copy the whole drip.vst3 folder here, then scan for plugins in your music program:
+
+  Windows   C:\Program Files\Common Files\VST3
+  Mac       ~/Library/Audio/Plug-Ins/VST3
+  Linux     ~/.vst3
+
+Mac: Apple hasn't checked this plugin. If your Mac refuses it, run this in Terminal:
+  xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3
+
+Linux: opening and saving files needs zenity or kdialog.
+
+https://github.com/jondot/dripsynth

@@ -1,0 +1,171 @@
+# Builds drip for every system, tries each plugin on that system, and turns a tag into a release.
+#
+# To release: set VERSION, write what changed in CHANGELOG.md, then push the tag v<version>.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BLOOD: 0.0.26
+  VST3_SDK: v3.8.1_build_84
+
+jobs:
+  build:
+    name: build ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: app, make: app, on: ubuntu-24.04 }
+          - { part: linux, make: linux, on: ubuntu-24.04 }
+          - { part: linux-arm, make: linux, on: ubuntu-24.04-arm }
+          - { part: windows, make: windows, on: ubuntu-24.04 }
+          - { part: mac, make: mac, on: ubuntu-24.04 }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: A tag must say the same version as the VERSION file
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          [[ $GITHUB_REF_NAME == "v$(cat VERSION)" ]]
+          grep -q "^## $(cat VERSION)$" CHANGELOG.md
+      - name: Get the tools
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18 lld llvm-18 libx11-dev
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q ziglang==0.17.1
+          echo "ZIG=$(echo "$RUNNER_TEMP"/zig/lib/python3*/site-packages/ziglang/zig)" >> "$GITHUB_ENV"
+      - name: Test
+        if: matrix.part == 'app'
+        run: cd core && blood test
+      - name: Build
+        run: ./build.sh ${{ matrix.make }}
+      - name: The app must start in a browser
+        if: matrix.part == 'app'
+        run: |
+          google-chrome --headless --no-sandbox --virtual-time-budget=4000 --window-size=1280,860 --dump-dom "file://$PWD/out/drip.html" > page.txt
+          grep -q '<canvas[^>]* width=' page.txt # the panel gets its size once the sound code runs
+      - name: Systems from 2021 on must be able to load it
+        if: matrix.make == 'linux'
+        run: |
+          newest=$(objdump -T out/drip.vst3/Contents/*-linux/drip.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "$newest"
+          [[ $(printf '%s\n' "$newest" GLIBC_2.34 | sort -V | tail -1) == GLIBC_2.34 ]]
+      - run: tar -C out -cf part.tar $(cd out && ls -d drip.html drip.vst3 2>/dev/null)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "part-${{ matrix.part }}", path: part.tar, retention-days: 3 }
+
+  pack:
+    needs: build
+    runs-on: macos-15 # only a Mac can sign the Mac's folder
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: part-*, path: parts }
+      - name: Make the downloads
+        run: |
+          mkdir -p get
+          pack() { # system, parts
+              local system=$1 part; shift
+              mkdir -p "pack/$system"
+              for part in "$@"; do tar -C "pack/$system" -xf "parts/part-$part/part.tar"; done
+              [[ $system != mac ]] || { codesign --force --sign - pack/mac/drip.vst3; codesign --verify --strict --verbose pack/mac/drip.vst3; }
+              cp .github/INSTALL.txt "pack/$system/"
+              (cd "pack/$system" && zip -qry "$GITHUB_WORKSPACE/get/drip-$system.zip" drip.vst3 INSTALL.txt)
+          }
+          pack windows windows
+          pack mac mac
+          pack linux linux linux-arm
+          tar -C get -xf parts/part-app/part.tar
+          cd get
+          shasum -a 256 drip* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          for z in *.zip; do unzip -l "$z"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: drip, path: get }
+
+  try:
+    name: try on ${{ matrix.on }}
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-2025, system: windows }
+          - { on: windows-11-arm, system: windows }
+          - { on: macos-15, system: mac }
+          - { on: macos-15-intel, system: mac }
+          - { on: ubuntu-22.04, system: linux }
+          - { on: ubuntu-24.04-arm, system: linux }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: validator
+          key: validator-${{ matrix.on }}-${{ env.VST3_SDK }}
+      - name: Build Steinberg's validator
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "$VST3_SDK" https://github.com/steinbergmedia/vst3sdk sdk
+          git -C sdk submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
+          cmake -S sdk -B make -DCMAKE_BUILD_TYPE=Release -DSMTG_ENABLE_VST3_PLUGIN_EXAMPLES=OFF \
+              -DSMTG_ENABLE_VST3_HOSTING_EXAMPLES=ON -DSMTG_ENABLE_VSTGUI_SUPPORT=OFF -DSMTG_CREATE_PLUGIN_LINK=0
+          cmake --build make --config Release --target validator --parallel 4
+          mkdir -p validator
+          find make -type f \( -name validator -o -name validator.exe \) -exec cp {} validator/ \;
+          ls -l validator
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: drip, path: get }
+      - name: Load the plugin and run every check
+        run: |
+          mkdir it
+          if [[ $RUNNER_OS == Windows ]]; then 7z x -oit "get/drip-${{ matrix.system }}.zip" > /dev/null; else unzip -q "get/drip-${{ matrix.system }}.zip" -d it; fi
+          ./validator/validator "$PWD/it/drip.vst3" | tee log.txt
+          grep -q ' 0 tests failed' log.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: drip, path: get }
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd get && sha256sum -c SHA256SUMS.txt)
+          awk -v v="$(cat VERSION)" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
+          printf '\n' >> notes.md
+          cat .github/downloads.md >> notes.md
+          gh release create "$GITHUB_REF_NAME" get/* --verify-tag --title "drip $(cat VERSION)" --notes-file notes.md

@@ -9,6 +9,7 @@
 
 #include "drip.h"
 #include "files.h"
+#include "version.h"
 #include "vst3_c_api.h"
 #include "window.h"
 
@@ -1465,7 +1466,7 @@ static Result CALL factory_class2(void *p, i32 index, struct Steinberg_PClassInf
     strcpy(info->name, "drip");
     strcpy(info->subCategories, "Instrument|Synth");
     strcpy(info->vendor, "drip");
-    strcpy(info->version, "1.0.0");
+    strcpy(info->version, DRIP_VERSION);
     strcpy(info->sdkVersion, "VST 3.7.9");
     return OK;
 }
@@ -1480,7 +1481,7 @@ static Result CALL factory_class_wide(void *p, i32 index, struct Steinberg_PClas
     wide(info->name, "drip", 64);
     strcpy(info->subCategories, "Instrument|Synth");
     wide(info->vendor, "drip", 64);
-    wide(info->version, "1.0.0", 64);
+    wide(info->version, DRIP_VERSION, 64);
     wide(info->sdkVersion, "VST 3.7.9", 64);
     return OK;
 }
