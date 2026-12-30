@@ -268,6 +268,21 @@ const start = async () => {
   files.addEventListener('change', () => { takeFiles(files.files); files.value = ''; });
   // A phone may grey out endings it has never heard of.
   if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip';
+  // Some pages that show drip save files only in their own way, and only of kinds they know. A zip is one.
+  let keeper = null;
+  window.claude?.use?.('downloads').then(k => { keeper = k; }, () => {});
+  const zip = (name, data) => {
+    let crc = -1;
+    for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); }
+    const title = new TextEncoder().encode(name), n = title.length, size = data.length;
+    const all = new Uint8Array(30 + n + size + 46 + n + 22), v = new DataView(all.buffer), two = 30 + n + size, end = two + 46 + n;
+    // the same facts stand before the file and in the list at the end: names in utf-8, stored as they are, 1 january 1980
+    const facts = at => { v.setUint16(at, 20, true); v.setUint16(at + 2, 2048, true); v.setUint16(at + 8, 33, true); v.setUint32(at + 10, ~crc, true); v.setUint32(at + 14, size, true); v.setUint32(at + 18, size, true); v.setUint16(at + 22, n, true); };
+    v.setUint32(0, 0x04034b50, true); facts(4); all.set(title, 30); all.set(data, 30 + n);
+    v.setUint32(two, 0x02014b50, true); v.setUint16(two + 4, 20, true); facts(two + 6); all.set(title, two + 46);
+    v.setUint32(end, 0x06054b50, true); v.setUint16(end + 8, 1, true); v.setUint16(end + 10, 1, true); v.setUint32(end + 12, 46 + n, true); v.setUint32(end + 16, two, true);
+    return all;
+  };
   const saveFile = kind => {
     const data = giveBytes(kind);
     if (!data) return tell('There is nothing to save yet.');
@@ -275,6 +290,9 @@ const start = async () => {
     // only what every system allows in the name of a file
     let name = new TextDecoder().decode(new Uint8Array(w.memory.buffer, mail, n).slice()).replace(/[^\p{L}\p{N} ._+#()-]/gu, ' ').trim();
     if (/^(\.|(con|prn|aux|nul|com\d|lpt\d) *\.)/i.test(name)) name = 'drip ' + name;
+    if (keeper) return keeper.save({ filename: name.replace(/\.\w+$/, '') + '.zip', data: zip(name, data) }).then(
+      () => tell('Saved. Your file is inside the zip.'),
+      e => { if (e?.code !== 'declined') tell('This page could not save the file. Try again in a moment.'); });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.mid') ? 'audio/midi' : 'application/octet-stream' }));
     link.download = name;
