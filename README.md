@@ -116,6 +116,15 @@ Kits put their drums where most drum machines do: 36 kick, 38 snare, 39 clap, 42
 
 The pattern plays only when you press play on drip. Arpeggios, echoes and the pattern follow the tempo of your song.
 
+## In your music program
+
+- **Drums on their own tracks.** The plugin has 11 extra outputs, from kick to shaker. Turn on the ones you want. Those drums then leave the main output and skip drip's effects.
+- **Ducking from another track.** Send a kick to drip's side input, then choose it on the **effects** page.
+- **Automation.** Every setting has a plain name, in groups.
+- **Your own sounds** are shared by every project on the computer.
+
+On Linux, opening and saving files needs `zenity` or `kdialog`.
+
 ## Skins
 
 Pick one under the case. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
