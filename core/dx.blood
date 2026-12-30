@@ -24,6 +24,11 @@ fn dx_case(mut fb: [u32], c: Canvas) {
     let shown: [u64; 5] = [0, 4, 15, 17, 21]
     let left: [f32; 5] = [959.0, 1001.0, 1041.0, 1077.0, 1114.0]
     for n in 0..5 {
+        if c.solo {
+            let shapes: [i32; 5] = [0, 2, 3, 1, 5]
+            wave_mark(mut fb, c, left[n], 76.0, 2.3, shapes[n], false, if n % 2 == 0 { z.deep } else { z.light }, 1.0)
+            continue
+        }
         let algo = ALGORITHMS[shown[n]]
         let row: [i32; 6] = [0; 6]
         let xs: [f32; 6] = [0.0; 6]
@@ -52,25 +57,30 @@ fn dx_case(mut fb: [u32], c: Canvas) {
     fill_box(mut fb, c, 664.0, 138.0, 448.0, 8.0, 2.0, rgb(10.0, 8.0, 8.0), 1.0)
 
     // printed frames: a coloured bar with a word on it
-    dx_frame(mut fb, c, 64.0, 474.0, z.deep, "glass")
-    dx_frame(mut fb, c, 548.0, 588.0, z.warm, "velvet")
-    text_end(mut fb, c, "voices", 276.0, 318.0, 5.4, 1.2, z.ink, 1.0)
-    text(mut fb, c, "chorus", 1077.0, 318.0, 5.4, 1.2, z.ink, 1.0)
+    dx_frame(mut fb, c, 64.0, 474.0, z.deep, either(c, "glass", "oscillators"))
+    dx_frame(mut fb, c, 548.0, 588.0, z.warm, either(c, "velvet", "mixer"))
+    if !c.solo { text_end(mut fb, c, "voices", 276.0, 318.0, 5.4, 1.2, z.ink, 1.0) }
+    solo_words(mut fb, c, z.light, 1.0, z.ink, 318.0)
+    if c.solo {
+        fill_box(mut fb, c, 1058.0, 114.0, 58.0, 18.0, 0.0, FOIL, 1.0)
+        cutoff_word(mut fb, c, 129.0, z.light)
+    }
+    text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 318.0, 5.4, 1.2, z.ink, 1.0)
     step_words(mut fb, c, z.deep)
 
     fill_box(mut fb, c, 171.0, 556.0, 970.0, 142.0, 3.0, rgb(9.0, 8.0, 8.0), 1.0)
     for i in 0..WIDGETS {
-        let w = widget(i, DX)
+        let w = widget(i, DX, c.solo)
         let cx = w.x + w.w * 0.5
         match w.kind {
-            .Knob => text_mid(mut fb, c, KNOB_NAMES[i], cx, w.y + w.h + 13.0, 5.8, 1.2, z.light, 1.0)
+            .Knob => text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + 13.0, 5.8, 1.2, z.light, 1.0)
             .Slider => {
                 fill_box(mut fb, c, cx - 3.0, w.y, 6.0, w.h, 1.5, rgb(10.0, 8.0, 8.0), 1.0)
                 for t in 0..9 {
                     let y = w.y + 8.0 + t.to_f32() * 10.0
                     line(mut fb, c, cx + 6.5, y, cx + (if t % 4 == 0 { 11.0 } else { 9.0 }), y, 0.9, z.light, 0.6)
                 }
-                text_mid(mut fb, c, SLIDER_NAMES[i - W_SLIDER], cx, 454.0, 5.6, 1.15, z.light, 1.0)
+                text_mid(mut fb, c, widget_name(i, c.solo), cx, 454.0, 5.6, 1.15, z.light, 1.0)
             }
             _ => {}
         }
@@ -115,7 +125,7 @@ fn dx_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             let tall = w.h * 0.56
             fill_box(mut fb, c, w.x + 3.6, w.y + 3.6, w.w - 7.2, tall, 2.4, rgb(28.0, 6.0, 5.0), 1.0)
             let l = label()
-            if w.param == P_BPM { l.number(knob_bpm(k.value).to_i32()) } else if w.param == P_TIME || w.param == P_ALGO || w.param == P_GATE { describe(w.param, k.value, mut l) } else { l.number((k.value * 99.0 + 0.5).to_i32()) }
+            if w.param >= AX { solo_dial_text(w.param, k.value, mut l) } else if w.param == P_BPM { l.number(knob_bpm(k.value).to_i32()) } else if w.param == P_TIME || w.param == P_ALGO || w.param == P_GATE { describe(w.param, k.value, mut l) } else { l.number((k.value * 99.0 + 0.5).to_i32()) }
             let size = std.f32.min(w.w * 0.18, (w.w - 11.0) / l.width(1.0))
             let y = w.y + 3.6 + tall * 0.5 + size * 0.5 + size * 0.5
             l.draw(mut fb, c, cx - l.width(size) * 0.5, y, size, size * 0.42, z.hot, 0.25)
@@ -129,7 +139,7 @@ fn dx_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
         }
         .Slider => {
             let y = w.y + 8.0 + (1.0 - k.value) * (w.h - 16.0)
-            let tone = if w.param <= P_PWM { z.deep } else if w.param <= P_HPF { z.warm } else if w.param <= P_REL { z.light } else { z.cool }
+            let tone = if w.index == 0 { z.deep } else if w.index == 1 { z.warm } else if w.index == 2 { z.light } else { z.cool }
             fill_box(mut fb, c, cx - 1.2, y, 2.4, w.y + w.h - y - 1.5, 1.0, tone, 0.9)
             soft_box(mut fb, c, cx - 10.0, y - 4.0, 20.0, 13.0, 3.0, 3.0, night, 0.8)
             lit_box(mut fb, c, cx - 10.0, y - 7.0, 20.0, 14.0, 2.0, shade(rgb(66.0, 60.0, 57.0), k.hover * 0.25, night), rgb(26.0, 23.0, 22.0), 0.8)
@@ -148,6 +158,13 @@ fn dx_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
         .Voice => {
             dx_key(mut fb, c, w, teal, k, on)
             voice_icon(mut fb, c, w.index, cx - 1.5, cy + 2.0, z.ink)
+        }
+        .Wave | .Range | .Toggle => {
+            let small = w.h < 30.0
+            let tone = if small { rgb(98.0, 88.0, 82.0) } else if w.kind == .Range { rgb(58.0, 116.0, 172.0) } else if w.kind == .Wave { teal } else { rgb(186.0, 74.0, 96.0) }
+            dx_key(mut fb, c, w, tone, k, on && !small)
+            if small { return release_words(mut fb, c, w, on, 0.0, z.light, z.hot) }
+            solo_mark(mut fb, c, w, k, cx, cy + 3.0, z.light)
         }
         .Chorus => {
             dx_key(mut fb, c, w, rgb(176.0, 104.0, 112.0), k, on)

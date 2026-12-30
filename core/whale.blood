@@ -1,0 +1,148 @@
+/// Who lives in the screen while the mono voice plays: a whale. It blows as high as the note is
+/// loud, and its spout warms up as the filter opens.
+namespace drip
+
+@derive(Copy)
+struct Hide { light: Rgb, dark: Rgb, belly: Rgb, groove: Rgb }
+
+const HIDES: [Hide; 5] = [
+    Hide { light: Rgb { r: 118.0, g: 178.0, b: 238.0 }, dark: Rgb { r: 40.0, g: 84.0, b: 158.0 }, belly: Rgb { r: 240.0, g: 246.0, b: 250.0 }, groove: Rgb { r: 158.0, g: 190.0, b: 218.0 } },
+    Hide { light: Rgb { r: 84.0, g: 84.0, b: 84.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, belly: Rgb { r: 8.0, g: 8.0, b: 8.0 }, groove: Rgb { r: 120.0, g: 120.0, b: 120.0 } },
+    Hide { light: Rgb { r: 108.0, g: 162.0, b: 218.0 }, dark: Rgb { r: 32.0, g: 66.0, b: 120.0 }, belly: Rgb { r: 238.0, g: 234.0, b: 222.0 }, groove: Rgb { r: 150.0, g: 176.0, b: 198.0 } },
+    Hide { light: Rgb { r: 156.0, g: 206.0, b: 230.0 }, dark: Rgb { r: 62.0, g: 104.0, b: 146.0 }, belly: Rgb { r: 252.0, g: 244.0, b: 232.0 }, groove: Rgb { r: 214.0, g: 184.0, b: 180.0 } },
+    Hide { light: Rgb { r: 92.0, g: 176.0, b: 184.0 }, dark: Rgb { r: 22.0, g: 74.0, b: 96.0 }, belly: Rgb { r: 250.0, g: 238.0, b: 214.0 }, groove: Rgb { r: 196.0, g: 180.0, b: 148.0 } },
+]
+
+/// `blow` is how high the spout goes, `warm` its colour, and `tail` where the tail swings.
+fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32) {
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let hide = HIDES[std.num.clamp(c.skin, 0, 4).to_u64()]
+    let s = c.s
+    let x = MASCOT_X - 6.0
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 44.0 * (1.0 - sy) + 7.0
+
+    ellipse(mut fb, c, x + 4.0, floor + 3.0, 56.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.2), 0.2 + m.mouth * 0.24)
+
+    // the tail comes round from behind, with its two flukes
+    let bx = x + 40.0 * sx
+    let by = cy + 24.0
+    let mx = x + 72.0 * sx
+    let my = cy + 12.0
+    let tx = x + 78.0 + tail * 9.0
+    let ty = cy - 20.0 + tail.abs() * 3.0
+    let lift = sin_turn(m.time * 0.31) * 3.0 + tail * 6.0
+    paint(mut fb, c, x + 24.0, cy - 58.0, x + 116.0, cy + 48.0) { px, py =>
+        let stem = melt(line_distance(px, py, bx, by, mx, my) - 13.0, line_distance(px, py, mx, my, tx, ty) - 7.4, 12.0)
+        // each fluke is a leaf
+        let u1 = px - tx
+        let v1 = py - ty
+        let one = leaf(u1, v1, -23.0, -13.0 - lift, 7.6)
+        let two = leaf(u1, v1, 20.0, -17.0 + lift, 7.6)
+        let d = melt(melt(one, two, 5.0), stem, 6.0)
+        if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 15.0 + 0.24 - (py - cy) * 0.006)), cover(d, s)) }
+    }
+
+    // the spout, behind the head
+    let top = cy - 47.0 * sy
+    if blow > 0.02 {
+        let up = 10.0 + blow * 44.0
+        let water = mix(mix(z.cool, z.light, 0.35), z.warm, unit(warm * 0.75))
+        glow(mut fb, c, x, top - up * 0.7, 20.0 + blow * 22.0, water, 0.3 * unit(blow * 2.0))
+        for side in 0..2 {
+            let way = side.to_f32() * 2.0 - 1.0
+            let ax = x
+            let ay = top + 6.0
+            for i in 1..13 {
+                let t = i.to_f32() / 12.0
+                let wave = sin_turn(m.time * 2.1 - t * 1.2) * 1.4 * t
+                let nx = x + way * (t * t * (15.0 + blow * 15.0) + 1.6) + wave
+                let ny = top + 6.0 - up * (1.0 - (1.0 - t * 1.42) * (1.0 - t * 1.42)) * 1.06
+                line(mut fb, c, ax, ay, nx, ny, 6.6 - t * 3.6, mix(water, z.light, t * 0.4), 0.95)
+                ax = nx
+                ay = ny
+            }
+            // drops that let go
+            for i in 0..3 {
+                let t = m.time * 1.3 + i.to_f32() * 0.37 + side.to_f32() * 0.19
+                let k = t - std.f32.floor(t)
+                let dx = x + way * (17.0 + blow * 15.0 + k * 7.0)
+                let dy = top + 6.0 - up * (0.82 - k * k * 0.9)
+                fill_circle(mut fb, c, dx, dy, 2.6 * (1.0 - k * 0.5), water, unit((1.0 - k) * 2.0) * unit(blow * 3.0))
+            }
+        }
+    }
+
+    // fins, that clap to the beat
+    let clap = m.tap * 11.0 + m.happy * (8.0 + sin_turn(m.time * 3.0) * 6.0) + sin_turn(m.time * 0.27) * 2.0
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let fx = x + way * 44.0 * sx
+        let fy = cy + 18.0
+        paint(mut fb, c, fx - 34.0, fy - 34.0, fx + 34.0, fy + 36.0) { px, py =>
+            let d = leaf(px - fx, py - fy, way * 25.0, 17.0 - clap, 8.4)
+            (mix(hide.dark, hide.light, unit(-d / 13.0 + 0.1)), cover(d, s))
+        }
+    }
+
+    // a body like a loaf, with a pale and grooved belly
+    paint(mut fb, c, x - 72.0, cy - 60.0, x + 72.0, cy + 60.0) { px, py =>
+        let lx = (px - x) / sx
+        let ly = (py - cy) / sy
+        let high = (length(lx / 55.0, (ly + 1.0) / 46.0) - 1.0) * 46.0
+        let low = (length(lx / 52.0, (ly - 22.0) / 25.0) - 1.0) * 25.0
+        let d = melt(high, low, 12.0)
+        if d > 2.0 { (hide.light, 0.0) } else {
+            let deep = unit(-d / 24.0)
+            let light = unit(0.6 - lx * 0.005 - ly * 0.0085)
+            let back = mix(hide.dark, hide.light, unit(deep * 0.66 + light * 0.62))
+            // a soft shine on the forehead
+            let shine = unit(1.0 - length((lx + 20.0) / 17.0, (ly + 31.0) / 7.0))
+            back = mix(back, rgb(255.0, 255.0, 255.0), shine * 0.34)
+            let b = (length(lx / 43.0, (ly - 36.0) / 21.0) - 1.0) * 21.0
+            let cut = std.f32.max(sin_turn(lx * 0.115 + 0.25), 0.0)
+            let fold = cut * cut * cut * cut * unit((ly - 22.0) / 9.0)
+            let pale = mix(mix(hide.belly, hide.groove, fold * 0.9), hide.dark, unit(-0.05 - deep * 0.4 + 0.3) * 0.5)
+            (mix(back, pale, cover(b, s * 0.55)), cover(d, s))
+        }
+    }
+    draw_headphones(mut fb, c, x, cy - 1.0, sx * 1.03, sy * 0.86, m)
+    draw_face(mut fb, c, x, cy - 7.0, sx * 1.42, m)
+    draw_phone(mut fb, c, x - 36.0, cy + 33.0, m, hide.light, hide.dark)
+
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 30.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 52.0 - k * 42.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}
+
+/// How far a point is from a leaf that grows from 0, 0 to a tip and is `wide` at its middle.
+fn leaf(x: f32, y: f32, tx: f32, ty: f32, wide: f32) -> f32 {
+    let far = length(tx, ty)
+    let ux = tx / far
+    let uy = ty / far
+    let along = x * ux + y * uy
+    let off = (y * ux - x * uy).abs()
+    let t = unit(along / far)
+    let out = std.f32.max(std.f32.max(-along, along - far), 0.0)
+    length(out, off) - wide * std.f32.sqrt(std.f32.max(sin_turn(0.06 + t * 0.4), 0.04)) * (1.0 - t * 0.35)
+}
+
+/// The whale on the switch: a back, a tail and a spout.
+fn draw_whale_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - 9.0, y - 9.0, x + 12.0, y + 6.0) { px, py =>
+        let body = std.f32.max((length((px - x + 1.0) / 6.6, (py - y - 2.6) / 5.4) - 1.0) * 5.4, py - y - 3.4)
+        let stem = line_distance(px, py, x + 4.0, y + 1.6, x + 7.8, y - 2.0) - 1.3
+        let fork = std.f32.min(line_distance(px, py, x + 7.8, y - 2.0, x + 5.4, y - 4.4), line_distance(px, py, x + 7.8, y - 2.0, x + 10.6, y - 3.6)) - 1.1
+        let jet = std.f32.min(line_distance(px, py, x - 1.6, y - 4.0, x - 3.4, y - 7.0), line_distance(px, py, x - 1.6, y - 4.0, x + 0.4, y - 7.0)) - 0.6
+        (col, cover(std.f32.min(std.f32.min(body, stem), std.f32.min(fork, jet)), s) * a)
+    }
+}

@@ -14,7 +14,8 @@
 
 const char *const WINDOW_TYPE = "NSView";
 
-// Every plugin in a host shares one list of class names, so this one is long.
+// Every plugin in a host shares one list of class names, so this one is long, and
+// build.sh makes it another in each format.
 @interface DripSynthEditorView_1 : NSView <NSDraggingSource> {
 @public
     Editor *editor;

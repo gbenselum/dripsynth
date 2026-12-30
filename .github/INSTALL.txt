@@ -1,12 +1,29 @@
-drip, a VST3 plugin
+drip, a plugin for your music program
 
-Copy the whole drip.vst3 folder here, then scan for plugins in your music program:
+Copy one of these, then scan for plugins in your music program. If yours can load more than one
+kind, any of them will do: they sound the same and look the same.
+
+VST3, the whole drip.vst3 folder. For most programs.
 
   Windows   C:\Program Files\Common Files\VST3
   Mac       ~/Library/Audio/Plug-Ins/VST3
   Linux     ~/.vst3
 
-Mac: Apple hasn't checked this plugin. If your Mac refuses it, run this in Terminal:
+Audio Unit, drip.component. Only on a Mac. For Logic, GarageBand and MainStage.
+
+  Mac       ~/Library/Audio/Plug-Ins/Components
+
+CLAP, drip.clap. For Bitwig, REAPER, FL Studio and others.
+
+  Windows   C:\Program Files\Common Files\CLAP
+  Mac       ~/Library/Audio/Plug-Ins/CLAP
+  Linux     ~/.clap
+
+  For Windows and Linux there are two. Take the one from clap-x86_64 for a computer with an Intel
+  or AMD processor, and the one from clap-arm64 for one with an ARM processor.
+
+Mac: Apple hasn't checked these plugins. If your Mac refuses one, run this in Terminal, with the
+path of the one you copied:
   xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3
 
 Linux: opening and saving files needs zenity or kdialog.

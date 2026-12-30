@@ -13,6 +13,8 @@ const G_MOTION: i32 = 2
 const G_STUDIO: i32 = 3
 const G_EASE: i32 = 4
 const G_PATTERN: i32 = 5
+/// What the operators make room for while the mono voice plays.
+const G_MONO: i32 = 6
 const PAGE_NAMES: [str; 5] = ["sounds", "operators", "motion", "effects", "playing"]
 const PAGE_X: [f32; 6] = [62.0, 156.0, 280.0, 368.0, 462.0, 560.0]
 
@@ -46,6 +48,7 @@ fn dials_on(page: i32) -> u64 {
     match page {
         G_SOUNDS => SOUNDS_DIALS
         G_FM => FM_DIALS
+        G_MONO => MONO_DIALS
         G_MOTION => MOTION_DIALS
         G_STUDIO => STUDIO_DIALS
         G_PATTERN => PATTERN_DIALS
@@ -54,12 +57,13 @@ fn dials_on(page: i32) -> u64 {
 }
 
 /// The page that shows.
-fn Panel.leaf(p: Panel) -> i32 { if p.open == SEQUENCER { G_PATTERN } else { p.page } }
+fn Panel.leaf(p: Panel) -> i32 { if p.open == SEQUENCER { G_PATTERN } else if p.page == G_FM && soloing(p) { G_MONO } else { p.page } }
 
 fn Panel.dial(p: Panel, i: u64) -> Dial {
     match p.leaf() {
         G_SOUNDS => sounds_dial(p, i)
         G_FM => fm_dial(p, i)
+        G_MONO => mono_dial(p, i)
         G_MOTION => motion_dial(p, i)
         G_STUDIO => studio_dial(p, i)
         G_PATTERN => pattern_dial(p, i)
@@ -79,12 +83,13 @@ fn dial_choices(d: Dial) -> i32 {
 }
 
 fn Panel.move_dial(mut p: Panel, d: Dial, to: f32) {
-    if d.id > 0 && d.id < D_MOTION.to_i32() { p.own_voice() }
-    if d.id >= 0 { p.put(d.id.to_u64(), to) } else { p.set((-1 - d.id).to_u64(), to) }
+    if d.id > 0 && d.id < D_MONO.to_i32() { p.own_voice() }
+    if d.id >= 0 { p.put(d.id.to_u64(), to) } else if p.leaf() == G_MONO { p.turn((-1 - d.id).to_u64(), to) } else { p.set((-1 - d.id).to_u64(), to) }
     p.stale = 1
 }
 
-fn dial_text(d: Dial, v: f32, mut l: Label) {
+fn dial_text(d: Dial, v: f32, solo: bool, mut l: Label) {
+    if solo && d.id < 0 { return solo_text((-1 - d.id).to_u64(), v, mut l) }
     if d.id >= 0 { deep_text(d.id.to_u64(), v, mut l) } else { describe((-1 - d.id).to_u64(), v, mut l) }
 }
 
@@ -135,6 +140,7 @@ fn Panel.drop_dial(mut p: Panel) {
             match p.leaf() {
                 G_SOUNDS => p.sounds_drop(i)
                 G_FM => p.fm_drop(i)
+                G_MONO => p.mono_drop(i)
                 G_MOTION => p.motion_drop(i)
                 G_STUDIO => p.studio_drop(i)
                 G_PATTERN => p.pattern_drop(i)
@@ -172,6 +178,7 @@ fn Panel.press_page(mut p: Panel, i: u64, x: f32, y: f32, double: bool) {
     match p.leaf() {
         G_SOUNDS => p.sounds_press(i, x, y, double)
         G_FM => p.fm_press(i, x, y, double)
+        G_MONO => p.mono_press(i, x, y)
         G_MOTION => p.motion_press(i, x, y, double)
         G_STUDIO => p.studio_press(i, x, y, double)
         G_PATTERN => p.pattern_press(i, x, y, double)
@@ -183,6 +190,7 @@ fn Panel.drag_page(mut p: Panel, i: u64, x: f32, y: f32, fine: bool) {
     match p.leaf() {
         G_SOUNDS => p.sounds_drag(i, x, y, fine)
         G_FM => p.fm_drag(i, x, y, fine)
+        G_MONO => p.mono_drag(i, x, y)
         G_MOTION => p.motion_drag(i, x, y, fine)
         G_STUDIO => p.studio_drag(i, x, y, fine)
         G_PATTERN => p.pattern_drag(i, x, y, fine)
@@ -194,6 +202,7 @@ fn Panel.wheel_page(mut p: Panel, i: u64, delta: f32) {
     match p.leaf() {
         G_SOUNDS => p.sounds_wheel(i, delta)
         G_FM => p.fm_wheel(i, delta)
+        G_MONO => p.mono_wheel(i, delta)
         G_MOTION => p.motion_wheel(i, delta)
         G_STUDIO => p.studio_wheel(i, delta)
         G_PATTERN => p.pattern_wheel(i, delta)
@@ -334,7 +343,7 @@ fn Panel.draw_dial(p: Panel, mut fb: [u32], c: Canvas, z: Palette, i: u64) {
             line(mut fb, c, cx + dx * 6.0, cy + dy * 6.0, cx + dx * 13.0, cy + dy * 13.0, 3.0, z.light, 1.0)
             // its name, or its value while you touch it
             let l = label()
-            if over { dial_text(d, v, mut l) } else { l.add(d.name) }
+            if over { dial_text(d, v, p.leaf() == G_MONO, mut l) } else { l.add(d.name) }
             l.draw(mut fb, c, cx - l.width(8.0) * 0.5, cy + 37.0, 8.0, 1.9, if over { z.light } else { z.soft }, 1.0)
         }
         .Bar => {
@@ -349,7 +358,7 @@ fn Panel.draw_dial(p: Panel, mut fb: [u32], c: Canvas, z: Palette, i: u64) {
                 l.add(d.name)
                 l.add(" ")
             }
-            dial_text(d, p.held_value(d), mut l)
+            dial_text(d, p.held_value(d), false, mut l)
             pill(mut fb, c, z, d.x, d.y, d.w, d.h, l, false, over, tone)
         }
         .Switch => pill(mut fb, c, z, d.x, d.y, d.w, d.h, words(d.name), p.held_value(d) >= 0.5, over, tone)
@@ -368,7 +377,7 @@ fn Panel.draw_advanced(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         let w = PAGE_X[i + 1] - PAGE_X[i] - 6.0
         let on = p.page == k
         if on || p.over == O_LEAF + k { fill_box(mut fb, c, PAGE_X[i], 57.0, w, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
-        text_mid(mut fb, c, PAGE_NAMES[i], PAGE_X[i] + w * 0.5, 76.8, 9.4, 2.2, if on { z.ink } else { z.light }, 1.0)
+        text_mid(mut fb, c, if k == G_FM && soloing(p) { "mono" } else { PAGE_NAMES[i] }, PAGE_X[i] + w * 0.5, 76.8, 9.4, 2.2, if on { z.ink } else { z.light }, 1.0)
     }
     text_mid(mut fb, c, "undo", 895.0, 77.0, 9.6, 2.2, if p.over == O_UNDO { z.light } else { z.soft }, if p.can_undo() { 1.0 } else { 0.35 })
     text_mid(mut fb, c, "redo", 961.0, 77.0, 9.6, 2.2, if p.over == O_REDO { z.light } else { z.soft }, if p.can_redo() { 1.0 } else { 0.35 })
@@ -383,6 +392,7 @@ fn Panel.draw_advanced(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     match p.leaf() {
         G_SOUNDS => p.draw_sounds(mut fb, c, z, tele)
         G_FM => p.draw_fm(mut fb, c, z, tele)
+        G_MONO => p.draw_mono_page(mut fb, c, z, tele)
         G_MOTION => p.draw_motion(mut fb, c, z, tele)
         G_STUDIO => p.draw_studio(mut fb, c, z, tele)
         G_PATTERN => p.draw_pattern(mut fb, c, z, tele)

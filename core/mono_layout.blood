@@ -1,0 +1,104 @@
+/// What the panel's controls are called, and what they say, while the mono voice plays.
+namespace drip
+
+
+struct LongName { at: u64, name: str }
+
+const LONG_NAMES: [LongName; 34] = [
+    LongName { at: AX + X_TUNE, name: "tune" },
+    LongName { at: AX + X_TUNE2, name: "oscillator 2 tune" },
+    LongName { at: AX + X_TUNE3, name: "oscillator 3 tune" },
+    LongName { at: P_SAW, name: "oscillator 1" },
+    LongName { at: P_PULSE, name: "oscillator 2" },
+    LongName { at: P_SUB, name: "oscillator 3" },
+    LongName { at: P_NOISE, name: "noise" },
+    LongName { at: AX + X_FEED, name: "feedback" },
+    LongName { at: P_CUTOFF, name: "filter cutoff" },
+    LongName { at: P_RESO, name: "filter emphasis" },
+    LongName { at: P_ENV, name: "contour amount" },
+    LongName { at: AX + X_RISE, name: "filter attack" },
+    LongName { at: AX + X_FALL, name: "filter decay" },
+    LongName { at: AX + X_HOLD, name: "filter sustain" },
+    LongName { at: P_ATK, name: "loudness attack" },
+    LongName { at: P_DEC, name: "loudness decay" },
+    LongName { at: P_SUS, name: "loudness sustain" },
+    LongName { at: P_RATE, name: "slow wave" },
+    LongName { at: P_VIB, name: "mod wheel" },
+    LongName { at: AX + X_MIX, name: "mod mix" },
+    LongName { at: AX + X_AGE, name: "age" },
+    LongName { at: AX + X_TOUCH_FILTER, name: "touch to filter" },
+    LongName { at: AX + X_TOUCH_LOUD, name: "touch to loudness" },
+    LongName { at: AX + X_FOLLOW, name: "filter follows keys" },
+    LongName { at: AX + X_DECAY, name: "fade out" },
+    LongName { at: AX + X_SYNC, name: "oscillator 2 sync" },
+    LongName { at: AX + X_KEYS3, name: "oscillator 3 on keys" },
+    LongName { at: AX + X_OSC_MOD, name: "mod to pitch" },
+    LongName { at: AX + X_FILTER_MOD, name: "mod to filter" },
+    LongName { at: AX + X_COLOR, name: "noise color" },
+    LongName { at: AX + X_MIX_A, name: "mod from" },
+    LongName { at: AX + X_MIX_B, name: "mod from" },
+    LongName { at: AX + X_LFO, name: "slow wave" },
+    LongName { at: AX + X_FIRST, name: "first key" },
+]
+
+/// Whether the mono voice plays.
+fn soloing(p: Panel) -> bool { !drumming(p.deep) && p.deep[D_MONO + X_ON] >= 0.5 }
+
+/// Whether the screen shows something of the mono voice's own for this, rather than what it shows
+/// for glass and velvet.
+fn solo_shows(at: u64) -> bool {
+    if at >= AX { return true }
+    match at {
+        P_CUTOFF | P_RESO | P_ENV | P_ATK | P_DEC | P_SUS | P_SAW | P_PULSE | P_SUB | P_NOISE | P_RATE | P_VIB => true
+        _ => false
+    }
+}
+
+/// The long name of something, for the screen.
+fn solo_name(at: u64, mut l: Label) {
+    if at >= AX + X_RANGE && at < AX + X_TUNE2 {
+        l.add("oscillator ")
+        l.number(((at - AX - X_RANGE) % 3).to_i32() + 1)
+        return l.add(if at < AX + X_WAVE { " range" } else { " wave" })
+    }
+    for i in 0..34 { if LONG_NAMES[i].at == at { return l.add(LONG_NAMES[i].name) } }
+    if at < 74 { l.add(PARAM_NAMES[at]) } else { mono_name(at - AX, mut l) }
+}
+
+/// Its value. Some parameters mean something else here than they do for glass and velvet.
+fn solo_text(at: u64, v: f32, mut l: Label) {
+    if at >= 74 { return mono_text(at - AX, v, mut l) }
+    if at == P_CUTOFF {
+        let hz = 10.0 * std.f32.exp2(v * 11.0)
+        if hz < 1000.0 {
+            l.number((hz + 0.5).to_i32())
+            return l.add(" hz")
+        }
+        l.number((hz / 1000.0).to_i32())
+        l.add(".")
+        l.number((hz / 100.0).to_i32() % 10)
+        return l.add(" khz")
+    }
+    if at == P_RATE {
+        let hz = 0.05 * std.f32.exp2(v * 12.0)
+        l.number(hz.to_i32())
+        if hz < 20.0 {
+            l.add(".")
+            l.number((hz * 10.0).to_i32() % 10)
+        }
+        return l.add(" hz")
+    }
+    if at == P_ATK { return time_text(seconds(RISES, v), mut l) }
+    if at == P_DEC { return time_text(seconds(FALLS, v), mut l) }
+    if at == P_SAW || at == P_PULSE || at == P_SUB || at == P_NOISE || at == P_SUS || at == P_ENV || at == P_RESO || at == P_VIB { return percent(v, mut l) }
+    describe(at, v, mut l)
+}
+
+/// The same in at most three digits, for a skin whose knobs are numbers.
+fn solo_dial_text(at: u64, v: f32, mut l: Label) {
+    match at - AX {
+        X_TUNE | X_TUNE2 | X_TUNE3 => l.number(std.f32.round((v - 0.5) * 100.0).to_i32())
+        X_FOLLOW => l.number(choice(v, 4))
+        _ => l.number((v * 99.0 + 0.5).to_i32())
+    }
+}

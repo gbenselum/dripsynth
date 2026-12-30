@@ -66,7 +66,11 @@ fn Panel.sound_rest(p: Panel, mut row: [f32; 74]) {
 
 fn Panel.deep_home(p: Panel, id: u64) -> f32 {
     let n = p.playing()
-    if id < D_PATTERN && p.has_sound(n) { p.book.deeps[(n - OWN_FIRST).to_u64()][id] } else { deep_rest(id) }
+    if id < D_PATTERN && p.has_sound(n) { return p.book.deeps[(n - OWN_FIRST).to_u64()][id] }
+    if id < D_MONO || id >= D_MONO + X_END { return deep_rest(id) }
+    let deep: [f32; 384] = [0.0; 384]
+    sound_deeps(n, mut deep)
+    deep[id]
 }
 
 /// What belongs to your song rather than to a sound.
@@ -88,7 +92,7 @@ fn Panel.answer(mut p: Panel, was: i32) {
     let n = p.playing()
     if n == was { return }
     p.flush()
-    if n < OWN_FIRST { p.calm() } else if p.has_sound(n) { p.load(n) } else if (n - was).abs() == 1 { p.load(p.beside(was, n - was)) } else { p.set(P_PRESET, choice_value(was, SOUND_SLOTS)) }
+    if n < OWN_FIRST { p.dress_in(n) } else if p.has_sound(n) { p.load(n) } else if (n - was).abs() == 1 { p.load(p.beside(was, n - was)) } else { p.set(P_PRESET, choice_value(was, SOUND_SLOTS)) }
     p.settle()
 }
 
@@ -634,7 +638,9 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
             row[74 + D_FEEL + i] = 0.0
         } }
     }
-    for i in 0..D_PATTERN { if deep_of_sound(i) { row[74 + i] = deep_rest(i) } }
+    let deep: [f32; 384] = [0.0; 384]
+    sound_deeps(choice(row[P_PRESET], SOUND_SLOTS), mut deep)
+    for i in 0..D_PATTERN { if deep_of_sound(i) { row[74 + i] = deep[i] } }
     1
 }
 

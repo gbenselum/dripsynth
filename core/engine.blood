@@ -50,6 +50,9 @@ pub struct Engine {
     poly: Poly,
     sway: Sway,
     desk: Desk,
+    mono: Mono,
+    mono_lfo: f32,
+    funnel: Funnel,
     drums: [Hit; 16],
     hits: u32,
     level: f32,
@@ -100,6 +103,7 @@ fn Engine.find_patch(mut e: Engine) {
     if from > 0 && !sound_classic(from, mut e.classic) && !sound_poly(from, mut e.poly) { sound_patch(from, mut own) }
     e.patch = own
     e.own_operators()
+    e.own_mono(from)
 }
 
 fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
@@ -124,6 +128,11 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     let mono = choice(e.target[P_MONO], 3)
     let glide = e.target[P_GLIDE] > 0.01
     if mono > 0 {
+        // a key that isn't first in line waits until the others are gone
+        if e.mono.on == 1 && source == LIVE && choice(e.target[P_ARP], 4) == 0 && e.mono.v[X_FIRST] > 0.1 {
+            let first_one = e.first_key()
+            if first_one >= 0 && first_one != note && e.keys[note.to_u64()] > 0.0 { return }
+        }
         for i in 0..VOICES {
             if e.voices[i].active == 0 || e.voices[i].source != source { continue }
             e.clock = e.clock.wrapping_add(1u32)
@@ -221,14 +230,7 @@ fn Engine.lift(mut e: Engine, note: i32) {
     e.keys[note.to_u64()] = 0.0
     if choice(e.target[P_MONO], 3) > 0 && choice(e.target[P_ARP], 4) == 0 && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 {
         // one voice: go back to the last key that is still down
-        let back = -1i32
-        let latest = 0u32
-        for i in 0..128 {
-            if e.keys[i] > 0.0 && (back < 0 || e.order[i] >= latest) {
-                latest = e.order[i]
-                back = i.to_i32()
-            }
-        }
+        let back = e.first_key()
         if back >= 0 {
             for i in 0..VOICES {
                 if e.voices[i].active == 1 && e.voices[i].held == 1 && e.voices[i].note == note && e.voices[i].source == LIVE {
@@ -443,7 +445,7 @@ fn Engine.block(mut e: Engine, n: u64) -> Block {
         vib: wave * p[P_VIB] * p[P_VIB] * 1.5 + hand,
         hand,
         wah: wave * p[P_WAH] * 2.2,
-        glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * 0.35)) },
+        glide: if glide < 0.01 { 1.0 } else { 1.0 - std.f32.exp2(-dt / (0.004 + glide * glide * (if e.mono.on == 1 { glide * 2.0 } else { 0.35 }))) },
         bend: e.bend + e.motion.pitch,
         shape: choice(e.target[P_SHAPE], 6),
         stack: p[P_STACK],
@@ -493,6 +495,7 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
         let q = poly_block(mut e.sway, poly, now, e.target[P_PWMODE] >= 0.5, b.flip, b.dt)
         q.vib += b.hand
         q.code += e.play[1] * 1600.0
+        let m = mono_block(e.mono, now, e.play[0], e.play[1], mut e.mono_lfo, e.sr, b.dt)
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         let steps = ECHO_STEPS[choice(e.target[P_TIME], 6).to_u64()]
@@ -520,7 +523,7 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
         }
         e.set_studio(mut rack, side, done, n)
         let loud = volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
-        e.play_block(b, slow, q, rack, Split { bits: split, total, done, loud, from: 1.0, to: 1.0 }, mut parts, mut l, mut r)
+        e.play_block(b, slow, q, m, rack, Split { bits: split, total, done, loud, from: 1.0, to: 1.0 }, mut parts, mut l, mut r)
         run_effects(mut e.fx, rack, mut l, mut r, n)
         e.mix_beats(e.play[2] * e.play[2] * volume * volume * 1.9, split, total, done, mut parts, mut l, mut r, n)
         for i in 0..n {
@@ -579,5 +582,6 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
         out[136 + i] = e.scope[(start.wrapping_add(from + i.to_u32() * 4u32) & 2047u32).to_u64()]
     }
     e.beats_tell(mut out)
+    if !drumming(e.deep) { e.mono_tell(mut out) }
     e.motion_tell(mut out)
 }

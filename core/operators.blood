@@ -44,11 +44,11 @@ const VOICE_TOPS: [i32; 17] = [99, 99, 99, 99, 99, 99, 99, 99, 1, 99, 99, 99, 99
 const CURVE_NAMES: [str; 4] = ["falls", "falls fast", "rises fast", "rises"]
 const WAVE_NAMES: [str; 6] = ["triangle", "saw down", "saw up", "square", "sine", "random"]
 
-fn fm_top(id: u64) -> i32 { if id == D_FM { 1 } else if id < V_RATE { OP_TOPS[(id - 1) % 21] } else if id < V_END { VOICE_TOPS[id - V_RATE] } else { 1 } }
+fn fm_top(id: u64) -> i32 { if id == D_FM { 1 } else if id < V_RATE { OP_TOPS[(id - 1) % 21] } else { VOICE_TOPS[id - V_RATE] } }
 
-pub fn fm_rest(id: u64) -> f32 { 0.0 }
+pub fn fm_rest(id: u64) -> f32 { if id < V_END { 0.0 } else { mono_rest(id - D_MONO) } }
 
-pub fn fm_choices(id: u64) -> i32 { fm_top(id) + 1 }
+pub fn fm_choices(id: u64) -> i32 { if id < V_END { fm_top(id) + 1 } else { mono_choices(id - D_MONO) } }
 
 /// A number of a classic voice as a deep value, and back. Nothing gets lost on the way.
 fn fm_value(id: u64, k: i32) -> f32 { choice_value(std.num.clamp(k, 0, fm_top(id)), fm_top(id) + 1) }
@@ -56,8 +56,9 @@ fn fm_value(id: u64, k: i32) -> f32 { choice_value(std.num.clamp(k, 0, fm_top(id
 fn fm_number(id: u64, v: f32) -> i32 { choice(v, fm_top(id) + 1) }
 
 pub fn fm_text(id: u64, v: f32, mut l: Label) {
+    if id >= V_END { return mono_text(id - D_MONO, v, mut l) }
     let n = fm_number(id, v)
-    if id == D_FM || id >= V_END { return l.add(if n == 1 { "on" } else { "off" }) }
+    if id == D_FM { return l.add(if n == 1 { "on" } else { "off" }) }
     if id < V_RATE {
         let k = (id - 1) % 21
         if k == O_MIDDLE { return key_name(n + 21, mut l) }
@@ -81,6 +82,7 @@ fn key_name(note: i32, mut l: Label) {
 /// Only what is worth moving while you play has a name.
 pub fn fm_name(id: u64, mut l: Label) {
     if id == D_FM { return l.add("own operators") }
+    if id >= V_END { return mono_name(id - D_MONO, mut l) }
     if id < V_RATE {
         let what = match (id - 1) % 21 {
             O_OUT => " level"
@@ -348,7 +350,8 @@ fn Panel.fm_held(p: Panel, id: u64) -> f32 {
 /// Where a double click takes an operator's value: to what the sound came with.
 fn Panel.fm_home(p: Panel, id: u64) -> f32 {
     if p.has_sound(p.playing()) && p.deep_home(D_FM) >= 0.5 { return p.deep_home(id) }
-    if id == D_FM || id >= V_END { return 0.0 }
+    if id >= V_END { return p.deep_home(id) }
+    if id == D_FM { return 0.0 }
     let (n, near) = p.factory_voice()
     fm_value(id, n[id])
 }
@@ -401,7 +404,7 @@ fn Panel.no_voice(p: Panel) -> bool {
     if p.owns_voice() { return false }
     let slot = choice(p.params[P_TONE], SOUND_SLOTS)
     let (at, end) = part(sound_line(slot), 3)
-    slot > 0 && at < end && sound_line(slot).byte(at) == '~'
+    slot > 0 && at < end && (sound_line(slot).byte(at) == '~' || is_mono_line(slot))
 }
 
 /// Starts from one of the glass voices, or from a plain sine for 8.

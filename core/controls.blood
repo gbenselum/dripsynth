@@ -6,17 +6,19 @@ namespace drip
 pub struct Look { value: f32, press: f32, hover: f32, lit: f32 }
 
 pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
-    let w = widget(i, full.skin)
-    let c = full.clip(w.x - 2.0, w.y - 2.0, w.w + 4.0, w.h + 5.0)
+    let w = widget(i, full.skin, full.solo)
+    let room = reach(w, full.skin)
+    let c = full.clip(w.x - room, w.y - room, w.w + room * 2.0, w.h + room * 2.0 + 1.0)
     let cx = w.x + w.w * 0.5
     let cy = w.y + w.h * 0.5
-    if i == W_MODE { return draw_mode_switch(mut fb, c, w, 0.0, k) }
+    if i == W_MODE { return draw_mode_switch(mut fb, c, w, if c.solo { 1 } else { 0 }, k) }
     if i >= W_SHEET && i < W_GRID { return draw_sheet_button(mut fb, c, w, k) }
     if i >= W_SKIN && i < W_GRID { return draw_swatch(mut fb, c, w, k) }
     match c.skin {
         PLASTIC => return plastic_widget(mut fb, c, w, k)
         DX => return dx_widget(mut fb, c, w, k)
         JUNO => return juno_widget(mut fb, c, w, k)
+        WALNUT => return walnut_widget(mut fb, c, w, k)
         _ => {}
     }
     let z = skin(DRIP).panel
@@ -66,6 +68,14 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
                     (ink, cover(d, s))
                 }
             }
+        }
+        .Wave | .Range | .Toggle => {
+            let on = k.lit > 0.5
+            let sends = w.index >= 3 && w.kind == .Toggle
+            let tone = if on { if sends { z.warm } else if w.index == 2 && w.kind == .Toggle { w.tone } else { z.hot } } else if sends { Rgb { r: 92.0, g: 10.0, b: 24.0 } } else { z.light }
+            cap(mut fb, c, w.x, w.y, w.w, w.h, if w.h < 30.0 { 10.0 } else { 12.0 }, tone, k)
+            if w.h < 30.0 { return release_words(mut fb, c, w, on, k.press * 1.5, z.ink, z.hot) }
+            solo_mark(mut fb, c, w, k, cx, cy + k.press * 1.5, if sends { if on { z.deep } else { z.soft } } else if on { z.light } else { z.ink })
         }
         .Cycle => {
             let n = choice(k.value, 4)
@@ -167,6 +177,7 @@ fn draw_morph(mut fb: [u32], c: Canvas, cx: f32, cy: f32, k: Look) {
     draw_disc(mut fb, c, cx, cy, r, z.light, k.hover)
     let ice = Rgb { r: 255.0, g: 120.0, b: 108.0 }
     let col = mix(ice, Rgb { r: 128.0, g: 8.0, b: 28.0 }, k.value)
+    if c.solo { return cutoff_mark(mut fb, c, cx, cy, col) }
     draw_drop(mut fb, c, cx, cy + 5.0, 9.4, col, 1.0)
     ellipse(mut fb, c, cx - 3.6, cy + 5.0, 1.7, 3.6, z.light, 0.9 - k.value * 0.65)
 }

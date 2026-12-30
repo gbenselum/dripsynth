@@ -1,0 +1,57 @@
+namespace drip
+
+test "the phone comes out for knobs, and stays away while something plays" { provide { std.Unsafe } { provide { Room } { with_panel(27, 0u64) } } }
+
+/// Lets the phone move for `n` twentieths of a second.
+fn phone_frames(mut p: Panel, tele: [f32], n: i32) {
+    for i in 0..n {
+        p.time += 0.05
+        p.move_phone(tele, 0.02)
+        p.move_phone(tele, 0.02)
+    }
+}
+
+fn phone_comes(mut p: Panel) {
+    let quiet: [f32; 448] = [0.0; 448]
+    let playing: [f32; 448] = [0.0; 448]
+    playing[4] = 1.0
+    phone_frames(mut p, quiet, 40)
+    assert p.phone.out == 0.0
+    // looking around changes nothing
+    p.pointer(MOVE, 900.0, 200.0, 0.0, 0)
+    phone_frames(mut p, quiet, 20)
+    assert p.phone.out == 0.0
+    for face in [FACE_SYNTH, FACE_MONO] {
+        press_face(mut p, face)
+        phone_frames(mut p, quiet, 60)
+        // another face or another sound is no fine-tuning
+        assert p.phone.out < 0.01
+        press_widget(mut p, W_NEXT)
+        phone_frames(mut p, quiet, 20)
+        assert p.phone.out < 0.01
+        // a knob is
+        let w = widget(W_FX, p.skin, soloing(p))
+        let x = w.x + w.w * 0.5
+        let y = w.y + w.h * 0.5
+        p.pointer(DOWN, x, y, 0.0, 0)
+        p.pointer(MOVE, x, y - 700.0, 0.0, 0)
+        p.pointer(MOVE, x, y - 640.0, 0.0, 0)
+        phone_frames(mut p, quiet, 16)
+        assert p.phone.out > 0.9 && (p.phone.shown - p.value_at(w.param)).abs() < 0.02
+        // music puts it away at once
+        phone_frames(mut p, playing, 16)
+        assert p.phone.out < 0.02
+        p.pointer(MOVE, x, y - 500.0, 0.0, 0)
+        phone_frames(mut p, playing, 16)
+        assert p.phone.out < 0.02
+        // and it does not stay out for ever
+        phone_frames(mut p, quiet, 30)
+        p.pointer(MOVE, x, y - 560.0, 0.0, 0)
+        p.pointer(MOVE, x, y - 400.0, 0.0, 0)
+        phone_frames(mut p, quiet, 16)
+        assert p.phone.out > 0.9
+        p.pointer(UP, x, y - 400.0, 0.0, 0)
+        phone_frames(mut p, quiet, 80)
+        assert p.phone.out < 0.02
+    }
+}

@@ -9,6 +9,7 @@
 
 #include "drip.h"
 #include "files.h"
+#include "inner.h"
 #include "version.h"
 #include "vst3_c_api.h"
 #include "window.h"
@@ -41,7 +42,7 @@ enum {
     // The deep values come after those. A slot counts the parameters and then all deep values.
     DEEP_FIRST = 4000, DEEP = 2208, SLOTS = PARAMS + DEEP,
     SETTINGS = 144, S_CHANNEL = 0, QUEUES = 512,
-    TELEMETRY = 448, RECTS = 512, NOTES = 64,
+    TELEMETRY = 448, RECTS = 512, NOTES = 64, BEND = -1,
     DRUMS = 11,  // kinds of drums, each with an output of its own
     CHUNK = 512, // samples to render at once, a multiple of what the engine renders at once
     WIDTH = 1200, HEIGHT = 820,
@@ -85,6 +86,7 @@ typedef struct Drip {
     int names;
     atomic_bool active;
     atomic_int skin; // how the panel looks; the sound never sees it
+    bool inner;      // `inner.c` drives this one, so no host tells the panel what it automates
 
     // The settings, on their way to the sound and, when a knob was taught, back to the panel.
     atomic_int rules[SETTINGS];
@@ -99,7 +101,7 @@ typedef struct Drip {
     atomic_bool listening;
     float parts[DRUMS * 2 * CHUNK], side[CHUNK], spare[2][CHUNK];
 
-    // Notes played on the panel, on their way to the sound.
+    // Notes played on the panel, on their way to the sound. BEND in place of a note moves the pitch wheel.
     struct { int note; float velocity; } notes[NOTES];
     atomic_uint note_in, note_out;
 
@@ -249,7 +251,12 @@ static void catch_up(Drip *d) {
     if (learn != -2) drip_midi_learn(d->ears, learn);
     unsigned out = atomic_load_explicit(&d->note_out, memory_order_relaxed);
     unsigned in = atomic_load_explicit(&d->note_in, memory_order_acquire);
-    for (; out != in; out++) drip_note(d->engine, d->notes[out % NOTES].note, d->notes[out % NOTES].velocity);
+    for (; out != in; out++) {
+        int note = d->notes[out % NOTES].note;
+        float value = d->notes[out % NOTES].velocity;
+        if (note == BEND) drip_bend(d->engine, value);
+        else drip_note(d->engine, note, value);
+    }
     atomic_store_explicit(&d->note_out, out, memory_order_release);
 }
 
@@ -259,9 +266,14 @@ static void turn(Drip *d, struct Steinberg_Vst_ProcessData *data, i32 at, uint32
     if (slot >= 0) {
         atomic_store_explicit(&d->values[slot], clean(value), memory_order_relaxed);
         sound(d, slot, clean(value));
+        if (d->inner) {
+            atomic_store(&d->turned[slot], true);
+            atomic_store(&d->any_turned, true);
+        }
         if (slot == P_PRESET) answer(d, data, at, was);
         return;
     }
+    if (id == DRIP_PICK) return drip_midi_load(d->ears, number(clean(value)));
     if (id >= CC_FIRST && id < CC_END) {
         uint32_t which = id - CC_FIRST, bit = 1u << (which % 32), *moved = &d->moved[which / 32];
         int cc = (int)(which % CCS);
@@ -897,7 +909,31 @@ static Result CALL controller_text(void *p, Steinberg_Vst_ParamID id, Steinberg_
     return OK;
 }
 
-// Finds the value whose text is what was typed.
+// The number at the start of a text, with thousands and thousandths worked in, and its unit.
+static bool number_in(const Steinberg_char16 *text, double *out, char unit[8]) {
+    int i = 0, n = 0;
+    while (text[i] == ' ') i++;
+    bool minus = text[i] == '-', any = false;
+    if (minus || text[i] == '+') i++;
+    double value = 0, place = 0;
+    for (;; i++) {
+        if (text[i] == '.' && place == 0) { place = 1; continue; }
+        if (text[i] < '0' || text[i] > '9') break;
+        any = true;
+        value = value * 10 + (text[i] - '0');
+        place *= 10;
+    }
+    if (place > 0) value /= place;
+    for (; text[i] && n < 7; i++) if (text[i] != ' ') unit[n++] = (char)(text[i] >= 'A' && text[i] <= 'Z' ? text[i] + 32 : text[i]);
+    unit[n] = 0;
+    double scale = strcmp(unit, "khz") == 0 || strcmp(unit, "k") == 0 ? 1000 : strcmp(unit, "ms") == 0 ? 0.001 : 1;
+    if (scale != 1) memmove(unit, unit + 1, (size_t)n); // "hz", nothing or "s" is left
+    *out = (minus ? -value : value) * scale;
+    return any;
+}
+
+// Finds the value whose text is what was typed, in the middle where many have it, or else the one
+// that comes closest to that number.
 static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_TChar *typed, Steinberg_Vst_ParamValue *out) {
     if (!typed || !out || (known(id) < 0 && !is_midi(id))) return NO;
     if (is_midi(id) && id != MIDI_PROGRAM) {
@@ -908,17 +944,36 @@ static Result CALL controller_value(void *p, Steinberg_Vst_ParamID id, Steinberg
         return OK;
     }
     int steps = steps_of(id) ? steps_of(id) : 1000;
-    Steinberg_Vst_String128 text;
-    for (int i = 0; i <= steps; i++) {
-        controller_text(p, id, (double)i / steps, text);
-        int k = 0;
-        while (text[k] && text[k] == typed[k]) k++;
-        if (text[k] == typed[k]) {
-            *out = (double)i / steps;
+    double wanted, from = 0, width = 1, best = -1, least = 0, first = -1, last = -1;
+    char wanted_unit[8], unit[8];
+    bool counts = number_in(typed, &wanted, wanted_unit);
+    // The second time looks closer, around the best of the first.
+    for (int round = 0; round < (steps_of(id) ? 1 : 2); round++) {
+        for (int i = 0; i <= steps; i++) {
+            Steinberg_Vst_String128 text;
+            double v = from + width * i / steps, n;
+            controller_text(p, id, v, text);
+            int k = 0;
+            while (text[k] && text[k] == typed[k]) k++;
+            if (text[k] == typed[k]) {
+                if (first < 0) first = v;
+                last = v;
+                continue;
+            }
+            if (first >= 0) break;
+            if (!counts || !number_in(text, &n, unit) || (*wanted_unit && strcmp(unit, wanted_unit) != 0)) continue;
+            if (best < 0 || fabs(n - wanted) < least) best = v, least = fabs(n - wanted);
+        }
+        if (first >= 0) {
+            *out = steps_of(id) || first == 0 ? first : last == 1 ? last : (first + last) / 2;
             return OK;
         }
+        if (best < 0) return NO;
+        from = best > 0.001 ? best - 0.001 : 0;
+        width = best < 0.999 ? best + 0.001 - from : 1 - from;
     }
-    return NO;
+    *out = best;
+    return OK;
 }
 
 static Steinberg_Vst_ParamValue CALL controller_plain(void *p, Steinberg_Vst_ParamID id, Steinberg_Vst_ParamValue v) {
@@ -1106,11 +1161,11 @@ static void editor_drain(Editor *e) {
     float out[2];
     for (int kind; (kind = drip_panel_poll(&e->panel, out, 2)) != 0;) {
         int id = (int)out[0];
-        if (kind == 2 || kind == 3) {
+        if (kind == 2 || kind == 3 || kind == 17) {
             unsigned in = atomic_load(&d->note_in);
             if (!atomic_load(&d->active) || in - atomic_load(&d->note_out) >= NOTES) continue;
-            d->notes[in % NOTES].note = id;
-            d->notes[in % NOTES].velocity = kind == 2 ? out[1] : 0;
+            d->notes[in % NOTES].note = kind == 17 ? BEND : id;
+            d->notes[in % NOTES].velocity = kind == 3 ? 0 : out[1];
             atomic_store_explicit(&d->note_in, in + 1, memory_order_release);
             continue;
         }
@@ -1527,6 +1582,27 @@ static Steinberg_IPluginFactory3Vtbl FACTORY = {
 static struct Steinberg_IPluginFactory3 the_factory = {&FACTORY};
 
 EXPORT struct Steinberg_IPluginFactory *CALL GetPluginFactory(void) { return (struct Steinberg_IPluginFactory *)&the_factory; }
+
+// ---- for the other formats
+
+void drip_is_inner(Steinberg_Vst_IComponent *component) { OF(Drip, component, component)->inner = true; }
+void drip_hush(Steinberg_Vst_IComponent *component) { wake(OF(Drip, component, component)); }
+bool drip_carries_midi(uint32_t id) { return is_midi(id); }
+void drip_put(Steinberg_Vst_IComponent *component, uint32_t id, double value) {
+    Drip *d = OF(Drip, component, component);
+    int slot = known(id);
+    if (slot < 0) return;
+    change(d, slot, clean(value));
+    atomic_store(&d->turned[slot], true);
+    atomic_store(&d->any_turned, true);
+}
+void drip_pick(Steinberg_Vst_IComponent *component, double value) {
+    Drip *d = OF(Drip, component, component);
+    wake(d);
+    turn(d, NULL, 0, DRIP_PICK, value);
+    hear(d, NULL, 0);
+}
+void drip_unload(void) { book_share(NULL, 0, 0); }
 
 #if defined(_WIN32)
 EXPORT bool InitDll(void) { return true; }

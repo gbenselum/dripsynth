@@ -37,6 +37,7 @@ defaults:
 env:
   BLOOD: 0.0.26
   VST3_SDK: v3.8.1_build_84
+  CLAP_VALIDATOR: 0.3.2
 
 jobs:
   build:
@@ -89,10 +90,10 @@ jobs:
       - name: Systems from 2021 on must be able to load it
         if: matrix.make == 'linux'
         run: |
-          newest=$(objdump -T out/drip.vst3/Contents/*-linux/drip.so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          newest=$(objdump -T out/drip.vst3/Contents/*-linux/drip.so out/clap/*/drip.clap | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
           echo "$newest"
           [[ $(printf '%s\n' "$newest" GLIBC_2.34 | sort -V | tail -1) == GLIBC_2.34 ]]
-      - run: tar -C out -cf part.tar $(cd out && ls -d drip.html drip.vst3 2>/dev/null)
+      - run: tar -C out -cf part.tar $(cd out && ls -d drip.html drip.vst3 drip.component clap work/drip.h work/version.h 2>/dev/null)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "part-${{ matrix.part }}", path: part.tar, retention-days: 3 }
 
@@ -105,6 +106,16 @@ jobs:
         with: { persist-credentials: false, ref: "${{ inputs.commit }}" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: part-*, path: parts }
+      - name: The Mac's own headers must agree with ours
+        run: |
+          mkdir headers
+          tar -C headers -xf parts/part-mac/part.tar work
+          for arch in arm64 x86_64; do
+              for file in plugin/*.[cm]; do
+                  [[ $file != *x11* && $file != *win32* ]] || continue
+                  clang -arch "$arch" -fsyntax-only -Wall -Wno-deprecated-declarations -Wno-multichar -Iplugin -Iheaders/work "$file"
+              done
+          done
       - name: Make the downloads
         run: |
           mkdir -p get
@@ -112,14 +123,30 @@ jobs:
               local system=$1 part; shift
               mkdir -p "pack/$system"
               for part in "$@"; do tar -C "pack/$system" -xf "parts/part-$part/part.tar"; done
-              [[ $system != mac ]] || { codesign --force --sign - pack/mac/drip.vst3; codesign --verify --strict --verbose pack/mac/drip.vst3; }
               cp .github/INSTALL.txt "pack/$system/"
-              (cd "pack/$system" && zip -qry "$GITHUB_WORKSPACE/get/drip-$system.zip" drip.vst3 INSTALL.txt)
+              (
+                  cd "pack/$system"
+                  if [[ $system == mac ]]; then
+                      mv clap/mac/drip.clap .
+                      for one in drip.vst3 drip.clap drip.component; do
+                          codesign --force --sign - "$one"
+                          codesign --verify --strict --verbose "$one"
+                      done
+                  else
+                      for one in clap/*; do
+                          name=$(basename "$one")
+                          name=${name%-*}
+                          mv "$one" "clap-${name/aarch64/arm64}"
+                      done
+                  fi
+                  rm -rf clap work
+                  zip -qry "$GITHUB_WORKSPACE/get/drip-$system.zip" *
+              )
           }
           pack windows windows
           pack mac mac
           pack linux linux linux-arm
-          tar -C get -xf parts/part-app/part.tar
+          tar -C get -xf parts/part-app/part.tar drip.html
           cd get
           shasum -a 256 drip* > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -164,6 +191,32 @@ jobs:
           if [[ $RUNNER_OS == Windows ]]; then 7z x -oit "get/drip-$SYSTEM.zip" > /dev/null; else unzip -q "get/drip-$SYSTEM.zip" -d it; fi
           ./validator/validator "$PWD/it/drip.vst3" | tee log.txt
           grep -q ' 0 tests failed' log.txt
+      - name: Check the CLAP plugin
+        if: matrix.on != 'ubuntu-24.04-arm' # nobody has built the checker for it, and the file is the same as the VST3 plugin's
+        run: |
+          mkdir checker
+          at=https://github.com/free-audio/clap-validator/releases/download/$CLAP_VALIDATOR/clap-validator-$CLAP_VALIDATOR
+          case $SYSTEM in
+              windows) file=windows.zip sum=68cdbe51c05489542b5420a870b7159b4cb352b5ce5c486f9bd8a9b49b75bdda plugin=it/clap-x86_64/drip.clap ;;
+              mac) file=macos-universal.tar.gz sum=3750f3729adfd8489f2b29019f7f2ed65ba71bf9d5049735f6a2ca0fccb18ffd plugin=it/drip.clap ;;
+              linux) file=ubuntu-18.04.tar.gz sum=1476ed68f5657e76050e0c4f19790c02d819ecc62c35fd465059d21f05169cb1 plugin=it/clap-x86_64/drip.clap ;;
+          esac
+          curl -fsSL --retry 3 "$at-$file" -o "checker/$file"
+          if [[ $SYSTEM == mac ]]; then sha=(shasum -a 256); else sha=(sha256sum); fi
+          [[ $("${sha[@]}" < "checker/$file" | cut -d' ' -f1) == "$sum" ]]
+          if [[ $file == *.zip ]]; then 7z x -ochecker "checker/$file" > /dev/null; else tar -C checker -xzf "checker/$file"; fi
+          "$(find checker -type f \( -name clap-validator -o -name clap-validator.exe \))" validate "$plugin" | tee log.txt
+          grep -q ' 0 failed' log.txt
+      - name: Check the Audio Units
+        if: startsWith(matrix.on, 'macos')
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R it/drip.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          for kind in drip drpd; do
+              auval -strict -v aumu "$kind" Drip | tee log.txt
+              grep -q 'AU VALIDATION SUCCEEDED' log.txt
+          done
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (inputs.release && github.ref == 'refs/heads/main')

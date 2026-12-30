@@ -33,10 +33,10 @@ pub struct DrumPage {
     focus: i32,
     focus_at: f32,
     /// How each piece looks, and what it looked like when it was last painted.
-    shown: [f32; 321],
-    press: [f32; 321],
-    hover: [f32; 321],
-    seen: [u32; 321],
+    shown: [f32; 322],
+    press: [f32; 322],
+    hover: [f32; 322],
+    seen: [u32; 322],
     heard: [i32; 11],
     // the bunny
     ear: [f32; 2],
@@ -51,7 +51,7 @@ pub struct DrumPage {
 
 const FROM_PARAM: i32 = 4000
 
-fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else { 0 }) }
+fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else if soloing(p) { 16 } else { 0 }) }
 
 /// The synthesizer has become a drum machine, or the other way round.
 fn Panel.turn_over(mut p: Panel) {
@@ -347,7 +347,7 @@ fn Panel.drum_press(mut p: Panel, d: Piece, double: bool, fine: bool) {
             p.lean_v += if p.x > MASCOT_X { -220.0 } else { 220.0 }
             p.pads.ear_v = [-520.0, 520.0]
         }
-        .Mode => p.put(B_MODE, 0.0)
+        .Mode => p.turn_to(p.face_under())
         .Skin => {
             p.wear(i)
             p.send(EV_SKIN, i, 0.0)

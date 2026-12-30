@@ -552,10 +552,11 @@ fn Midi.give(mut m: Midi, id: u64, value: f32) {
 /// bank goes on into the next.
 fn Midi.program(mut m: Midi, n: i32) {
     let bank = if m.bank > 0 { m.bank } else { std.num.max(m.bank_low, 0) }
-    // your own sounds follow in two banks
-    if bank == BANK_COUNT || bank == BANK_COUNT + 1 { return m.load(OWN_FIRST + (bank - BANK_COUNT) * 128 + n) }
-    if bank > BANK_COUNT { return }
-    let at = BANK_START[bank.to_u64()] + n
+    // your own sounds have two banks where they always were, and later ones come after them
+    if bank == 8 || bank == 9 { return m.load(OWN_FIRST + (bank - 8) * 128 + n) }
+    let which = if bank > 9 { bank - 2 } else { bank }
+    if which >= BANK_COUNT { return }
+    let at = BANK_START[which.to_u64()] + n
     if at < PRESET_COUNT { m.load(at) }
 }
 
@@ -569,7 +570,7 @@ fn Midi.step(mut m: Midi, by: i32) {
 
 /// A sound of the factory has every deep value at rest, whatever the one before it did. Yours are
 /// written in the panel's book, so only their number goes out, and it brings the rest.
-fn Midi.load(mut m: Midi, index: i32) {
+pub fn Midi.load(mut m: Midi, index: i32) {
     if index >= OWN_FIRST && index < SOUND_SLOTS {
         let v = choice_value(index, SOUND_SLOTS)
         if v == m.values[P_PRESET] { return }
@@ -585,7 +586,9 @@ fn Midi.load(mut m: Midi, index: i32) {
         m.values[i] = row[i]
         m.send(M_LOAD, i.to_i32(), row[i])
     }
-    for i in 0..D_PATTERN { if deep_of_sound(i) { m.send(M_DEEP, i.to_i32(), deep_rest(i)) } }
+    let deep: [f32; 384] = [0.0; 384]
+    sound_deeps(choice(m.values[P_PRESET], SOUND_SLOTS), mut deep)
+    for i in 0..D_PATTERN { if deep_of_sound(i) { m.send(M_DEEP, i.to_i32(), deep[i]) } }
     // a tune the sound brings is sixteen plain steps
     if !tune { return }
     m.send(M_DEEP, D_LEN.to_i32(), deep_rest(D_LEN))

@@ -1,29 +1,33 @@
 <h1 align="center">drip</h1>
 
-<p align="center"><b>A small synthesizer with two big engines and a drop who sings along.</b><br>
-557 sounds · a drum machine with 12 kits · 4 skins · MIDI · an app and a VST3 plugin, written in <a href="https://blood-lang.org">Blood</a></p>
+<p align="center"><b>A small synthesizer with three big engines and a drop who sings along.</b><br>
+654 sounds · a fat mono synth · a drum machine with 12 kits · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
-<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in its four skins, then opening its library of sounds"></a></p>
+<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4">▶ Get the video with sound</a></b> (35 seconds, 6 MB)<br>
 Every sound in the song is drip: 15 of them, mixed together.</p>
 
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/releases/latest">⬇ Download drip</a></b><br>
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · VST3 plugin for
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · Plugin for
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a>,
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac.zip">Mac</a> and
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-linux.zip">Linux</a></p>
 
-It has two engines and one big slider that morphs between them:
+Two of its engines play together, with a big slider that morphs between them:
 
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
 - **velvet** is analog: saw, pulse, sub and noise into a soft four-pole filter, then a wide two-speed chorus.
+
+The third takes over the same knobs when you press **mono**:
+
+- **mono 70** is one fat voice: three oscillators pushed into a singing four-pole filter.
 
 Around them are a sequencer, an arpeggiator, chords, echo and reverb. What you see first stays small and simple, and everything deeper is behind two buttons: **advanced** under the case, and the small arrows at the end of the pattern.
 
 ## Listen
 
-One sound from each bank, straight out of one drip. Press a picture to download its clip (under 1 MB each).
+One sound from each synth bank, straight out of one drip. The mono synth and the drum machine have clips of their own further down. Press a picture to download its clip (under 1 MB each).
 
 <table>
 <tr>
@@ -42,15 +46,25 @@ One sound from each bank, straight out of one drip. Press a picture to download 
 
 ## Install the plugin
 
-Unpack the download and copy the whole `drip.vst3` folder here, then scan for plugins in your music program:
+Unpack the download, copy one kind of plugin to its folder, then scan for plugins in your music program. They all sound and look the same, so take the one your program knows:
 
-| System | Folder | Needs |
+| Kind | File | For |
 |---|---|---|
-| Windows | `C:\Program Files\Common Files\VST3` | Intel, AMD or ARM, 64-bit |
-| Mac | `~/Library/Audio/Plug-Ins/VST3` | macOS 15, Apple silicon or Intel |
-| Linux | `~/.vst3` | Intel, AMD or ARM, 64-bit, X11, glibc 2.34 (Ubuntu 22.04 or newer) |
+| VST3 | `drip.vst3` (a folder, copy it whole) | Most programs |
+| Audio Unit | `drip.component` | Logic, GarageBand and MainStage, on a Mac |
+| CLAP | `drip.clap` | Bitwig, REAPER, FL Studio and others |
 
-The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
+| System | Folders | Needs |
+|---|---|---|
+| Windows | `C:\Program Files\Common Files\VST3` or `…\CLAP` | Intel, AMD or ARM, 64-bit |
+| Mac | `VST3`, `Components` (for the Audio Unit) or `CLAP` in `~/Library/Audio/Plug-Ins` | macOS 15, Apple silicon or Intel |
+| Linux | `~/.vst3` or `~/.clap` | Intel, AMD or ARM, 64-bit, X11, glibc 2.34 (Ubuntu 22.04 or newer) |
+
+On Windows and Linux there are two `drip.clap`: the one in `clap-x86_64` is for Intel and AMD, the one in `clap-arm64` for ARM.
+
+If your program asks for a "VSTi", that is a VST that makes sound from notes, and drip is one. The Audio Unit also comes as **drip (drums apart)**, with an output for each kind of drum. It has no sidechain input yet.
+
+The plugins are not signed by Apple. If a Mac refuses a downloaded copy, run `xattr -cr` on it, such as `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
 
 ## Play
 
@@ -72,8 +86,9 @@ Press **library** under the case, or click the name on the screen, to open it. C
 | **neon** | 48 | Chiptune meets synthwave: big leads, rolling basses, glitches, city pads |
 | **beats** | 48 | 12 drum kits and 36 single drums and effects |
 | **more fm** | 77 | Later sounds for the same FM keyboard, without those that nearly repeat one in **fm 83** |
+| **mono 70** | 97 | Basses, leads, brass, drums and odd noises for the mono synth: 44 from the patch sheets of the best-known mono synth of the seventies, and 53 of drip's own |
 
-The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
+The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The mono sounds set the knobs as the old patch sheets do, on an engine written for drip from published descriptions and measurements of the original. Six of them were adjusted by hand. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
 
 A sound keeps its place in the list for good, so songs you save keep working.
 
@@ -84,6 +99,22 @@ A sound keeps its place in the list for good, so songs you save keep working.
 Press the small arrows at the end of the pattern. Tap the grid to add a note, drag it to move it, and pull its end to make it longer. A pattern can have up to 64 steps.
 
 The strip below sets how loud each step is. Tap its name for the chance that a step plays, repeats, and slides. **drag midi** gives you the pattern as a MIDI file: drag it into your song from the plugin, or save it from the app.
+
+## The mono synth
+
+<p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/mono.mp4"><img src="media/mono.webp" width="720" alt="drip turning into a mono synth: the drop becomes a whale, a bass line plays while the filter opens, the whale sets something up on its phone, and the panel puts on its walnut skin"></a><br>
+<b><a href="https://github.com/jondot/dripsynth/raw/main/media/mono.mp4">▶ Get the clip with sound</a></b></p>
+
+Press **mono** under the case, or pick a sound from the **mono 70** bank. The panel stays where it is, in whatever skin you like, and its knobs take on new jobs. The drop turns into a whale. **synth** brings the drop back.
+
+- **Oscillators.** Three, each with six waves and six ranges: click a button to step through them. **sync** ties the second to the first, and with **keys** off the third leaves the keyboard and moves the others instead.
+- **Mixer.** Turn it up and it starts to growl. **fb** sends the output back in, for more growl.
+- **Filter.** The long slot at the top is the cutoff. Turn **res** up and it sings by itself. With **keys** all the way up you can play it like a fourth oscillator. As on the old ones, more resonance means less bass.
+- **Two contours**, one for the filter and one for loudness. They start again only when you lift your fingers, so notes you tie together flow into each other. **fade** lets notes ring after you let go.
+- **touch** and **punch** make the tone and the loudness follow how hard you play.
+- **age** makes the oscillators drift and disagree a little, like old parts warming up.
+
+**advanced** has a page for all of it, with a picture of the filter you can drag. The echo, space, arpeggiator and steps from the rest of drip work here too.
 
 ## The drum machine
 
@@ -160,6 +191,10 @@ The pattern plays only when you press play on drip. Arpeggios, echoes and the pa
 
 On Linux, opening and saving files needs `zenity` or `kdialog`.
 
+## Who lives in the screen
+
+A drop in the synth, a whale in the mono synth and a bunny in the drum machine. They sing when you play, nod to the beat, doze off when nothing happens, and do not like to be poked. Turn knobs while nothing plays, and they take out a phone and set something up too.
+
 ## Skins
 
 Pick one under the case. It changes how drip looks, never how it sounds, and both the app and your projects remember it.
@@ -168,12 +203,13 @@ Pick one under the case. It changes how drip looks, never how it sounds, and bot
 - **fm 83** is dark brown with teal keys, red numbers and a green screen.
 - **poly 84** is charcoal with red and blue strips, white sliders and bright buttons.
 - **drip** is glossy, red and dripping.
+- **walnut** has wooden sides, metal knobs, a long piano keyboard, and wheels for pitch and vibrato. They work with every sound.
 
 ## Build
 
 ```sh
 ./build.sh app       # out/drip.html
-./build.sh plugin    # out/drip.vst3 for this computer
+./build.sh plugin    # out/drip.vst3 and out/clap for this computer, and out/drip.component on a Mac
 ```
 
 You need Blood 0.0.26. On Linux you also need a C compiler and the X11 headers, and on a Mac you need Xcode's command line tools.
@@ -188,8 +224,8 @@ Every push is built and tried on Windows, Mac and Linux by `.github/workflows/bu
 | `core/` | The whole synthesizer in Blood: sound, sequencer, and every pixel of the panel. `blood test` runs its tests. |
 | `media/` | The pictures and clips on this page. |
 | `web/` | The page around the WebAssembly build. |
-| `plugin/` | The C layer that hosts call, and one small window file per system. |
+| `plugin/` | The C layer that hosts call: `drip.c` is the VST3 plugin, `clap.c` and `au.c` translate for the other two, and there is one small window file per system. |
 
-`plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH.
+`plugin/vst3_c_api.h` is from version 3.8.1 of Steinberg's [VST3 C API](https://github.com/steinbergmedia/vst3_c_api), under the license in `plugin/vst3_c_api.LICENSE.txt`. VST is a trademark of Steinberg Media Technologies GmbH. `plugin/clap/` holds the headers of [CLAP](https://github.com/free-audio/clap) 1.2.6, under the license in that folder.
 
-The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Akai or M-VAVE.
+The fm voices come from Dexed's engine, under the Apache License 2.0. See `NOTICE` and `licenses/`. DX7 is a trademark of Yamaha. drip is not connected to Yamaha, Roland, Moog Music, Akai or M-VAVE.

@@ -6,9 +6,10 @@ pub const PLASTIC: i32 = 0
 pub const DX: i32 = 1
 pub const JUNO: i32 = 2
 pub const DRIP: i32 = 3
-pub const SKIN_COUNT: i32 = 4
+pub const WALNUT: i32 = 4
+pub const SKIN_COUNT: i32 = 5
 
-const SKIN_NAMES: [str; 4] = ["plastic", "fm 83", "poly 84", "drip"]
+const SKIN_NAMES: [str; 5] = ["plastic", "fm 83", "poly 84", "drip", "walnut"]
 
 fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r: r, g: g, b: b } }
 
@@ -36,7 +37,7 @@ pub struct Skin {
     swatch: Rgb,
 }
 
-const SKINS: [Skin; 4] = [
+const SKINS: [Skin; 5] = [
     // plastic: white and grey, with a few loud colours
     Skin {
         table: [rgb(222.0, 225.0, 224.0), rgb(243.0, 244.0, 242.0)],
@@ -81,12 +82,23 @@ const SKINS: [Skin; 4] = [
         coat: Coat { halo: [rgb(120.0, 190.0, 220.0), rgb(220.0, 30.0, 50.0)], shoes: [rgb(238.0, 90.0, 70.0), rgb(255.0, 206.0, 92.0)], glass: [rgb(110.0, 176.0, 206.0), rgb(222.0, 246.0, 252.0)], pool: rgb(255.0, 186.0, 176.0), velvet: [rgb(168.0, 12.0, 34.0), rgb(255.0, 128.0, 128.0)], band: rgb(250.0, 243.0, 230.0), cups: [rgb(255.0, 218.0, 116.0), rgb(240.0, 172.0, 52.0)], face: rgb(34.0, 5.0, 14.0), blush: rgb(255.0, 139.0, 132.0), mouth: rgb(255.0, 104.0, 100.0) },
         swatch: rgb(235.0, 54.0, 32.0),
     },
+    // walnut: a black panel between cheeks of wood, with silver caps and the colours of old records
+    Skin {
+        table: [rgb(214.0, 196.0, 172.0), rgb(240.0, 229.0, 211.0)],
+        dark: rgb(22.0, 12.0, 7.0),
+        panel: Palette { hot: rgb(214.0, 92.0, 38.0), light: rgb(246.0, 234.0, 210.0), soft: rgb(190.0, 168.0, 140.0), warm: rgb(238.0, 176.0, 66.0), cool: rgb(44.0, 142.0, 136.0), ink: rgb(40.0, 30.0, 25.0), deep: rgb(27.0, 24.0, 22.0) },
+        screen: Palette { hot: rgb(255.0, 124.0, 58.0), light: rgb(255.0, 240.0, 214.0), soft: rgb(222.0, 192.0, 156.0), warm: rgb(255.0, 194.0, 84.0), cool: rgb(92.0, 204.0, 194.0), ink: rgb(22.0, 15.0, 11.0), deep: rgb(84.0, 64.0, 50.0) },
+        glass: [rgb(28.0, 19.0, 14.0), rgb(14.0, 9.0, 7.0), rgb(98.0, 50.0, 22.0)],
+        corner: 9.0,
+        coat: Coat { halo: [rgb(255.0, 170.0, 80.0), rgb(236.0, 104.0, 50.0)], shoes: [rgb(238.0, 176.0, 66.0), rgb(214.0, 92.0, 38.0)], glass: [rgb(116.0, 188.0, 184.0), rgb(228.0, 246.0, 238.0)], pool: rgb(255.0, 214.0, 150.0), velvet: [rgb(176.0, 78.0, 28.0), rgb(255.0, 190.0, 112.0)], band: rgb(250.0, 236.0, 208.0), cups: [rgb(226.0, 116.0, 58.0), rgb(186.0, 74.0, 32.0)], face: rgb(38.0, 20.0, 14.0), blush: rgb(255.0, 150.0, 120.0), mouth: rgb(255.0, 124.0, 96.0) },
+        swatch: rgb(150.0, 88.0, 46.0),
+    },
 ]
 
 pub fn skin(i: i32) -> Skin { SKINS[std.num.clamp(i, 0, SKIN_COUNT - 1).to_u64()] }
 
 /// Whether the keys are a piano's: white keys as tall as the keyboard, with the black ones on top.
-pub fn has_piano(i: i32) -> bool { i == DX || i == JUNO }
+pub fn has_piano(i: i32) -> bool { i == DX || i == JUNO || i == WALNUT }
 
 fn draw_case(mut fb: [u32], c: Canvas) {
     let z = skin(c.skin)
@@ -97,6 +109,7 @@ fn draw_case(mut fb: [u32], c: Canvas) {
         PLASTIC => plastic_case(mut fb, c)
         DX => dx_case(mut fb, c)
         JUNO => juno_case(mut fb, c)
+        WALNUT => walnut_case(mut fb, c)
         _ => drip_case(mut fb, c)
     }
 }
@@ -120,6 +133,7 @@ fn draw_swatch(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
     let dot = match w.index {
         DX => rgb(43.0, 35.0, 32.0)
         DRIP => it.panel.soft
+        WALNUT => rgb(26.0, 20.0, 18.0)
         _ => it.panel.hot
     }
     fill_circle(mut fb, c, x, y, 2.9, dot, 1.0)
@@ -159,8 +173,8 @@ fn octave_words(mut fb: [u32], c: Canvas, ink: Rgb, soft: Rgb) {
 /// The name, and what it is.
 fn name_words(mut fb: [u32], c: Canvas, ink: Rgb, soft: Rgb) {
     text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, ink, 1.0)
-    text(mut fb, c, "glass + velvet", 732.0, 75.0, 6.8, 1.35, ink, 1.0)
-    text(mut fb, c, "polyphonic synthesizer", 732.0, 92.0, 6.8, 1.35, soft, 1.0)
+    text(mut fb, c, either(c, "glass + velvet", "mono 70"), 732.0, 75.0, 6.8, 1.35, ink, 1.0)
+    text(mut fb, c, either(c, "polyphonic synthesizer", "one fat voice + a whale"), 732.0, 92.0, 6.8, 1.35, soft, 1.0)
 }
 
 /// The numbers above the sixteen steps.

@@ -5,7 +5,7 @@
      2019 Jean Pierre Cimalando. Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0. Changed: rewritten in Blood. -->
 <meta charset="utf-8">
 <title>drip</title>
-<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a white, brown, charcoal or red case: pick a skin. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), and has a step sequencer, arpeggiator, echo, reverb and a library of 557 sounds: basses, leads, pads, keys, bells, strings, brass, organs, chiptunes and 12 drum kits. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
+<meta name="claude:search" content="drip is a playable polyphonic synthesizer in a white, brown, charcoal, red or walnut case: pick a skin. It blends six-operator FM (glass) with warm analog-style oscillators, filter and chorus (velvet), adds a fat three-oscillator mono synth and a drum machine, and has a step sequencer, arpeggiator, echo, reverb and a library of 654 sounds: basses, leads, pads, keys, bells, strings, brass, organs, chiptunes and 12 drum kits. Play it with a mouse, touch, computer keys or MIDI. A small drop with headphones dances to the music.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light}
@@ -43,7 +43,7 @@ const F_BOOK = 2, BIGGEST = 4 << 20;
 // a setting and the answers of the MIDI side, to match core/midi.blood
 const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14;
 // the table and the ink of each skin, to match core/skins.blood
-const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18']];
+const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18'], ['#d6c4ac', '#160c07']];
 
 // a letter as drip wants it: small and plain, or 0
 const TYPED = { Backspace: 8, Enter: 13, Escape: 27 };
@@ -248,6 +248,7 @@ const start = async () => {
       if (kind === 11) wish(0);
       if (kind === 12 || kind === 13) wish(id);
       if (kind === 14) keepBook();
+      if (kind === 17) post(T_BEND, value);
     }
     flush();
   };

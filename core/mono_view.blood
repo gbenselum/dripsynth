@@ -1,0 +1,277 @@
+/// What the panel draws for the mono voice, whatever the skin: its waves, its switches and its
+/// words. The wood, the big knobs and the wheels of the walnut skin are here too.
+namespace drip
+
+const CHEEK_LIGHT: Rgb = Rgb { r: 196.0, g: 128.0, b: 74.0 }
+const CHEEK_DARK: Rgb = Rgb { r: 112.0, g: 62.0, b: 32.0 }
+
+const ROCKER: Rgb = Rgb { r: 32.0, g: 33.0, b: 38.0 }
+
+/// Wood, with its grain running upwards.
+fn wood(x: f32, y: f32) -> Rgb {
+    let bow = sin_turn(y * 0.0021 + 0.1) * 5.0 + sin_turn(y * 0.0063) * 1.6
+    let ring = sin_turn((x + bow) * 0.115) * 0.5 + sin_turn((x + bow * 1.7) * 0.31 + 0.2) * 0.26
+    let fine = sin_turn((x * 0.9 + bow * 0.6) * 0.83 + y * 0.004) * 0.13
+    let speck = noise_at(x * 2.0, y * 0.16) * 0.16
+    mix(CHEEK_DARK, CHEEK_LIGHT, unit(0.46 + ring * 0.42 + fine + speck))
+}
+
+/// A wooden cheek beside the case, lit from above.
+fn draw_cheek(mut fb: [u32], c: Canvas, x: f32, w: f32, dark: Rgb) {
+    let top = 22.0
+    let tall = 692.0
+    soft_box(mut fb, c, x + 1.0, top + 14.0, w - 2.0, tall, 8.0, 16.0, dark, 0.42)
+    let s = c.s
+    paint(mut fb, c, x - 1.0, top - 1.0, x + w + 1.0, top + tall + 1.0) { px, py =>
+        let d = box_distance(px, py, x + w * 0.5, top + tall * 0.5, w * 0.5, tall * 0.5, 7.0)
+        let round = unit(1.0 + d / 5.0)
+        let lift = (if py < top + 9.0 { 0.3 } else { 0.0 }) * round - round * (if px > x + w * 0.5 { 0.3 } else { 0.06 }) - unit((py - top - tall + 26.0) / 26.0) * 0.3
+        (shade(wood(px, py), lift, dark), cover(d, s))
+    }
+}
+
+fn solo_tone(z: Suit, i: u64) -> Rgb { z.tones[i % 4] }
+
+fn draw_cap(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, turn: f32, tone: Rgb, hover: f32, press: f32) {
+    let k = skin(c.skin)
+    let z = suit(c.skin)
+    let dark = k.dark
+    let s = c.s
+    soft_box(mut fb, c, x - r + 1.0, y - r + 4.0, r * 2.0 - 2.0, r * 2.0 - 1.0, r, 6.0, dark, 0.45)
+    let skirt = if c.skin == PLASTIC || c.skin == JUNO || c.skin == WALNUT { ROCKER } else { mix(z.key, dark, 0.25) }
+    paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+        let dx = px - x
+        let dy = py - y
+        let far = length(dx, dy)
+        // a fluted edge
+        let a = std.f32.atan2(dy, dx) * 0.15915494 - turn
+        let d = far - r + 0.7 + sin_turn(a * 20.0) * 0.55
+        let up = -dy / r
+        let rim = unit((far - r * 0.66) / (r * 0.34))
+        (shade(skirt, 0.1 + up * 0.2 * rim + hover * 0.07 + (if far < r * 0.7 { 0.05 } else { 0.0 }), dark), cover(d, s))
+    }
+    // the cap shines like brushed metal, tinted with its tone
+    let q = r * 0.62
+    paint(mut fb, c, x - q - 1.0, y - q - 1.0, x + q + 1.0, y + q + 1.0) { px, py =>
+        let dx = px - x
+        let dy = py - y
+        let far = length(dx, dy)
+        let a = std.f32.atan2(dy, dx) * 0.15915494
+        let sheen = sin_turn(a * 2.0 + 0.12) * 0.13 * unit(far / 3.0)
+        let edge = unit((far - q + 1.8) / 1.6) * (if dy < 0.0 { 0.32 } else { -0.24 })
+        (shade(tone, 0.06 + sheen + edge + hover * 0.08 - press * 0.06, dark), cover(far - q, s))
+    }
+    let ux = sin_turn(turn)
+    let uy = -sin_turn(turn + 0.25)
+    line(mut fb, c, x + ux * r * 0.24, y + uy * r * 0.24, x + ux * (r - 2.6), y + uy * (r - 2.6), 3.6, dark, 0.35)
+    line(mut fb, c, x + ux * r * 0.24, y + uy * r * 0.24, x + ux * (r - 2.6), y + uy * (r - 2.6), 2.5, WHITE, 1.0)
+}
+
+/// One of the little waves around a selector.
+fn wave_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, shape: i32, third: bool, col: Rgb, a: f32) {
+    let w = 5.6 * size
+    let h = 3.4 * size
+    let xs: [f32; 6] = [0.0; 6]
+    let ys: [f32; 6] = [0.0; 6]
+    let n = 4u64
+    match if third && shape == 1 { 6 } else { shape } {
+        0 => { xs = [-1.0, -0.5, 0.5, 1.0, 1.0, 1.0]; ys = [0.0, -1.0, 1.0, 0.0, 0.0, 0.0] }
+        1 => { xs = [-1.0, 0.0, 0.0, 1.0, 1.0, 1.0]; ys = [1.0, -1.0, 0.3, 1.0, 1.0, 1.0] }
+        2 => { xs = [-1.0, 0.6, 0.6, 1.0, 1.0, 1.0]; ys = [1.0, -1.0, 1.0, 0.5, 0.5, 0.5] }
+        3 => { xs = [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]; ys = [1.0, -1.0, -1.0, 1.0, 1.0, -1.0]; n = 6 }
+        4 => { xs = [-1.0, -1.0, -0.35, -0.35, 1.0, 1.0]; ys = [1.0, -1.0, -1.0, 1.0, 1.0, -1.0]; n = 6 }
+        5 => { xs = [-1.0, -1.0, -0.6, -0.6, 1.0, 1.0]; ys = [1.0, -1.0, -1.0, 1.0, 1.0, -1.0]; n = 6 }
+        _ => { xs = [-1.0, -0.6, -0.6, 1.0, 1.0, 1.0]; ys = [-0.5, -1.0, -1.0, 1.0, 1.0, 1.0]; ys[1] = 1.0 }
+    }
+    for i in 0..n - 1 { line(mut fb, c, x + xs[i] * w, y + ys[i] * h, x + xs[i + 1] * w, y + ys[i + 1] * h, 0.9 + size * 0.6, col, a) }
+}
+
+/// A wheel, seen from its edge. Its ribs run over it as it turns.
+fn draw_wheel(mut fb: [u32], c: Canvas, d: Widget, k: Look) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = c.s
+    let bends = d.index == 0
+    let tone = solo_tone(z, if bends { 0 } else { 3 })
+    let cx = d.x + d.w * 0.5
+    let cy = d.y + d.h * 0.5
+    fill_box(mut fb, c, d.x, d.y, d.w, d.h, 7.0, shade(z.board, -0.62, dark), 1.0)
+    let hw = d.w * 0.5 - 5.0
+    let hh = d.h * 0.5 - 4.0
+    // from -1 to 1
+    let turn = if bends { k.value * 2.0 - 1.0 } else { k.value * 2.0 - 1.0 }
+    paint(mut fb, c, cx - hw - 1.0, cy - hh - 1.0, cx + hw + 1.0, cy + hh + 1.0) { px, py =>
+        let v = std.f32.clamp((py - cy) / hh, -1.0, 1.0)
+        // where on the rim this is, in turns
+        let a = std.f32.atan2(v, std.f32.sqrt(std.f32.max(1.0 - v * v, 0.0001))) * 0.15915494 + turn * 0.15
+        let rib = sin_turn(a * 26.0)
+        let round = 1.0 - v * v
+        let dish = unit(1.0 - (px - cx).abs() / hw)
+        let col = shade(ROCKER, rib * 0.14 * round + 0.16 * round - 0.25 + (if v < 0.0 { 0.1 } else { 0.0 }) + k.hover * 0.06 + (1.0 - dish) * 0.05, dark)
+        // the line that shows where it stands
+        let mark = unit(1.6 - a.abs() * 70.0)
+        (mix(col, tone, mark), cover(box_distance(px, py, cx, cy, hw, hh, 4.0), s))
+    }
+    if k.lit > 0.0 { frame_box(mut fb, c, d.x, d.y, d.w, d.h, 7.0, 1.6, tone, k.lit * 0.9) }
+}
+
+const SOLO_TOGGLES: [str; 5] = ["sync", "keys", "release", "pitch", "filter"]
+
+/// What is written on a button of the mono voice.
+fn solo_mark(mut fb: [u32], c: Canvas, w: Widget, k: Look, x: f32, y: f32, ink: Rgb) {
+    match w.kind {
+        .Wave => wave_mark(mut fb, c, x, y, 1.9, choice(k.value, 6), w.index == 2, ink, 1.0)
+        .Range => {
+            let n = choice(k.value, 6)
+            text_mid(mut fb, c, RANGE_NAMES[n.to_u64()], x, y + 4.4, if n == 0 { 7.4 } else { 9.6 }, 2.0, ink, 1.0)
+        }
+        _ => text_mid(mut fb, c, SOLO_TOGGLES[w.index.to_u64()], x, y + 2.8, 5.8, 1.35, ink, 1.0)
+    }
+}
+
+/// The switch that lets notes fade, which sits where the chord button is.
+fn release_words(mut fb: [u32], c: Canvas, w: Widget, on: bool, down: f32, ink: Rgb, lamp: Rgb) {
+    text(mut fb, c, "fade", w.x + 8.0, w.y + 16.0 + down, 5.8, 1.25, ink, 1.0)
+    fill_circle(mut fb, c, w.x + w.w - 9.5, w.y + 13.0 + down, 3.0, if on { lamp } else { ink }, if on { 1.0 } else { 0.25 })
+}
+
+/// The word for a place on the panel, which depends on what plays.
+fn either(c: Canvas, synth: str, mono: str) -> str { if c.solo { mono.clone() } else { synth.clone() } }
+
+/// The sign on the handle that opens the filter: flat, then a fall.
+fn cutoff_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, ink: Rgb) {
+    line(mut fb, c, x - 9.5, y - 3.6, x + 0.5, y - 3.6, 2.5, ink, 1.0)
+    line(mut fb, c, x + 0.5, y - 3.6, x + 4.2, y - 2.0, 2.5, ink, 1.0)
+    line(mut fb, c, x + 4.2, y - 2.0, x + 9.5, y + 6.0, 2.5, ink, 1.0)
+}
+
+/// The name of the long slot, at its open end.
+fn cutoff_word(mut fb: [u32], c: Canvas, y: f32, ink: Rgb) {
+    if c.solo { text_end(mut fb, c, "cutoff", 1112.0, y, 6.2, 1.4, ink, 1.0) }
+}
+
+/// The words that only the mono voice needs: which oscillator is which, and what its faders do.
+fn solo_words(mut fb: [u32], c: Canvas, ink: Rgb, a: f32, soft: Rgb, y: f32) {
+    if !c.solo { return }
+    solo_numbers(mut fb, c, ink, a)
+    text(mut fb, c, "filter", 722.0, y, 5.4, 1.1, soft, 1.0)
+    text(mut fb, c, "loudness", 882.0, y, 5.4, 1.1, soft, 1.0)
+    text(mut fb, c, "mod", 982.0, y, 5.4, 1.1, soft, 1.0)
+}
+
+fn solo_numbers(mut fb: [u32], c: Canvas, ink: Rgb, a: f32) {
+    if !c.solo { return }
+    for i in 0..3 {
+        let l = label()
+        l.number(i.to_i32() + 1)
+        l.draw(mut fb, c, 104.0 + i.to_f32() * 50.0 - l.width(5.6) * 0.5, 448.0, 5.6, 1.3, ink, a)
+    }
+}
+
+/// The whale breathes with the loudness, and its tail swings on a spring.
+fn Panel.move_whale(mut p: Panel, tele: [f32], step: f32) {
+    let loud = unit(tele[429])
+    let q = p.solo.spout
+    p.solo.spout += (loud - q) * unit(step * (if loud > q { 22.0 } else { 6.0 }))
+    p.solo.tail_v += (-p.solo.tail * 150.0 - p.solo.tail_v * 5.0 + sin_turn(p.time * 0.4) * 26.0) * step
+    p.solo.tail += p.solo.tail_v * step
+}
+
+/// What the screen shows of the piece under your hand.
+fn Panel.draw_solo_view(p: Panel, mut fb: [u32], c: Canvas, at: u64, tele: [f32], a: f32) {
+    let z = skin(c.skin).screen
+    let name = label()
+    solo_name(at, mut name)
+    name.draw(mut fb, c, VIEW_X, 97.0, 9.0, 2.0, z.soft, a)
+    let l = label()
+    solo_text(at, p.value_at(at), mut l)
+    let size = std.f32.min(13.0, 13.0 * (VIEW_R - VIEW_X - name.width(9.0) - 16.0) / std.f32.max(l.width(13.0), 1.0))
+    l.draw(mut fb, c, VIEW_R - l.width(size), 97.0, size, 0.6 + size * 0.19, z.light, a)
+    let wide = VIEW_R - VIEW_X
+    let v = p.value_at(at)
+    // a wave, twice
+    let osc = 3u64
+    if at >= AX + X_WAVE && at < AX + X_TUNE2 { osc = at - AX - X_WAVE }
+    if at >= AX + X_RANGE && at < AX + X_WAVE { osc = at - AX - X_RANGE }
+    if osc < 3 {
+        let shape = choice(p.value_at(AX + X_WAVE + osc), 6)
+        let range = choice(p.value_at(AX + X_RANGE + osc), 6)
+        let rounds = std.f32.exp2((std.num.max(range, 1) - 1).to_f32() * 0.72 + 0.4) * (if range == 0 { 0.6 } else { 1.0 })
+        let flip = osc == 2 && shape == 1
+        let run = p.time * 0.35
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.warm, a, 0.16, VIEW_MID) { x =>
+            let t = (x - VIEW_X) / wide * rounds + run
+            let u = t - std.f32.floor(t)
+            VIEW_MID - (if flip { bare_wave(2, 1.0 - u) } else { bare_wave(shape, u) }) * 42.0
+        }
+    }
+    // the filter
+    if at == P_CUTOFF || at == P_RESO || at == AX + X_FOLLOW {
+        let cut = p.params[P_CUTOFF]
+        let k = p.params[P_RESO] * 3.92
+        return plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.warm, a, 0.16, VIEW_B - 4.0) { x =>
+            let w = std.f32.exp2(((x - VIEW_X) / wide - cut) * 11.0)
+            // four poles in a ring
+            let w2 = w * w
+            let re = w2 * w2 - 6.0 * w2 + 1.0 + k
+            let im = 4.0 * w - 4.0 * w2 * w
+            let db = -5.0 * std.f32.log2(std.f32.max(re * re + im * im, 1.0e-12)) * 0.6020600
+            std.f32.clamp(VIEW_MID - 14.0 - db * 1.5, VIEW_T + 2.0, VIEW_B - 4.0)
+        }
+    }
+    // the contours, and a light that rides on how far they are
+    let filter = at == AX + X_RISE || at == AX + X_FALL || at == AX + X_HOLD || at == P_ENV
+    if filter || at == P_ATK || at == P_DEC || at == P_SUS || at == AX + X_DECAY {
+        let rise = p.value_at(if filter { AX + X_RISE } else { P_ATK })
+        let fall = p.value_at(if filter { AX + X_FALL } else { P_DEC })
+        let hold = p.value_at(if filter { AX + X_HOLD } else { P_SUS })
+        let after = if p.value_at(AX + X_DECAY) >= 0.5 { fall } else { 0.03 }
+        let tall = (VIEW_B - VIEW_T - 14.0) * (if filter && at == P_ENV { 0.1 + v * 0.9 } else { 1.0 })
+        let low = VIEW_B - 6.0
+        let x1 = VIEW_X + 4.0 + rise * 80.0
+        let x2 = x1 + 8.0 + fall * 84.0
+        let x3 = std.f32.max(x2, VIEW_X + 206.0)
+        let tail = 6.0 + after * 88.0
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R - 24.0, VIEW_B, 3.0, z.warm, a, 0.16, low) { x =>
+            let e = if x < x1 { let t = (x - VIEW_X) / (x1 - VIEW_X); t * (1.6 - 0.6 * t) } else if x < x3 { hold + (1.0 - hold) * std.f32.exp2(-(x - x1) / (x2 - x1) * 5.0) } else { (hold + (1.0 - hold) * std.f32.exp2(-(x3 - x1) / (x2 - x1) * 5.0)) * std.f32.exp2(-(x - x3) / tail * 5.0) }
+            low - e * tall
+        }
+        let now = unit(tele[if filter { 428 } else { 429 }])
+        line(mut fb, c, VIEW_R - 6.0, low, VIEW_R - 6.0, low - (VIEW_B - VIEW_T - 14.0), 3.0, z.light, 0.14 * a)
+        line(mut fb, c, VIEW_R - 6.0, low, VIEW_R - 6.0, low - (VIEW_B - VIEW_T - 14.0) * now, 3.0, z.hot, a)
+        fill_circle(mut fb, c, VIEW_R - 6.0, low - (VIEW_B - VIEW_T - 14.0) * now, 4.4, z.warm, a)
+        return
+    }
+    // the slow wave
+    if at == P_RATE || at == AX + X_LFO || at == P_VIB || at == AX + X_MIX || at == AX + X_MIX_B {
+        let square = p.value_at(AX + X_LFO) >= 0.5
+        let rounds = 1.0 + p.params[P_RATE] * 7.0
+        let tall = if at == P_VIB { 4.0 + v * 40.0 } else { 40.0 }
+        plot(mut fb, c, VIEW_X, VIEW_T, VIEW_R, VIEW_B, 3.0, z.cool, a, 0.16, VIEW_MID) { x =>
+            let t = (x - VIEW_X) / wide * rounds + 0.25
+            let u = t - std.f32.floor(t)
+            VIEW_MID - (if square { if u < 0.5 { 1.0 } else { -1.0 } } else { 1.0 - (u * 2.0 - 1.0).abs() * 2.0 }) * -tall
+        }
+        return
+    }
+    // a switch says it large; the rest is a row of lights
+    let n = choices_at(at)
+    if n > 1 {
+        let now = choice(v, n)
+        let start = VIEW_X + wide * 0.5 - (n - 1).to_f32() * 17.0
+        for i in 0i32..n {
+            let x = start + i.to_f32() * 34.0
+            if i == now { glow(mut fb, c, x, VIEW_MID, 26.0, z.warm, 0.6 * a) }
+            fill_circle(mut fb, c, x, VIEW_MID, if i == now { 10.0 } else { 5.0 }, if i == now { z.warm } else { z.light }, if i == now { a } else { 0.25 * a })
+        }
+        return
+    }
+    for i in 0..24 {
+        let k = (i.to_f32() + 0.5) / 24.0
+        let on = unit((v - k) * 24.0 + 0.5)
+        let x = VIEW_X + 6.0 + i.to_f32() * 13.8
+        let tall = 14.0 + k * 62.0
+        fill_box(mut fb, c, x, VIEW_B - 12.0 - tall, 8.0, tall, 3.0, z.light, 0.12 * a)
+        if on > 0.0 { fill_box(mut fb, c, x, VIEW_B - 12.0 - tall, 8.0, tall, 3.0, mix(z.warm, z.hot, k), on * a) }
+    }
+}

@@ -18,6 +18,15 @@ The synthesizer that plays the poly voices, `core/poly.blood`, was written for d
 measuring the sound of KR-106 (https://github.com/kayrockscreenprinting/ultramaster_kr106). It
 holds no code from it.
 
-drip is not made, sponsored or approved by Yamaha, Roland, Akai, M-VAVE or any other maker of the
-instruments it can sound like or connect to. Their names belong to them, and are used only to say
-what drip works with.
+The first 44 voices in `core/bank_mono.blood` follow the patch sheets published with a mono
+synthesizer of the early seventies, written in drip's own form. Six of them were adjusted by hand:
+hi-hat, room snare, rez hit, destitution, sub bass and singing wind. The others were made for drip.
+The engine that plays them, `core/mono.blood`, was written for drip and holds no code from any
+other synthesizer.
+
+The CLAP plugin is built with the headers of CLAP 1.2.6 (https://github.com/free-audio/clap),
+Copyright (c) 2021 Alexandre BIQUE, under the MIT license in plugin/clap/LICENSE.
+
+drip is not made, sponsored or approved by Yamaha, Roland, Moog Music, Akai, M-VAVE or any other
+maker of the instruments it can sound like or connect to. Their names belong to them, and are used
+only to say what drip works with or is not connected to.

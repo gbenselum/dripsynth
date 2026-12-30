@@ -1,0 +1,223 @@
+/// The page of the advanced panel that opens the mono voice up: its oscillators, its filter, its two
+/// contours and what bends them. It takes the place of the operators while the mono voice plays.
+namespace drip
+
+const MONO_DIALS: u64 = 48
+
+const CARD_X: [f32; 4] = [60.0, 320.0, 580.0, 840.0]
+const CURVE_L: f32 = 78.0
+const CURVE_R: f32 = 366.0
+const CURVE_T: f32 = 302.0
+const CURVE_B: f32 = 376.0
+
+fn own(k: u64) -> i32 { (D_MONO + k).to_i32() }
+
+fn choose(id: i32, x: f32, y: f32, w: f32, move name: str, tone: i32) -> Dial { Dial { shape: .Pick, id: id, x: x, y: y, w: w, h: 26.0, name: name, tone: tone } }
+
+fn flip(id: i32, x: f32, y: f32, w: f32, move name: str, tone: i32) -> Dial { Dial { shape: .Switch, id: id, x: x, y: y, w: w, h: 26.0, name: name, tone: tone } }
+
+fn mono_dial(p: Panel, i: u64) -> Dial {
+    // three oscillators: the picture, its shape, its octave, in the mix, tune and level
+    if i < 18 {
+        let k = i / 6
+        let x = CARD_X[k]
+        let levels: [u64; 3] = [P_SAW, P_PULSE, P_SUB]
+        let tunes: [u64; 3] = [X_TUNE, X_TUNE2, X_TUNE3]
+        return match i % 6 {
+            0 => area(x + 12.0, 134.0, 126.0, 74.0)
+            1 => choose(own(X_WAVE + k), x + 12.0, 220.0, 126.0, "", 0)
+            2 => choose(own(X_RANGE + k), x + 146.0, 220.0, 94.0, "range", 1)
+            3 => flip(own(X_USE + k), x + 200.0, 104.0, 40.0, "on", 0)
+            4 => knob(own(tunes[k]), x + 166.0, 162.0, "tune", 1)
+            _ => knob(of_param(levels[k]), x + 217.0, 162.0, "level", 0)
+        }
+    }
+    match i {
+        18 => flip(own(X_SYNC), 458.0, 104.0, 56.0, "sync", 1)
+        19 => flip(own(X_KEYS3), 718.0, 104.0, 56.0, "keys", 1)
+        // noise and feedback
+        20 => flip(own(X_USE + 3), 1080.0, 104.0, 44.0, "on", 0)
+        21 => choose(own(X_COLOR), 852.0, 134.0, 90.0, "", 2)
+        22 => knob(of_param(P_NOISE), 1044.0, 138.0, "level", 0)
+        23 => flip(own(X_USE + 4), 1080.0, 192.0, 44.0, "on", 0)
+        24 => knob(own(X_FEED), 1044.0, 214.0, "level", 0)
+        // the filter
+        25 => area(CURVE_L, CURVE_T - 4.0, CURVE_R - CURVE_L, CURVE_B - CURVE_T + 8.0)
+        26 => knob(of_param(P_CUTOFF), 98.0, 418.0, "cutoff", 1)
+        27 => knob(of_param(P_RESO), 160.0, 418.0, "peak", 1)
+        28 => knob(of_param(P_ENV), 222.0, 418.0, "contour", 1)
+        29 => knob(own(X_FOLLOW), 284.0, 418.0, "keys", 2)
+        30 => knob(own(X_TOUCH_FILTER), 346.0, 418.0, "touch", 2)
+        // two contours
+        31 => knob(own(X_RISE), 424.0, 418.0, "attack", 1)
+        32 => knob(own(X_FALL), 482.0, 418.0, "decay", 1)
+        33 => knob(own(X_HOLD), 540.0, 418.0, "hold", 1)
+        34 => knob(of_param(P_ATK), 616.0, 418.0, "attack", 2)
+        35 => knob(of_param(P_DEC), 674.0, 418.0, "decay", 2)
+        36 => knob(of_param(P_SUS), 732.0, 418.0, "hold", 2)
+        // what bends them
+        37 => choose(own(X_MIX_A), 794.0, 300.0, 116.0, "", 0)
+        38 => choose(own(X_MIX_B), 1008.0, 300.0, 116.0, "", 0)
+        39 => knob(own(X_MIX), 959.0, 314.0, "mix", 0)
+        40 => flip(own(X_OSC_MOD), 794.0, 338.0, 116.0, "to the pitch", 2)
+        41 => flip(own(X_FILTER_MOD), 1008.0, 338.0, 116.0, "to the filter", 2)
+        42 => choose(own(X_LFO), 794.0, 405.0, 86.0, "", 1)
+        43 => knob(of_param(P_RATE), 914.0, 418.0, "rate", 1)
+        44 => knob(of_param(P_VIB), 966.0, 418.0, "depth", 0)
+        45 => knob(of_param(P_GLIDE), 1018.0, 418.0, "glide", 4)
+        46 => choose(own(X_FIRST), 1050.0, 389.0, 76.0, "", 4)
+        _ => flip(own(X_DECAY), 1050.0, 434.0, 76.0, "fade", 2)
+    }
+}
+
+/// How much of a frequency the ladder lets through, in decibels. Both in octaves above 10 Hz.
+fn ladder_db(at: f32, cut: f32, peak: f32) -> f32 {
+    let w = std.f32.exp2(at - cut)
+    let w2 = w * w
+    let k = peak * 3.85
+    // (1 + jw)^4 + k
+    let re = 1.0 - 6.0 * w2 + w2 * w2 + k
+    let im = 4.0 * w * (1.0 - w2)
+    10.0 * std.f32.log10(1.0 / std.f32.max(re * re + im * im, 0.00001)) + 2.0 * k
+}
+
+fn curve_y(db: f32) -> f32 { std.f32.clamp(CURVE_T + 26.0 - db * 1.5, CURVE_T, CURVE_B) }
+
+fn Panel.bend_curve(mut p: Panel, x: f32, y: f32) {
+    p.set(P_CUTOFF, unit((x - CURVE_L) / (CURVE_R - CURVE_L)))
+    p.set(P_RESO, unit((CURVE_B - y) / (CURVE_B - CURVE_T)))
+    p.stale = 1
+}
+
+fn Panel.mono_press(mut p: Panel, i: u64, x: f32, y: f32) {
+    if i < 18 {
+        p.step_dial(p.dial(i + 1), 1)
+    } else if i == 25 {
+        p.send(EV_BEGIN, P_CUTOFF.to_i32(), 0.0)
+        p.send(EV_BEGIN, P_RESO.to_i32(), 0.0)
+        p.bend_curve(x, y)
+    }
+}
+
+fn Panel.mono_drag(mut p: Panel, i: u64, x: f32, y: f32) { if i == 25 { p.bend_curve(x, y) } }
+
+fn Panel.mono_drop(mut p: Panel, i: u64) {
+    if i != 25 { return }
+    p.send(EV_END, P_CUTOFF.to_i32(), 0.0)
+    p.send(EV_END, P_RESO.to_i32(), 0.0)
+}
+
+fn Panel.mono_wheel(mut p: Panel, i: u64, delta: f32) {
+    if i < 18 { return p.step_dial(p.dial(i + 1), if delta > 0.0 { 1 } else { -1 }) }
+    p.set(P_CUTOFF, unit(p.params[P_CUTOFF] + delta * 0.03))
+    p.stale = 1
+}
+
+/// Where a wave stands, from -1 to 1, at a part of its turn.
+fn fat_wave(shape: i32, third: bool, turn: f32) -> f32 {
+    let t = turn - std.f32.floor(turn)
+    let tri = if t < 0.5 { t * 4.0 - 1.0 } else { 3.0 - t * 4.0 }
+    match shape {
+        0 => tri
+        1 => if third { 1.0 - t * 2.0 } else { tri * 0.5 + (t * 2.0 - 1.0) * 0.5 }
+        2 => t * 2.0 - 1.0
+        _ => if t < PULSE_UP[shape.to_u64()] { 1.0 } else { -1.0 }
+    }
+}
+
+/// The same with its jumps softened a little, for the eye.
+fn drawn_wave(shape: i32, third: bool, turn: f32, soft: f32) -> f32 {
+    let sum = 0.0f32
+    for i in 0..5 { sum += fat_wave(shape, third, turn + (i.to_f32() - 2.0) * soft) }
+    sum * 0.2
+}
+
+/// A contour with its three parts: up, down to where it stays, and the way out.
+fn contour_at(q: f32, up: f32, down: f32, hold: f32, fades: bool) -> f32 {
+    let a = 0.02 + up * 0.24
+    let d = 0.03 + down * 0.4
+    let out = if fades { 0.01 + down * 0.2 } else { 0.03 }
+    let decay = hold + (1.0 - hold) * std.f32.exp2(-5.0 * std.f32.max(q - a, 0.0) / d)
+    if q < a { 1.0 - (1.0 - q / a) * (1.0 - q / a) } else if q < 0.76 { decay } else {
+        let left = hold + (1.0 - hold) * std.f32.exp2(-5.0 * (0.76 - a) / d)
+        left * std.f32.exp2(-5.0 * (q - 0.76) / out)
+    }
+}
+
+fn Panel.draw_contour(p: Panel, mut fb: [u32], c: Canvas, z: Palette, x: f32, name: view str, at: [u64; 3], now: f32, tone: Rgb) {
+    text(mut fb, c, name, x, 288.0, 9.6, 2.2, z.light, 1.0)
+    let up = p.value_at(at[0])
+    let down = p.value_at(at[1])
+    let hold = p.value_at(at[2])
+    let fades = p.deep[D_MONO + X_DECAY] >= 0.5
+    line(mut fb, c, x, CURVE_B, x + 156.0, CURVE_B, 0.8, z.soft, 0.4)
+    plot(mut fb, c, x, CURVE_T - 6.0, x + 156.0, CURVE_B + 2.0, 2.6, tone, 1.0, 0.3, CURVE_B) { q => CURVE_B - 70.0 * contour_at((q - x) / 156.0, up, down, hold, fades) }
+    // how far it is right now
+    let y = CURVE_B - 70.0 * unit(now)
+    if now > 0.002 {
+        glow(mut fb, c, x + 162.0, y, 12.0, tone, 0.5)
+        fill_circle(mut fb, c, x + 162.0, y, 4.2, z.light, 1.0)
+    }
+}
+
+fn Panel.draw_mono_page(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
+    let heads: [str; 3] = ["oscillator 1", "oscillator 2", "oscillator 3"]
+    for k in 0..3u64 {
+        let x = CARD_X[k]
+        fill_box(mut fb, c, x, 96.0, 252.0, 160.0, 12.0, z.deep, 0.5)
+        text(mut fb, c, heads[k], x + 14.0, 121.0, 9.6, 2.2, z.light, 1.0)
+        fill_box(mut fb, c, x + 12.0, 134.0, 126.0, 74.0, 8.0, z.deep, 0.75)
+        let shape = choice(p.deep[D_MONO + X_WAVE + k], 6)
+        let on = p.in_mix(k.to_i32())
+        let over = p.over == O_DIAL + (k * 6).to_i32()
+        let tall = 12.0 + 17.0 * p.stands([P_SAW, P_PULSE, P_SUB][k])
+        // a higher octave has more turns
+        let turns = [1.0f32, 1.0, 1.5, 2.0, 3.0, 4.0][choice(p.deep[D_MONO + X_RANGE + k], 6).to_u64()]
+        let col = if on { [z.hot, z.warm, z.cool][k] } else { z.soft }
+        line(mut fb, c, x + 20.0, 171.0, x + 130.0, 171.0, 0.8, z.soft, 0.3)
+        plot(mut fb, c, x + 18.0, 136.0, x + 132.0, 206.0, 2.6, col, if on { 1.0 } else { 0.5 }, if over { 0.4 } else { 0.22 }, 171.0) { q =>
+            171.0 - tall * drawn_wave(shape, k == 2, (q - x - 18.0) / 114.0 * turns, turns * 0.004)
+        }
+    }
+
+    fill_box(mut fb, c, 840.0, 96.0, 296.0, 160.0, 12.0, z.deep, 0.5)
+    text(mut fb, c, "noise", 854.0, 121.0, 9.6, 2.2, z.light, 1.0)
+    line(mut fb, c, 854.0, 178.0, 1010.0, 178.0, 0.8, z.soft, 0.35)
+    text(mut fb, c, "feedback", 854.0, 206.0, 9.6, 2.2, z.light, 1.0)
+    text(mut fb, c, "a rounder growl", 854.0, 224.0, 7.6, 1.7, z.soft, 0.9)
+
+    // the filter, and where its contour has pushed it
+    fill_box(mut fb, c, 60.0, 264.0, 324.0, 204.0, 12.0, z.deep, 0.5)
+    text(mut fb, c, "filter", 78.0, 288.0, 9.6, 2.2, z.light, 1.0)
+    text_end(mut fb, c, "drag the curve", 366.0, 288.0, 7.6, 1.7, z.soft, 0.9)
+    let cut = p.params[P_CUTOFF] * 11.0
+    let peak = p.params[P_RESO]
+    let wide = CURVE_R - CURVE_L
+    for k in 0..4 {
+        let x = CURVE_L + wide * [0.302f32, 0.604, 0.755, 0.906][k]
+        line(mut fb, c, x, CURVE_T, x, CURVE_B, 0.8, z.soft, 0.22)
+        text_mid(mut fb, c, ["80", "500", "1.7k", "5k"][k], x, 388.0, 6.2, 1.4, z.soft, 0.7)
+    }
+    let pushed = std.f32.min(cut + p.params[P_ENV] * 4.0 * tele[428], 11.6)
+    if tele[428] > 0.004 {
+        plot(mut fb, c, CURVE_L, CURVE_T - 4.0, CURVE_R, CURVE_B + 2.0, 1.8, z.cool, 0.8, 0.0, CURVE_B) { x => curve_y(ladder_db((x - CURVE_L) / wide * 11.0, pushed, peak)) }
+    }
+    plot(mut fb, c, CURVE_L, CURVE_T - 4.0, CURVE_R, CURVE_B + 2.0, 2.6, z.warm, 1.0, 0.3, CURVE_B) { x => curve_y(ladder_db((x - CURVE_L) / wide * 11.0, cut, peak)) }
+    let held = p.over == O_DIAL + 25 || p.hand == O_DIAL + 25
+    let hx = CURVE_L + wide * p.params[P_CUTOFF]
+    let hy = curve_y(ladder_db(cut, cut, peak))
+    glow(mut fb, c, hx, hy, 16.0, z.warm, if held { 0.7 } else { 0.35 })
+    fill_circle(mut fb, c, hx, hy, if held { 6.4 } else { 5.0 }, z.light, 1.0)
+
+    // the contours
+    fill_box(mut fb, c, 392.0, 264.0, 382.0, 204.0, 12.0, z.deep, 0.5)
+    p.draw_contour(mut fb, c, z, 408.0, "filter contour", [AX + X_RISE, AX + X_FALL, AX + X_HOLD], tele[428], z.warm)
+    p.draw_contour(mut fb, c, z, 588.0, "loudness", [P_ATK, P_DEC, P_SUS], tele[429], z.cool)
+
+    // what bends them
+    fill_box(mut fb, c, 782.0, 264.0, 354.0, 204.0, 12.0, z.deep, 0.5)
+    text(mut fb, c, "bend with", 796.0, 288.0, 9.6, 2.2, z.light, 1.0)
+    text_end(mut fb, c, "by the mod wheel", 1122.0, 288.0, 7.6, 1.7, z.soft, 0.9)
+    text(mut fb, c, "slow wave", 796.0, 394.0, 8.0, 1.9, z.soft, 1.0)
+    text_mid(mut fb, c, "key first", 1088.0, 428.0, 7.0, 1.6, z.soft, 0.9)
+}

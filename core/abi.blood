@@ -95,7 +95,7 @@ pub fn c_panel_blur(mut p: Panel) { p.blur() }
 @export("drip_panel_param")
 pub fn c_panel_param(mut p: Panel, id: i32, value: f32) { p.param(id, value) }
 
-/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip. It never changes the sound.
+/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip, 4 for walnut. It never changes the sound.
 @export("drip_panel_skin")
 pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
 
@@ -308,6 +308,11 @@ pub fn c_midi_time(mut m: Midi, time: f64) { m.time(time) }
 /// Says where a parameter is, so that the next knob knows.
 @export("drip_midi_param")
 pub fn c_midi_param(mut m: Midi, id: i32, value: f32) { m.param(id, value) }
+
+/// Picks a sound of the factory by its number, as a program change does: the knobs and the deep
+/// values that belong to it come out of `drip_midi_poll`.
+@export("drip_midi_load")
+pub fn c_midi_load(mut m: Midi, index: i32) { m.load(index) }
 
 /// Gives the next controller that moves to a parameter, or to none when it is -1.
 @export("drip_midi_learn")

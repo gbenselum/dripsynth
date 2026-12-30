@@ -1,0 +1,224 @@
+/// The walnut skin: a black panel between two cheeks of wood, with silver caps in rings of light,
+/// rockers, wheels, and the colours of old records.
+namespace drip
+
+const SILVER: Rgb = Rgb { r: 198.0, g: 193.0, b: 184.0 }
+
+/// The black box between its cheeks.
+fn walnut_body(mut fb: [u32], c: Canvas) {
+    let k = skin(WALNUT)
+    let z = suit(WALNUT)
+    soft_box(mut fb, c, 44.0, 76.0, 1112.0, 652.0, 40.0, 44.0, k.dark, 0.34)
+    draw_cheek(mut fb, c, 22.0, 27.0, k.dark)
+    draw_cheek(mut fb, c, 1151.0, 27.0, k.dark)
+    fill_box(mut fb, c, 46.0, 35.0, 1108.0, 676.0, 9.0, shade(z.body[1], -0.3, k.dark), 1.0)
+    lit_box(mut fb, c, 46.0, 30.0, 1108.0, 676.0, 9.0, z.body[0], z.body[1], 0.2)
+}
+
+/// Four stripes that run along the top, then turn up and over the edge.
+fn walnut_stripes(mut fb: [u32], c: Canvas) {
+    let z = suit(WALNUT)
+    let cx = 1090.0
+    let cy = 46.0
+    let s = c.s
+    paint(mut fb, c, 936.0, 30.6, 1138.0, 92.0) { x, y =>
+        let r = if y < cy { x - cx } else if x < cx { y - cy } else { length(x - cx, y - cy) }
+        let at = (r - 9.0) / 8.4
+        let i = std.num.clamp(at.to_i32(), 0, 3)
+        let near = at - i.to_f32()
+        let gap = cover((0.5 - (near - 0.5).abs()) * -8.4 + 0.9, s)
+        let start = 948.0 + i.to_f32() * 9.0
+        let inside = if at < 0.0 || at >= 4.0 { 0.0 } else { gap }
+        (shade(z.tones[i.to_u64()], 0.05 + (x + y - 1060.0) * 0.0007, skin(WALNUT).dark), inside * cover(start - x, s))
+    }
+}
+
+/// The head of a group: a small coloured flag, and its name.
+fn walnut_head(mut fb: [u32], c: Canvas, x: f32, name: view str, tone: Rgb) {
+    fill_box(mut fb, c, x, 312.6, 9.0, 4.6, 1.2, tone, 1.0)
+    text(mut fb, c, name, x + 14.0, 318.0, 5.8, 1.3, suit(WALNUT).board_ink, 0.95)
+}
+
+/// The colour that the ring around a knob lights up in.
+fn walnut_tone(w: Widget) -> Rgb {
+    let z = suit(WALNUT)
+    let t = w.tone
+    if t.r + t.g + t.b < 240.0 { z.tones[0] } else if t.b > t.r { z.tones[2] } else if t.b > 190.0 { rgb(240.0, 222.0, 190.0) } else if t.b > 120.0 { z.tones[0] } else { t }
+}
+
+fn walnut_case(mut fb: [u32], c: Canvas) {
+    let k = skin(WALNUT)
+    let z = k.panel
+    let u = suit(WALNUT)
+    walnut_body(mut fb, c)
+    walnut_stripes(mut fb, c)
+    sunk(mut fb, c, SCREEN_X - 3.5, SCREEN_Y - 3.5, SCREEN_W + 7.0, SCREEN_H + 7.0, 11.0, rgb(12.0, 10.0, 9.0), k.dark)
+    draw_glass(mut fb, c)
+    name_words(mut fb, c, z.light, z.soft)
+
+    // the long slot, with its scale
+    sunk(mut fb, c, 640.0, 106.0, 496.0, 68.0, 8.0, u.board, k.dark)
+    for i in 0..41 {
+        let x = 674.0 + i.to_f32() * 10.7
+        let t = i.to_f32() / 40.0
+        let tall = if i % 10 == 0 { 8.0 } else if i % 5 == 0 { 6.0 } else { 3.6 }
+        let col = if i % 5 == 0 { mix(u.tones[2], u.tones[0], t) } else { u.board_ink }
+        let a = if i % 5 == 0 { 1.0 } else { 0.36 }
+        line(mut fb, c, x, 126.0 - tall, x, 126.0, 1.5, col, a)
+        line(mut fb, c, x, 154.0, x, 154.0 + tall, 1.5, col, a)
+    }
+    if c.solo {
+        fill_box(mut fb, c, 1058.0, 114.0, 58.0, 14.0, 0.0, u.board, 1.0)
+        cutoff_word(mut fb, c, 126.0, u.board_ink)
+    }
+    fill_box(mut fb, c, 664.0, 135.6, 448.0, 9.4, 4.7, WHITE, 0.1)
+    fill_box(mut fb, c, 664.0, 135.0, 448.0, 9.0, 4.5, rgb(7.0, 6.0, 5.0), 1.0)
+
+    sunk(mut fb, c, 640.0, 181.0, 496.0, 92.0, 8.0, u.board, k.dark)
+    sunk(mut fb, c, 64.0, 306.0, 474.0, 164.0, 8.0, u.board, k.dark)
+    sunk(mut fb, c, 548.0, 306.0, 588.0, 164.0, 8.0, u.board, k.dark)
+
+    let wide = round_wide(c.solo)
+    let ends: [f32; 3] = if c.solo { [3.0, 6.0, 8.0] } else { [3.0, 5.0, 7.0] }
+    let names: [str; 4] = if c.solo { ["mixer", "filter", "loudness", "mod"] } else { ["velvet osc", "filter", "envelope", "lfo"] }
+    let from = 548.0
+    for i in 0..4 {
+        walnut_head(mut fb, c, from + 14.0, names[i], u.tones[i])
+        from = if i < 3 { 548.0 + ends[i] * wide } else { 1070.0 }
+        line(mut fb, c, from, 318.0, from, 458.0, 1.2, u.board_ink, 0.14)
+    }
+    text_mid(mut fb, c, either(c, "chorus", "mod to"), 1102.0, 318.0, 5.8, 1.3, u.board_ink, 0.95)
+    walnut_head(mut fb, c, 80.0, either(c, "glass voices", "oscillators"), u.tones[0])
+    walnut_head(mut fb, c, 300.0, either(c, "glass operators", "tune + touch"), u.tones[1])
+    line(mut fb, c, 288.0, 318.0, 288.0, 458.0, 1.2, u.board_ink, 0.14)
+    solo_numbers(mut fb, c, u.board_ink, 0.95)
+    step_words(mut fb, c, z.soft)
+
+    // the keys in their bed, with a strip of felt, and the wheels beside them
+    sunk(mut fb, c, 171.0, 555.0, 970.0, 143.0, 5.0, rgb(9.0, 7.0, 6.0), k.dark)
+    sunk(mut fb, c, 64.0, 557.0, 98.0, 139.0, 8.0, u.board, k.dark)
+    for i in 0..WIDGETS {
+        let w = widget(i, WALNUT, c.solo)
+        let cx = w.x + w.w * 0.5
+        match w.kind {
+            .Knob => text_mid(mut fb, c, widget_name(i, c.solo), cx, w.y + w.h + (if w.w > 50.0 { 15.0 } else { 12.6 }), 5.6, 1.2, if i >= W_TIME { z.light } else { u.board_ink }, 1.0)
+            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Step | .Grid => fill_box(mut fb, c, w.x - 1.6, w.y - 1.6, w.w + 3.2, w.h + 5.0, 6.4, rgb(8.0, 6.0, 5.0), 0.85)
+            .Play => fill_circle(mut fb, c, cx, w.y + w.h * 0.5 + 1.0, w.w * 0.5 + 1.0, rgb(8.0, 6.0, 5.0), 0.85)
+            _ => {}
+        }
+    }
+}
+
+/// A key with a dished top, as on an old tape machine. It goes down when pressed.
+fn walnut_key(mut fb: [u32], c: Canvas, w: Widget, tone: Rgb, k: Look) -> f32 {
+    let night = skin(WALNUT).dark
+    let down = k.press * 2.2
+    fill_box(mut fb, c, w.x, w.y + 2.8, w.w, w.h, 5.0, shade(tone, -0.55, night), 1.0)
+    lit_box(mut fb, c, w.x, w.y + down, w.w, w.h - 0.4, 5.0, shade(tone, 0.12 + k.hover * 0.16, night), shade(tone, -0.1 + k.hover * 0.1, night), 0.6)
+    let edge = std.f32.min(4.6, w.h * 0.14)
+    lit_box(mut fb, c, w.x + edge, w.y + down + edge * 0.8, w.w - edge * 2.0, w.h - edge * 2.0, 3.4, shade(tone, -0.07 + k.hover * 0.16, night), shade(tone, 0.1 + k.hover * 0.1, night), 0.0)
+    down
+}
+
+fn walnut_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let z = skin(WALNUT).panel
+    let u = suit(WALNUT)
+    let night = skin(WALNUT).dark
+    let cx = w.x + w.w * 0.5
+    let cy = w.y + w.h * 0.5
+    let on = k.lit > 0.5
+    let cream = rgb(232.0, 220.0, 196.0)
+    match w.kind {
+        .Knob => {
+            let r = w.w * 0.5 - 1.0
+            let tone = walnut_tone(w)
+            for i in 0..11 {
+                let at = i.to_f32() / 10.0
+                let t = at * 0.75 - 0.375
+                let full = unit((k.value - at) * 10.0 + 1.0)
+                let ux = sin_turn(t)
+                let uy = -sin_turn(t + 0.25)
+                let near = r + 3.2
+                let far = r + 5.8
+                line(mut fb, c, cx + ux * near, cy + uy * near, cx + ux * far, cy + uy * far, 1.7, u.board_ink, 0.24)
+                if full > 0.0 { line(mut fb, c, cx + ux * near, cy + uy * near, cx + ux * far, cy + uy * far, 2.2, tone, full) }
+            }
+            draw_cap(mut fb, c, cx, cy, r, k.value * 0.75 - 0.375, SILVER, k.hover, k.press)
+        }
+        .Morph => {
+            let x = w.x + 34.0 + k.value * (w.w - 68.0)
+            let glow_col = mix(u.tones[2], u.tones[0], k.value)
+            soft_box(mut fb, c, x - 20.0, cy - 21.0, 42.0, 50.0, 6.0, 6.0, night, 0.9)
+            lit_box(mut fb, c, x - 22.0, cy - 26.0, 44.0, 52.0, 5.0, shade(rgb(70.0, 64.0, 60.0), k.hover * 0.14, night), rgb(30.0, 27.0, 25.0), 0.7)
+            for i in 0..4 {
+                let gx = 8.0 + i.to_f32() * 3.8
+                for side in 0..2 {
+                    let rx = x + (if side == 0 { -gx } else { gx })
+                    line(mut fb, c, rx, cy - 21.0, rx, cy + 21.0, 1.5, night, 0.75)
+                    line(mut fb, c, rx + 1.3, cy - 21.0, rx + 1.3, cy + 21.0, 0.8, WHITE, 0.14)
+                }
+            }
+            lit_box(mut fb, c, x - 5.0, cy - 26.0, 10.0, 52.0, 2.0, SILVER, shade(SILVER, -0.2, night), 0.4)
+            fill_box(mut fb, c, x - 1.5, cy - 24.0, 3.0, 48.0, 1.0, glow_col, 1.0)
+        }
+        .Voice => {
+            let y = walnut_key(mut fb, c, w, if on { u.tones[0] } else { cream }, k)
+            voice_icon(mut fb, c, w.index, cx, cy + y - 0.4, if on { WHITE } else { z.ink })
+        }
+        .Wave | .Range | .Toggle => {
+            let small = w.h < 30.0
+            let tone = if on { if w.kind != .Toggle { u.tones[0] } else if w.index < 2 { u.tones[1] } else { u.tones[2] } } else { cream }
+            let y = walnut_key(mut fb, c, w, tone, k)
+            let ink = if on && w.kind != .Toggle { WHITE } else { z.ink }
+            if small { return release_words(mut fb, c, w, on, y, z.ink, WHITE) }
+            solo_mark(mut fb, c, w, k, cx, cy + y - 0.4, ink)
+        }
+        .Chorus => {
+            let y = walnut_key(mut fb, c, w, if on { u.tones[0] } else { cream }, k)
+            chorus_mark(mut fb, c, cx, cy + y - 0.4, w.index, if on { WHITE } else { z.ink })
+        }
+        .Play => {
+            let tone = if on { u.tones[0] } else { cream }
+            let y = cy + k.press * 2.2
+            fill_circle(mut fb, c, cx, cy + 2.6, 26.6, shade(tone, -0.55, night), 1.0)
+            fill_circle(mut fb, c, cx, y - 0.4, 26.6, shade(tone, 0.16 + k.hover * 0.14, night), 1.0)
+            fill_circle(mut fb, c, cx, y - 0.4, 22.4, shade(tone, k.hover * 0.14, night), 1.0)
+            play_mark(mut fb, c, cx, y - 0.4, on, if on { WHITE } else { u.tones[0] })
+        }
+        .Cycle => {
+            let n = choice(k.value, 4)
+            let y = walnut_key(mut fb, c, w, cream, k)
+            cycle_words(mut fb, c, w, n, y, z.ink, u.tones[0])
+        }
+        .Step => {
+            let pitch = choice(k.value, 26)
+            let tone = match w.index / 4 {
+                0 => cream
+                1 => u.tones[1]
+                2 => u.tones[0]
+                _ => u.tones[2]
+            }
+            let down = walnut_key(mut fb, c, w, if on { rgb(255.0, 250.0, 238.0) } else { tone }, k)
+            let low = w.y + w.h - 11.0 + down
+            if pitch > 0 {
+                let y = low - (pitch - 1).to_f32() / 24.0 * (w.h - 22.0)
+                line(mut fb, c, cx, low, cx, y, 2.0, z.ink, 0.28)
+                fill_box(mut fb, c, cx - 11.0, y - 3.0, 22.0, 6.0, 2.0, if on { u.tones[0] } else { z.ink }, 1.0)
+            } else {
+                fill_circle(mut fb, c, cx, low, 1.8, z.ink, 0.45)
+            }
+        }
+        .Grid => {
+            let y = walnut_key(mut fb, c, w, if on { u.tones[0] } else { cream }, k)
+            grow_mark(mut fb, c, cx, cy + y, if on { WHITE } else { z.ink })
+        }
+        .Octave => {
+            let y = cy + walnut_key(mut fb, c, w, cream, k) - 0.2
+            line(mut fb, c, cx - 5.0, y, cx + 5.0, y, 2.0, z.ink, 1.0)
+            if w.index > 0 { line(mut fb, c, cx, y - 5.0, cx, y + 5.0, 2.0, z.ink, 1.0) }
+        }
+        .Wheel => draw_wheel(mut fb, c, w, k)
+        .Key => piano_key(mut fb, c, w, k, rgb(255.0, 160.0, 84.0))
+        _ => {}
+    }
+}

@@ -1,0 +1,125 @@
+/// How the panel changes between glass and velvet, the mono voice and the drums, and how it moves
+/// what only the mono voice has.
+namespace drip
+
+/// What the mono voice, its whale and the wheels need on top of the panel.
+@repr(C)
+pub struct MonoPage {
+    /// How far the pitch wheel is pushed, from -1 to 1, and what the engine was told last.
+    bend: f32,
+    told: f32,
+    /// The sound that played last with glass and velvet, and with the mono voice, plus one.
+    last: [i32; 2],
+    /// How high the whale blows, and its tail.
+    spout: f32,
+    tail: f32,
+    tail_v: f32,
+}
+
+const FACE_SYNTH: i32 = 0
+const FACE_MONO: i32 = 1
+const FACE_DRUMS: i32 = 2
+
+/// Which of its three faces the panel shows.
+fn Panel.face(p: Panel) -> i32 { if drumming(p.deep) { FACE_DRUMS } else if p.deep[D_MONO + X_ON] >= 0.5 { FACE_MONO } else { FACE_SYNTH } }
+
+/// The part of the switch on the table that is under the pointer.
+fn Panel.face_under(p: Panel) -> i32 {
+    let w = widget(W_MODE, p.skin, false)
+    std.num.clamp(((p.x - w.x) / w.w * 3.0).to_i32(), 0, 2)
+}
+
+/// Turns to another face. The synthesizer and the mono voice each come back with the sound they had.
+fn Panel.turn_to(mut p: Panel, face: i32) {
+    if face == p.face() { return }
+    if face == FACE_DRUMS { return p.put(B_MODE, 1.0) }
+    p.put(B_MODE, 0.0)
+    if p.face() == face { return }
+    let to = p.solo.last[face.to_u64()] - 1
+    if to < 0 || (to >= OWN_FIRST && !p.has_sound(to)) { to = if face == FACE_MONO { MONO_FIRST } else { 0 } }
+    p.load(to)
+    // one of your own may have changed sides since
+    if p.face() != face { p.load(if face == FACE_MONO { MONO_FIRST } else { 0 }) }
+}
+
+/// The sound went over to the mono voice, or came back from it.
+fn Panel.change_face(mut p: Panel) {
+    if p.held >= 0 { p.let_go() }
+    p.hot = -1
+    p.focus = -1
+    p.awake_at = p.time
+    p.happy_at = p.time + 1.4
+    p.squash_v += 11.0
+    p.solo.tail_v += 9.0
+}
+
+/// Remembers which sound each side plays, and lets the pitch wheel spring back.
+fn Panel.solo_step(mut p: Panel, step: f32) {
+    let face = p.face()
+    if face != FACE_DRUMS { p.solo.last[face.to_u64()] = p.playing() + 1 }
+    let holds = p.held == W_WHEEL.to_i32()
+    if !holds {
+        p.solo.bend *= 1.0 - unit(step * 26.0)
+        if p.solo.bend.abs() < 0.01 { p.solo.bend = 0.0 }
+    }
+    if p.solo.bend != p.solo.told {
+        p.solo.told = p.solo.bend
+        p.send(EV_BEND, 0, p.solo.bend * 2.0)
+    }
+}
+
+/// Moves a parameter or a deep value by hand.
+fn Panel.move_to(mut p: Panel, at: u64, v: f32) {
+    if at < 74 { p.set(at, v) } else { p.put(at - 74, v) }
+    p.focus = at.to_i32()
+    p.focus_at = p.time
+}
+
+fn Panel.grasp(mut p: Panel, at: u64, on: bool) {
+    if at < 74 { p.send(if on { EV_BEGIN } else { EV_END }, at.to_i32(), 0.0) } else { p.send(if on { EV_DEEP_BEGIN } else { EV_DEEP_END }, at.to_i32() - 74, 0.0) }
+}
+
+/// Where the sound had it.
+fn Panel.home_of(p: Panel, at: u64) -> f32 {
+    if at >= 74 { return p.deep_home(at - 74) }
+    let row: [f32; 74] = [0.0; 74]
+    p.sound_rest(mut row)
+    row[at]
+}
+
+fn choices_at(at: u64) -> i32 { if at < 74 { param_choices(at) } else { deep_choices(at - 74) } }
+
+fn Panel.step_by(mut p: Panel, at: u64, by: i32, round: bool) {
+    let n = choices_at(at)
+    let to = choice(p.value_at(at), n) + by
+    p.move_to(at, choice_value(if round { (to + n) % n } else { std.num.clamp(to, 0, n - 1) }, n))
+}
+
+/// The switch of the mixer that a level belongs to, or -1.
+fn mixer_switch(at: u64) -> i32 {
+    match at {
+        P_SAW => 0
+        P_PULSE => 1
+        P_SUB => 2
+        P_NOISE => 3
+        _ => if at == AX + X_FEED { 4 } else { -1 }
+    }
+}
+
+/// Where a control stands. A level of the mixer that is switched off stands at the bottom.
+fn Panel.stands(p: Panel, at: u64) -> f32 {
+    let k = if soloing(p) { mixer_switch(at) } else { -1 }
+    if k >= 0 && p.deep[D_MONO + X_USE + k.to_u64()] < 0.5 { 0.0 } else { p.value_at(at) }
+}
+
+/// Moves a control. Raising a level of the mixer switches it on.
+fn Panel.turn(mut p: Panel, at: u64, v: f32) {
+    let k = if soloing(p) { mixer_switch(at) } else { -1 }
+    if k >= 0 && v > 0.0 && p.deep[D_MONO + X_USE + k.to_u64()] < 0.5 { p.put(D_MONO + X_USE + k.to_u64(), 1.0) }
+    p.move_to(at, v)
+}
+
+/// Whether you hear an oscillator.
+fn Panel.in_mix(p: Panel, k: i32) -> bool {
+    p.stands(if k == 0 { P_SAW } else if k == 1 { P_PULSE } else { P_SUB }) > 0.02
+}

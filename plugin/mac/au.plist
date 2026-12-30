@@ -1,0 +1,25 @@
+    <key>AudioComponents</key>
+    <array>
+        <dict>
+            <key>type</key><string>aumu</string>
+            <key>subtype</key><string>drip</string>
+            <key>manufacturer</key><string>Drip</string>
+            <key>name</key><string>drip: drip</string>
+            <key>description</key><string>drip</string>
+            <key>version</key><integer>NUMBER</integer>
+            <key>factoryFunction</key><string>DripAudioUnit</string>
+            <key>sandboxSafe</key><true/>
+            <key>tags</key><array><string>Synthesizer</string></array>
+        </dict>
+        <dict>
+            <key>type</key><string>aumu</string>
+            <key>subtype</key><string>drpd</string>
+            <key>manufacturer</key><string>Drip</string>
+            <key>name</key><string>drip: drip (drums apart)</string>
+            <key>description</key><string>drip, with an output for each drum</string>
+            <key>version</key><integer>NUMBER</integer>
+            <key>factoryFunction</key><string>DripAudioUnit</string>
+            <key>sandboxSafe</key><true/>
+            <key>tags</key><array><string>Synthesizer</string></array>
+        </dict>
+    </array>

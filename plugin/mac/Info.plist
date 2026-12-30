@@ -4,7 +4,7 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>English</string>
     <key>CFBundleExecutable</key><string>drip</string>
-    <key>CFBundleIdentifier</key><string>synth.drip.vst3</string>
+    <key>CFBundleIdentifier</key><string>synth.drip.FORMAT</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>drip</string>
     <key>CFBundlePackageType</key><string>BNDL</string>

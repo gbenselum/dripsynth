@@ -282,6 +282,6 @@ test "everything that can be taught a knob is there once" {
 
 test "the library and the settings can be opened from every skin" {
     for look in 0..SKIN_COUNT {
-        for i in 0..2 { assert widget_at(SHEET_BX[i] + 40.0, 780.0, look) == W_SHEET.to_i32() + i.to_i32() }
+        for i in 0..2 { assert widget_at(SHEET_BX[i] + 40.0, 780.0, look, false) == W_SHEET.to_i32() + i.to_i32() }
     }
 }

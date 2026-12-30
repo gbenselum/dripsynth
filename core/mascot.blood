@@ -22,6 +22,9 @@ pub struct Mood {
     sleepy: f32,
     time: f32,
     tap: f32,
+    /// How far the phone is out, and what it is set to.
+    phone: f32,
+    dialed: f32,
 }
 
 pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
@@ -46,6 +49,7 @@ pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
     draw_body(mut fb, c, x, cy, r, sx, sy, m)
     draw_headphones(mut fb, c, x, cy, sx, sy, m)
     draw_face(mut fb, c, x, cy, sx, m)
+    draw_phone(mut fb, c, x - 31.0, cy + 40.0, m, mix(shoe, z.light, 0.22), shade(shoe, -0.22, coat.face))
 
     if m.sleepy > 0.5 {
         for i in 0..3 {
@@ -142,6 +146,7 @@ fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
     glow(mut fb, c, gx - ex - 11.0, gy + 12.0, 13.0, blush, 0.95)
     glow(mut fb, c, gx + ex + 11.0, gy + 12.0, 13.0, blush, 0.95)
     let dark = coat.face
+    if m.phone > 0.03 { phone_light(mut fb, c, gx - 20.0, gy + 21.0, m) }
     if m.poked > 0.25 {
         for side in 0..2 {
             let w = side.to_f32() * 2.0 - 1.0
@@ -155,6 +160,9 @@ fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
     } else if m.happy > 0.5 {
         smile(mut fb, c, gx - ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
         smile(mut fb, c, gx + ex, gy + 3.0, 6.4, 3.6, true, dark, 1.0)
+    } else if m.phone > 0.5 && m.eyes > 0.5 {
+        lowered_eye(mut fb, c, gx - ex, gy, m)
+        lowered_eye(mut fb, c, gx + ex, gy, m)
     } else {
         for side in 0..2 {
             let cx = gx + (side.to_f32() * 2.0 - 1.0) * ex
@@ -182,6 +190,10 @@ fn draw_face(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
         ellipse(mut fb, c, gx, my + 3.0 + k * 5.0, 3.2 + k * 1.6, 1.0 + k * 2.6, coat.mouth, 1.0)
     } else if m.sleepy > 0.5 {
         fill_circle(mut fb, c, gx, my + 2.0, 2.4 + sin_turn(m.time * 0.3) * 0.8, dark, 1.0)
+    } else if m.phone > 0.5 {
+        // the tip of a tongue, for something that needs care
+        ellipse(mut fb, c, gx + 4.6, my + 2.4, 2.8, 3.2, coat.mouth, 1.0)
+        line(mut fb, c, gx - 4.4, my + 0.8, gx + 6.6, my, 2.6, dark, 1.0)
     } else {
         // a cat's mouth
         smile(mut fb, c, gx - 3.8, my - 0.6, 3.8, 2.6, false, dark, 1.0)

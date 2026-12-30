@@ -77,6 +77,7 @@ pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
     p.follow(74 + id.to_u64(), v)
     p.deep[id.to_u64()] = v
     if id.to_u64() == B_MODE { p.turn_over() }
+    if id.to_u64() == D_MONO + X_ON { p.change_face() }
     if p.open >= ADVANCED { p.stale = 1 }
 }
 
@@ -89,6 +90,7 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     p.touch(74 + id)
     p.deep[id] = v
     if id == B_MODE { p.turn_over() }
+    if id == D_MONO + X_ON { p.change_face() }
     if p.open >= ADVANCED { p.stale = 1 }
     p.send(EV_DEEP, id.to_i32(), v)
 }
@@ -97,4 +99,11 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
 pub fn deep_of_sound(id: u64) -> bool { id < D_PATTERN && id != D_STUDIO + S_QUALITY }
 
 /// Puts all that belongs to a sound back to rest.
-fn Panel.calm(mut p: Panel) { for i in 0..D_PATTERN { if deep_of_sound(i) { p.put(i, deep_rest(i)) } } }
+fn Panel.calm(mut p: Panel) { p.dress_in(0) }
+
+/// Sets every deep value a sound has to what sound `n` of the library wants.
+fn Panel.dress_in(mut p: Panel, n: i32) {
+    let deep: [f32; 384] = [0.0; 384]
+    sound_deeps(n, mut deep)
+    for i in 0..D_PATTERN { if deep_of_sound(i) { p.put(i, deep[i]) } }
+}

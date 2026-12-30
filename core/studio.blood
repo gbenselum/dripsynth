@@ -265,7 +265,14 @@ fn Panel.studio_wheel(mut p: Panel, i: u64, delta: f32) {
 
 /// Whether a meter of this page has moved, looked at 15 times a second.
 fn Panel.meters(mut p: Panel, tele: [f32]) -> bool {
-    if p.open != ADVANCED || p.page != G_STUDIO || (p.time - p.metered_at).abs() < 0.066 { return false }
+    let solo = p.leaf() == G_MONO
+    if p.open != ADVANCED || (p.page != G_STUDIO && !solo) || (p.time - p.metered_at).abs() < 0.066 { return false }
+    if solo {
+        if (tele[428] - p.metered[0]).abs() < 0.004 && (tele[429] - p.metered[1]).abs() < 0.004 { return false }
+        p.metered = [tele[428], tele[429]]
+        p.metered_at = p.time
+        return true
+    }
     if (tele[424] - p.metered[0]).abs() < 0.1 && (tele[425] - p.metered[1]).abs() < 0.01 { return false }
     p.metered = [tele[424], tele[425]]
     p.metered_at = p.time

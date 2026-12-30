@@ -41,6 +41,12 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         19 => drum_paper(mut p)
         20 => drum_notes(mut p)
         21 => drum_dirt(mut p, seed)
+        22 => mono_touch(mut p)
+        23 => mono_sides(mut p)
+        24 => mono_wheel(mut p)
+        25 => mono_dirt(mut p, seed)
+        26 => mono_leaf(mut p)
+        27 => phone_comes(mut p)
         _ => { assert false }
     }
 }
@@ -500,7 +506,13 @@ test "a keyboard reaches your own sounds in the ninth and tenth bank" {
     m.empty()
     m.byte(0xc0, 0.0)
     m.byte(1, 0.0)
-    assert m.values[P_PRESET] == choice_value(PRESET_COUNT - 1, SOUND_SLOTS)
+    // the bank that came after them
+    assert m.values[P_PRESET] == choice_value(MONO_FIRST + 1, SOUND_SLOTS)
+    m.three(0xb0, 0, 11)
+    m.empty()
+    m.byte(0xc0, 0.0)
+    m.byte(1, 0.0)
+    assert m.values[P_PRESET] == choice_value(MONO_FIRST + 1, SOUND_SLOTS)
 }
 
 /// A bank as an old keyboard sends it: 32 voices of 128 bytes.

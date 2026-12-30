@@ -63,6 +63,7 @@ __attribute__((objc_root_class))
 + (id)alloc;
 - (id)init;
 - (id)retain;
+- (id)autorelease;
 - (oneway void)release;
 - (void)dealloc;
 @end

@@ -1,5 +1,15 @@
 # What changed
 
+## 1.2.0
+
+- A mono synth, **mono 70**: press **mono** under the case and the knobs take on new jobs. Three oscillators, a mixer you can push, a filter that sings, and a page of its own under **advanced**
+- 97 new sounds for it, which makes 654
+- The drop turns into a whale while you are there
+- A new skin, **walnut**: wood, metal knobs, a piano keyboard, and wheels for pitch and vibrato, for every sound
+- Turn knobs while nothing plays, and whoever lives in the screen takes out a phone and sets something up too
+- Two more kinds of plugin: **Audio Unit** for Logic and GarageBand on a Mac, and **CLAP** for Bitwig, REAPER and others on every system
+- A value typed into your music program lands in the middle of the range that shows that text, not at its low end
+
 ## 1.1.0
 
 - A drum machine: press **drums** under the case. Pads, a grid, eight patterns, a chain, recording by hand, and knobs for every drum

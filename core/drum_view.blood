@@ -14,10 +14,12 @@ fn draw_drum_case(mut fb: [u32], c: Canvas) {
     paint(mut fb, c, 0.0, 0.0, PANEL_W + 1.0, PANEL_H + 1.0) { x, y =>
         (mix(k.table[0], k.table[1], ramp(1.0, 0.1, length((x - 600.0) / 640.0, (y - 380.0) / 430.0))), 1.0)
     }
-    soft_box(mut fb, c, 58.0, 76.0, 1084.0, 652.0, 40.0, 44.0, dark, 0.32)
-    soft_box(mut fb, c, 42.0, 40.0, 1116.0, 674.0, 24.0, 8.0, dark, 0.34)
-    fill_box(mut fb, c, 40.0, 35.0, 1120.0, 676.0, 24.0, shade(z.body[1], -0.3, dark), 1.0)
-    lit_box(mut fb, c, 40.0, 30.0, 1120.0, 676.0, 24.0, z.body[0], z.body[1], if bright { 0.5 } else { 0.2 })
+    if c.skin == WALNUT { walnut_body(mut fb, c) } else {
+        soft_box(mut fb, c, 58.0, 76.0, 1084.0, 652.0, 40.0, 44.0, dark, 0.32)
+        soft_box(mut fb, c, 42.0, 40.0, 1116.0, 674.0, 24.0, 8.0, dark, 0.34)
+        fill_box(mut fb, c, 40.0, 35.0, 1120.0, 676.0, 24.0, shade(z.body[1], -0.3, dark), 1.0)
+        lit_box(mut fb, c, 40.0, 30.0, 1120.0, 676.0, 24.0, z.body[0], z.body[1], if bright { 0.5 } else { 0.2 })
+    }
 
     // the screen lies in a frame
     fill_box(mut fb, c, SCREEN_X - 2.0, SCREEN_Y - 2.0, SCREEN_W + 4.0, SCREEN_H + 5.0, k.corner + 1.5, shade(z.body[0], 0.3, dark), 0.8)
@@ -62,23 +64,22 @@ fn sunk(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: R
     fill_box(mut fb, c, x, y + 0.8, w, h - 0.8, r, col, 1.0)
 }
 
-/// The switch on the table: a drop for the synthesizer, a bunny for the drums.
-fn draw_mode_switch(mut fb: [u32], c: Canvas, w: Widget, at: f32, k: Look) {
+/// The switch on the table: a drop for the synthesizer, a whale for the mono voice, a bunny for the drums.
+fn draw_mode_switch(mut fb: [u32], c: Canvas, w: Widget, at: i32, k: Look) {
     let ink = skin(c.skin).dark
     let y = w.y + w.h * 0.5
-    let half = w.w * 0.5
+    let part = w.w / 3.0
     fill_box(mut fb, c, w.x, w.y + 1.6, w.w, w.h, w.h * 0.5, ink, 0.12)
     fill_box(mut fb, c, w.x, w.y, w.w, w.h, w.h * 0.5, WHITE, 0.4 + k.hover * 0.25)
-    let left = w.x + 3.0 + at * half
-    fill_box(mut fb, c, left, w.y + 4.4, half - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, ink, 0.2)
-    fill_box(mut fb, c, left, w.y + 3.0 + k.press, half - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, WHITE, 1.0)
-    let a0 = 1.0 - at * 0.35
-    let a1 = 0.65 + at * 0.35
-    let hot = skin(c.skin).panel.hot
-    draw_drop(mut fb, c, w.x + 19.0, y + 1.5, 5.0, hot, a0)
-    text(mut fb, c, "synth", w.x + 30.0, y + 3.4, 6.8, 1.35, ink, a0)
-    draw_bunny_mark(mut fb, c, w.x + half + 17.0, y + 2.6, 1.0, ink, a1)
-    text(mut fb, c, "drums", w.x + half + 29.0, y + 3.4, 6.8, 1.35, ink, a1)
+    let left = w.x + 3.0 + at.to_f32() * part
+    fill_box(mut fb, c, left, w.y + 4.4, part - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, ink, 0.2)
+    fill_box(mut fb, c, left, w.y + 3.0 + k.press, part - 6.0, w.h - 6.0, w.h * 0.5 - 3.0, WHITE, 1.0)
+    for i in 0..3 {
+        let a = if i.to_i32() == at { 1.0 } else { 0.65 }
+        let x = w.x + part * i.to_f32() + [18.0f32, 19.0, 17.0][i]
+        if i == 0 { draw_drop(mut fb, c, x, y + 1.5, 5.0, skin(c.skin).panel.hot, a) } else if i == 1 { draw_whale_mark(mut fb, c, x - 1.0, y + 2.0, ink, a) } else { draw_bunny_mark(mut fb, c, x - 1.0, y + 2.6, 1.0, ink, a) }
+        text(mut fb, c, ["synth", "mono", "drums"][i], x + [10.5f32, 14.5, 11.0][i], y + 3.4, 6.8, 1.35, ink, a)
+    }
 }
 
 fn draw_bunny_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, ink: Rgb, a: f32) {
@@ -372,9 +373,9 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
                 line(mut fb, c, ax + 3.0, my + way * 4.0, ax, my + way * 7.4, 1.4, ink, 0.5)
             }
         }
-        .Mode => draw_mode_switch(mut fb, c, widget(W_MODE, 0), 1.0, Look { value: 0.0, press, hover, lit: 1.0 })
-        .Skin => draw_swatch(mut fb, c, widget(W_SKIN + k, 0), Look { value: 0.0, press, hover, lit: if d.index == p.skin { 1.0 } else { 0.0 } })
-        .Sheet => draw_sheet_button(mut fb, c, widget(W_SHEET + 1, 0), Look { value: 0.0, press, hover, lit: if p.open == 2 { 1.0 } else { 0.0 } })
+        .Mode => draw_mode_switch(mut fb, c, widget(W_MODE, 0, false), 2, Look { value: 0.0, press, hover, lit: 1.0 })
+        .Skin => draw_swatch(mut fb, c, widget(W_SKIN + k, 0, false), Look { value: 0.0, press, hover, lit: if d.index == p.skin { 1.0 } else { 0.0 } })
+        .Sheet => draw_sheet_button(mut fb, c, widget(W_SHEET + 1, 0, false), Look { value: 0.0, press, hover, lit: if p.open == 2 { 1.0 } else { 0.0 } })
         .Title => {
             let lane = p.pads.lane
             let tone = lane_tone(z, lane)

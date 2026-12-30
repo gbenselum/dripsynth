@@ -43,9 +43,9 @@ fn drag_piece(mut p: Panel, i: u64, by: f32) {
 }
 
 fn drum_mode(mut p: Panel) {
-    let w = widget(W_MODE, 0)
-    p.pointer(1, w.x + 120.0, w.y + 15.0, 0.0, 0)
-    p.pointer(2, w.x + 120.0, w.y + 15.0, 0.0, 0)
+    let w = widget(W_MODE, 0, false)
+    p.pointer(1, w.x + w.w - 30.0, w.y + 15.0, 0.0, 0)
+    p.pointer(2, w.x + w.w - 30.0, w.y + 15.0, 0.0, 0)
     wait_frames(mut p, 12)
     assert drumming(p.deep)
 }
@@ -101,8 +101,12 @@ fn drum_touch(mut p: Panel) {
     press_piece(mut p, PI_KIT + 1)
     assert choice(p.deep[B_KIT], KIT_COUNT) == 1
     for g in 0..GROOVE_COUNT { press_piece(mut p, PI_BEAT + 1) }
-    press_piece(mut p, PI_MODE)
-    assert !drumming(p.deep)
+    // back to the synthesizer, on the left of the switch
+    let w = widget(W_MODE, 0, false)
+    p.pointer(1, w.x + 30.0, w.y + 15.0, 0.0, 0)
+    p.pointer(2, w.x + 30.0, w.y + 15.0, 0.0, 0)
+    wait_frames(mut p, 12)
+    assert p.face() == FACE_SYNTH
 }
 
 fn drum_sides(mut p: Panel) {

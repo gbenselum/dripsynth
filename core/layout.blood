@@ -14,20 +14,20 @@ pub const MASCOT_X: f32 = 162.0
 pub const MASCOT_Y: f32 = 208.0
 
 /// The drop that falls off the case.
-pub const LEAK_X: f32 = 905.0
+pub const LEAK_X: f32 = 860.0
 pub const LEAK_Y: f32 = 748.0
 
-const WIDGETS: u64 = 109
+const WIDGETS: u64 = 112
 /// The name of the sound, which opens the library.
-const W_LIB: u64 = 103
+const W_LIB: u64 = 104
 /// The buttons on the table that open the library, the settings and the advanced panel.
-const W_SHEET: u64 = 104
+const W_SHEET: u64 = 105
 const SHEET_BX: [f32; 3] = [66.0, 160.0, 267.0]
 const SHEET_BW: [f32; 3] = [88.0, 101.0, 114.0]
 /// The button beside the steps that opens the big sequencer.
-const W_GRID: u64 = 107
-/// The switch between the synthesizer and the drum machine, on the table.
-const W_MODE: u64 = 108
+const W_GRID: u64 = 108
+/// The switch between the synthesizer, the mono voice and the drum machine, on the table.
+const W_MODE: u64 = 109
 const W_MORPH: u64 = 0
 const W_FX: u64 = 1
 const W_VOICE: u64 = 8
@@ -45,14 +45,18 @@ const W_NEXT: u64 = 67
 const W_POKE: u64 = 68
 const W_KEY: u64 = 70
 const W_SKIN: u64 = 99
+/// The wheels beside the keys, on the skins that have them.
+const W_WHEEL: u64 = 110
 /// From one step to the next.
 const STEP_WIDE: f32 = 46.2
-const SKIN_X: [f32; 4] = [427.0, 525.0, 607.0, 705.0]
-const SKIN_W: [f32; 4] = [94.0, 78.0, 94.0, 68.0]
+const SKIN_X: [f32; 5] = [413.0, 505.0, 583.0, 675.0, 743.0]
+const SKIN_W: [f32; 5] = [90.0, 76.0, 90.0, 66.0, 90.0]
 
-pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Library, Sheet, Grid, Mode, Nothing }
+@derive(Copy, std.Eq)
+pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Skin, Library, Sheet, Grid, Mode, Wheel, Wave, Range, Toggle, Nothing }
 
-/// One thing you can touch: its box, the parameter it moves, and which one of its kind it is.
+/// One thing you can touch: its box, what it moves, and which one of its kind it is. `param` is a
+/// parameter, or 74 and more for a deep value.
 pub struct Widget { kind: Kind, x: f32, y: f32, w: f32, h: f32, param: u64, index: i32, tone: Rgb }
 
 const FX_PARAMS: [u64; 7] = [27, 33, 28, 29, 30, 31, 0]
@@ -74,8 +78,133 @@ const KEY_LETTERS: str = "awsedftgyhujkolp;'"
 
 pub fn is_black(semi: u64) -> bool { KEY_BLACK[semi % 12] }
 
-/// The things you can touch on a skin.
-pub fn widget(i: u64, look: i32) -> Widget {
+/// The deep values of the mono voice, counted after the parameters.
+const AX: u64 = 218
+
+/// What the same knobs and sliders do for the mono voice.
+const SOLO_KNOBS: [u64; 8] = [AX + X_TUNE, AX + X_TUNE2, AX + X_TUNE3, P_GLIDE, AX + X_TOUCH_FILTER, AX + X_TOUCH_LOUD, AX + X_FOLLOW, AX + X_AGE]
+const SOLO_SLIDERS: [u64; 16] = [P_SAW, P_PULSE, P_SUB, P_NOISE, AX + X_FEED, P_RESO, P_ENV, AX + X_RISE, AX + X_FALL, AX + X_HOLD, P_ATK, P_DEC, P_SUS, P_RATE, AX + X_MIX, P_VIB]
+const SOLO_KNOB_NAMES: [str; 8] = ["tune", "tune 2", "tune 3", "glide", "touch", "punch", "keys", "age"]
+const SOLO_SLIDER_NAMES: [str; 16] = ["1", "2", "3", "nse", "fb", "res", "env", "a", "d", "s", "a", "d", "s", "rate", "mix", "amt"]
+const SOLO_SLIDER_X: [f32; 16] = [570.0, 600.0, 630.0, 660.0, 690.0, 730.0, 760.0, 790.0, 820.0, 850.0, 890.0, 920.0, 950.0, 990.0, 1020.0, 1050.0]
+/// Which group a slider is in, by the first of the next one.
+const SLIDER_ENDS: [u64; 3] = [5, 9, 13]
+const SOLO_SLIDER_ENDS: [u64; 3] = [5, 10, 13]
+/// Walnut has knobs instead of sliders: the column and the row of each.
+const ROUND_AT: [[i32; 2]; 16] = [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [3, 0], [4, 0], [3, 1], [4, 1], [5, 0], [6, 0], [5, 1], [6, 1], [7, 0], [8, 0], [7, 1]]
+const SOLO_ROUND_AT: [[i32; 2]; 16] = [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [3, 0], [4, 0], [3, 1], [4, 1], [5, 1], [6, 0], [7, 0], [6, 1], [8, 0], [9, 0], [8, 1]]
+
+/// Which of the four groups a slider belongs to.
+fn slider_group(k: u64, solo: bool) -> u64 {
+    let ends = if solo { SOLO_SLIDER_ENDS } else { SLIDER_ENDS }
+    if k < ends[0] { 0 } else if k < ends[1] { 1 } else if k < ends[2] { 2 } else { 3 }
+}
+
+/// How wide a column of walnut's knobs is.
+fn round_wide(solo: bool) -> f32 { if solo { 52.0 } else { 57.7 } }
+
+/// The word under a knob or a slider.
+fn widget_name(i: u64, solo: bool) -> str {
+    if i >= W_SLIDER && i < W_CHORUS { return if solo { SOLO_SLIDER_NAMES[i - W_SLIDER] } else { SLIDER_NAMES[i - W_SLIDER] } }
+    if solo && i >= W_GLASS && i < W_SLIDER { return SOLO_KNOB_NAMES[i - W_GLASS] }
+    KNOB_NAMES[i]
+}
+
+/// How far around its box a widget paints. Walnut's knobs have lights around them.
+fn reach(w: Widget, look: i32) -> f32 {
+    let round = match w.kind {
+        .Knob => true
+        _ => false
+    }
+    if look == WALNUT && round { 6.4 } else { 2.0 }
+}
+
+/// The things you can touch on a skin. The mono voice has the same ones in the same places, and
+/// some of them do something else for it.
+pub fn widget(i: u64, look: i32, solo: bool) -> Widget {
+    let w = plain_widget(i, look)
+    if look == WALNUT {
+        if i >= W_SLIDER && i < W_CHORUS {
+            let k = i - W_SLIDER
+            let at = if solo { SOLO_ROUND_AT[k] } else { ROUND_AT[k] }
+            let size = if solo { 35.0 } else { 37.0 }
+            let wide = round_wide(solo)
+            w.kind = .Knob
+            w.x = 548.0 + (at[0].to_f32() + 0.5) * wide - size * 0.5
+            w.y = 351.0 - size * 0.5 + at[1].to_f32() * 67.0
+            w.w = size
+            w.h = size
+        }
+        if i >= W_GLASS && i < W_SLIDER {
+            w.x += 1.5
+            w.y = 332.5 + ((i - W_GLASS) / 4).to_f32() * 67.0
+            w.w = 37.0
+            w.h = 37.0
+        }
+        if i >= W_OCT && i < W_PREV {
+            w.x = 72.0 + (i - W_OCT).to_f32() * 46.0
+            w.y = 661.0
+            w.w = 38.0
+            w.h = 27.0
+        }
+        if i >= W_WHEEL && i < WIDGETS {
+            let k = i - W_WHEEL
+            w.kind = .Wheel
+            w.x = 74.0 + k.to_f32() * 46.0
+            w.y = 565.0
+            w.w = 34.0
+            w.h = 84.0
+            w.param = P_VIB
+            w.index = k.to_i32()
+        }
+    }
+    if solo {
+        if i == W_MORPH { w.param = P_CUTOFF }
+        if i >= W_VOICE && i < W_GLASS {
+            let k = i - W_VOICE
+            w.index = (k % 4).to_i32()
+            if k == 3 {
+                w.kind = .Toggle
+                w.index = 0
+                w.param = AX + X_SYNC
+            } else if k == 7 {
+                w.kind = .Toggle
+                w.index = 1
+                w.param = AX + X_KEYS3
+            } else if k < 4 {
+                w.kind = .Wave
+                w.param = AX + X_WAVE + k
+            } else {
+                w.kind = .Range
+                w.param = AX + X_RANGE + k - 4
+            }
+        }
+        if i >= W_GLASS && i < W_SLIDER { w.param = SOLO_KNOBS[i - W_GLASS] }
+        if i >= W_SLIDER && i < W_CHORUS {
+            let k = i - W_SLIDER
+            let z = skin(look).panel
+            let group = slider_group(k, true)
+            w.param = SOLO_SLIDERS[k]
+            w.index = group.to_i32()
+            w.tone = if group == 0 { z.soft } else if group == 1 { z.warm } else if group == 2 { z.light } else { z.cool }
+            if look != WALNUT { w.x = SOLO_SLIDER_X[k] - 14.0 }
+        }
+        if i == W_CHORD {
+            w.kind = .Toggle
+            w.index = 2
+            w.param = AX + X_DECAY
+        }
+        if i >= W_CHORUS && i < W_PLAY {
+            let k = i - W_CHORUS
+            w.kind = .Toggle
+            w.index = 3 + k.to_i32()
+            w.param = AX + (if k == 0 { X_OSC_MOD } else { X_FILTER_MOD })
+        }
+    }
+    w
+}
+
+fn plain_widget(i: u64, look: i32) -> Widget {
     let z = skin(look).panel
     let none = Widget { kind: .Nothing, x: 0.0, y: 0.0, w: 0.0, h: 0.0, param: 0, index: 0, tone: z.light }
     if i == W_MORPH { return Widget { kind: .Morph, x: 640.0, y: 106.0, w: 496.0, h: 68.0, param: P_MORPH, index: 0, tone: z.light } }
@@ -96,7 +225,7 @@ pub fn widget(i: u64, look: i32) -> Widget {
     if i < W_CHORUS {
         let k = i - W_SLIDER
         let tone = if k < 5 { z.soft } else if k < 9 { z.warm } else if k < 13 { z.light } else { z.cool }
-        return Widget { kind: .Slider, x: SLIDER_X[k] - 14.0, y: 340.0, w: 28.0, h: 96.0, param: SLIDER_PARAMS[k], index: 0, tone: tone }
+        return Widget { kind: .Slider, x: SLIDER_X[k] - 14.0, y: 340.0, w: 28.0, h: 96.0, param: SLIDER_PARAMS[k], index: slider_group(k, false).to_i32(), tone: tone }
     }
     if i < W_PLAY {
         let k = i - W_CHORUS
@@ -147,21 +276,21 @@ pub fn widget(i: u64, look: i32) -> Widget {
         return Widget { kind: .Sheet, x: SHEET_BX[k], y: 766.0, w: SHEET_BW[k], h: 30.0, param: 0, index: k.to_i32() + 1, tone: z.light }
     }
     if i == W_GRID { return Widget { kind: .Grid, x: 1111.0, y: 486.0, w: 25.0, h: 60.0, param: 0, index: 0, tone: z.light } }
-    if i == W_MODE { return Widget { kind: .Mode, x: 968.0, y: 764.0, w: 168.0, h: 34.0, param: 0, index: 0, tone: z.light } }
+    if i == W_MODE { return Widget { kind: .Mode, x: 888.0, y: 764.0, w: 248.0, h: 34.0, param: 0, index: 0, tone: z.light } }
     if i == W_LIB { return Widget { kind: .Library, x: 260.0, y: 70.0, w: 254.0, h: 36.0, param: 0, index: 0, tone: z.light } }
     none
 }
 
 /// The thing at a point, or -1.
-pub fn widget_at(x: f32, y: f32, look: i32) -> i32 {
+pub fn widget_at(x: f32, y: f32, look: i32, solo: bool) -> i32 {
     if has_piano(look) {
         // the black keys lie on top of the white ones
         for semi in 0..29 {
-            if is_black(semi) && inside(widget(W_KEY + semi, look), x, y) { return (W_KEY + semi).to_i32() }
+            if is_black(semi) && inside(widget(W_KEY + semi, look, solo), x, y) { return (W_KEY + semi).to_i32() }
         }
     }
     for i in 0..WIDGETS {
-        let w = widget(i, look)
+        let w = widget(i, look, solo)
         if inside(w, x, y) { return i.to_i32() }
     }
     -1
