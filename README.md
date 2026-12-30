@@ -8,6 +8,12 @@
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4">▶ Get the video with sound</a></b> (35 seconds, 6 MB)<br>
 Every sound in the song is drip: 15 of them, mixed together.</p>
 
+<p align="center"><b><a href="https://github.com/jondot/dripsynth/releases/latest">⬇ Download drip</a></b><br>
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · VST3 plugin for
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a>,
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac.zip">Mac</a> and
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-linux.zip">Linux</a></p>
+
 It has two engines and one big slider that morphs between them:
 
 - **glass** is FM: six sine operators, 32 ways to wire them, eight voices from electric piano to bells and brass.
@@ -33,6 +39,18 @@ One sound from each bank, straight out of one drip. Press a picture to download 
 <td align="center" width="25%"><a href="https://github.com/jondot/dripsynth/raw/main/media/more-fm.mp4"><img src="media/more-fm.jpg" alt="Clip of more fm: harp 1 b"></a><br><b>more fm</b><br>harp 1 b</td>
 </tr>
 </table>
+
+## Install the plugin
+
+Unpack the download and copy the whole `drip.vst3` folder here, then scan for plugins in your music program:
+
+| System | Folder | Needs |
+|---|---|---|
+| Windows | `C:\Program Files\Common Files\VST3` | Intel, AMD or ARM, 64-bit |
+| Mac | `~/Library/Audio/Plug-Ins/VST3` | macOS 15, Apple silicon or Intel |
+| Linux | `~/.vst3` | Intel, AMD or ARM, 64-bit, X11, glibc 2.34 (Ubuntu 22.04 or newer) |
+
+The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
 
 ## Play
 
@@ -144,15 +162,7 @@ Pick one under the case. It changes how drip looks, never how it sounds, and bot
 You need Blood 0.0.26. On Linux you also need a C compiler and the X11 headers, and on a Mac you need Xcode's command line tools.
 `./build.sh windows` and `./build.sh mac` build those plugins from Linux; the top of the script lists what they need.
 
-The plugin goes here:
-
-| System | Folder | Needs |
-|---|---|---|
-| Windows | `C:\Program Files\Common Files\VST3` | 64-bit Intel or AMD |
-| Mac | `~/Library/Audio/Plug-Ins/VST3` | macOS 15 |
-| Linux | `~/.vst3` | 64-bit Intel or AMD, X11, glibc 2.34 |
-
-The plugin is not signed by Apple. If a Mac refuses a downloaded copy, run `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
+Every push is built and tried on Windows, Mac and Linux by `.github/workflows/build.yml`. To make a release, set the number in `VERSION`, write what changed in `CHANGELOG.md`, and push a tag such as `v1.0.0`.
 
 ## Where things are
 
