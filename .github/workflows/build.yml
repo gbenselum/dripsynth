@@ -145,6 +145,7 @@ jobs:
           }
           pack windows windows
           pack mac mac
+          plugin/mac/installer.sh pack/mac get/drip-mac-installer.pkg
           pack linux linux linux-arm
           tar -C get -xf parts/part-app/part.tar drip.html
           cd get
@@ -207,11 +208,27 @@ jobs:
           if [[ $file == *.zip ]]; then 7z x -ochecker "checker/$file" > /dev/null; else tar -C checker -xzf "checker/$file"; fi
           "$(find checker -type f \( -name clap-validator -o -name clap-validator.exe \))" validate "$plugin" | tee log.txt
           grep -q ' 0 failed' log.txt
+      - name: The Mac installer must put the same plugins in place, ready to load
+        if: startsWith(matrix.on, 'macos')
+        run: |
+          plugins=~/Library/Audio/Plug-Ins
+          # An older copy that somebody put there by hand, still marked as a download
+          mkdir -p "$plugins/VST3"
+          cp -R it/drip.vst3 "$plugins/VST3/"
+          echo old > "$plugins/VST3/drip.vst3/Contents/old"
+          mark='0083;00000000;Safari;'
+          xattr -rw com.apple.quarantine "$mark" "$plugins/VST3/drip.vst3"
+          xattr -w com.apple.quarantine "$mark" get/drip-mac-installer.pkg
+          installer -pkg get/drip-mac-installer.pkg -target CurrentUserHomeDirectory
+          for one in VST3/drip.vst3 Components/drip.component CLAP/drip.clap; do
+              diff -r "it/${one#*/}" "$plugins/$one"
+              codesign --verify --strict "$plugins/$one"
+              [[ $(stat -f %Su "$plugins/$one") == "$USER" ]]
+              if xattr -lr "$plugins/$one" | grep quarantine; then exit 1; fi
+          done
       - name: Check the Audio Units
         if: startsWith(matrix.on, 'macos')
         run: |
-          mkdir -p ~/Library/Audio/Plug-Ins/Components
-          cp -R it/drip.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           for kind in drip drpd; do
               auval -strict -v aumu "$kind" Drip | tee log.txt

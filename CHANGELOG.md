@@ -1,5 +1,9 @@
 # What changed
 
+## 1.4.1
+
+- An installer for the Mac. It puts the VST3, the Audio Unit and the CLAP where your music programs look, so there is nothing to copy and nothing to type in Terminal
+
 ## 1.4.0
 
 - A groove box: press **groove** on the case. Twelve keys start and stop beats, bass lines and chords while you play on top, and the bunny, the whale, the drop and a new octopus all play on the screen

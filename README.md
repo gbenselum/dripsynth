@@ -53,7 +53,9 @@ One sound from each synth bank, straight out of one drip. The wave bank, the mon
 
 ## Install the plugin
 
-Unpack the download, copy one kind of plugin to its folder, then scan for plugins in your music program. They all sound and look the same, so take the one your program knows:
+**On a Mac**, from version 1.4.1 on, open `drip-mac-installer.pkg` from the [downloads](https://github.com/jondot/dripsynth/releases/latest). It puts every kind in its folder. Apple hasn't checked it, so your Mac stops it the first time: press **Done**, open **System Settings**, then **Privacy & Security**, scroll down and press **Open Anyway**.
+
+**By hand**, on any system: unpack the download, copy one kind of plugin to its folder, then scan for plugins in your music program. They all sound and look the same, so take the one your program knows:
 
 | Kind | File | For |
 |---|---|---|
@@ -71,7 +73,7 @@ On Windows and Linux there are two `drip.clap`: the one in `clap-x86_64` is for 
 
 If your program asks for a "VSTi", that is a VST that makes sound from notes, and drip is one. The Audio Unit also comes as **drip (drums apart)**, with an output for each kind of drum. It has no sidechain input yet.
 
-The plugins are not signed by Apple. If a Mac refuses a downloaded copy, run `xattr -cr` on it, such as `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
+If a Mac won't load a copy you put there by hand, run `xattr -cr` on it, such as `xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3`.
 
 ## Play
 

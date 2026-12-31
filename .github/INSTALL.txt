@@ -22,7 +22,8 @@ CLAP, drip.clap. For Bitwig, REAPER, FL Studio and others.
   For Windows and Linux there are two. Take the one from clap-x86_64 for a computer with an Intel
   or AMD processor, and the one from clap-arm64 for one with an ARM processor.
 
-Mac: Apple hasn't checked these plugins. If your Mac refuses one, run this in Terminal, with the
+Mac: drip-mac-installer.pkg, from the same page as this download, does all of this for you.
+Apple hasn't checked these plugins. If your Mac refuses one, run this in Terminal, with the
 path of the one you copied:
   xattr -cr ~/Library/Audio/Plug-Ins/VST3/drip.vst3
 
