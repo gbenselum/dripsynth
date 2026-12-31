@@ -13,7 +13,7 @@ Every sound in the song is drip: 15 of them, mixed together.</p>
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/releases/latest">⬇ Download drip</a></b><br>
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · Plugin for
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a>,
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac.zip">Mac</a> and
+<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg">Mac</a> and
 <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-linux.zip">Linux</a></p>
 
 Two of its engines play together, with a big slider that morphs between them:
@@ -53,7 +53,7 @@ One sound from each synth bank, straight out of one drip. The wave bank, the mon
 
 ## Install the plugin
 
-**On a Mac**, from version 1.4.1 on, open `drip-mac-installer.pkg` from the [downloads](https://github.com/jondot/dripsynth/releases/latest). It puts every kind in its folder. Apple hasn't checked it, so your Mac stops it the first time: press **Done**, open **System Settings**, then **Privacy & Security**, scroll down and press **Open Anyway**.
+**On a Mac**, open [`drip-mac-installer.pkg`](https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg). It puts every kind in its folder. Apple hasn't checked it, so your Mac stops it the first time: press **Done**, open **System Settings**, then **Privacy & Security**, scroll down and press **Open Anyway**.
 
 **By hand**, on any system: unpack the download, copy one kind of plugin to its folder, then scan for plugins in your music program. They all sound and look the same, so take the one your program knows:
 
